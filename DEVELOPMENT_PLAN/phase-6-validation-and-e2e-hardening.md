@@ -125,7 +125,7 @@ None. Wave R6 closed: `linux-gpu` full suite `run-9xWddG` and native-amd64 `linu
   backpressure, pinned-route exclusivity, and production-shape expectations
 - `documents/engineering/model_lifecycle.md` - batch ownership, request handoff, and result-publication runtime contract
 - [../documents/architecture/managed_state_transitions.md](../documents/architecture/managed_state_transitions.md) - managed state-transition doctrine (typed evidence per state, unexported destructive primitives, evidence-returning readiness waits) referenced by Sprint 6.39
-- no `documents/engineering/monitoring.md` exists while monitoring remains unsupported; create it
+- no `documents/engineering/monitoring.md` exists while monitoring remains unsupported (Monitoring is not a supported first-class surface.); create it
   only if monitoring becomes a supported first-class surface in a later change
 - `documents/operations/cluster_bootstrap_runbook.md` - lifecycle warning classification, test
   prerequisites, and cluster reuse rules

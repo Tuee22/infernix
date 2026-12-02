@@ -27,7 +27,7 @@ APPLE_JQ_BIN="${APPLE_HOMEBREW_BIN}/jq"
 APPLE_SYSCTL_BIN=/usr/sbin/sysctl
 APPLE_GHC_BIN=""
 APPLE_CABAL_BIN=""
-APPLE_STAGE0_MINIMUM_EFFECTIVE_MIB=12288
+APPLE_STAGE0_MINIMUM_EFFECTIVE_MIB=6144
 APPLE_STAGE0_MAXIMUM_SHELL_INTEGER=9223372036854775807
 
 show_help() {
@@ -217,7 +217,7 @@ run_launcher() {
 
 # A clean clone has no binary with which to run the canonical typed host-memory
 # observation. This deliberately narrow seed preflight does not mint a second
-# plan: it only proves that the fixed 6144 MiB seed envelope remains within the
+# plan: it only proves that the fixed 3072 MiB seed envelope remains within the
 # doctrine's 50% toolchain share. This fixed admitted seed applies to every
 # stage-0/rebuild handoff. Commands that subsequently run `infernix init`
 # supersede the committed project settings with the canonical live observation;
@@ -270,8 +270,8 @@ require_stage0_build_memory() {
   ((pledged_mib < physical_mib)) || bootstrap::die "Stage-0 build-memory observation found an active Colima pledge that leaves no host memory."
   effective_mib=$((physical_mib - pledged_mib))
   ((effective_mib >= APPLE_STAGE0_MINIMUM_EFFECTIVE_MIB)) ||
-    bootstrap::die "Stage-0 build requires at least ${APPLE_STAGE0_MINIMUM_EFFECTIVE_MIB} MiB effective memory so its 6144 MiB envelope stays within the 50% toolchain share; observed ${effective_mib} MiB after the active Colima pledge."
-  bootstrap::info "Stage-0 build-memory preflight: ${physical_mib} MiB physical - ${pledged_mib} MiB active Colima pledge = ${effective_mib} MiB effective; using 1 compiler x 4096 MiB plus 2 control claims x 1024 MiB (6144 MiB total)."
+    bootstrap::die "Stage-0 build requires at least ${APPLE_STAGE0_MINIMUM_EFFECTIVE_MIB} MiB effective memory so its 3072 MiB envelope stays within the 50% toolchain share; observed ${effective_mib} MiB after the active Colima pledge."
+  bootstrap::info "Stage-0 build-memory preflight: ${physical_mib} MiB physical - ${pledged_mib} MiB active Colima pledge = ${effective_mib} MiB effective; using 1 compiler x 2048 MiB plus 2 control claims x 512 MiB (3072 MiB total)."
 }
 
 compile_launcher() {
@@ -288,7 +288,7 @@ compile_launcher() {
     "HOME=${home_dir}" \
     "PATH=$(apple_launcher_path)" \
     "${APPLE_CABAL_BIN}" \
-    +RTS -M1024M -RTS \
+    +RTS -M512M -RTS \
     install \
     --installdir=./.build \
     --install-method=copy \
@@ -301,7 +301,7 @@ compile_launcher() {
 build_launcher() {
   ensure_build_prerequisites
   require_stage0_build_memory
-  compile_launcher '+RTS -M4096M -xr12288M -RTS'
+  compile_launcher '+RTS -M2048M -xr12288M -RTS'
 }
 
 ensure_launcher_ready() {

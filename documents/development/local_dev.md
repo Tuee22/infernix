@@ -13,9 +13,10 @@
   requires existing fixed `/opt/homebrew/bin/colima` plus a nonempty, parseable Colima profile
   inventory. It never installs Colima, creates a Colima profile or VM, or switches Docker contexts
 - the Apple stage-0 bootstrap verifies the selected ghcup-managed `ghc` and `cabal` executables,
-  measures physical memory and the active Colima pledge, and refuses unless at least 12288 MiB of
-  effective memory remains, so its fixed one-worker 6144 MiB seed account fits the 50% toolchain
-  share before the exact Cabal handoff. Haskell protobuf bindings are checked in under an exact
+  measures physical memory and the active Colima pledge, and refuses unless at least 6144 MiB of
+  effective memory remains, so the 50% toolchain share funds one 2048 MiB compiler plus two 512 MiB
+  control claims before the exact Cabal handoff. The account for a build inside the Colima VM is funded separately from the memory
+  that VM observes, so a 16 GiB host does not need one VM size that satisfies both. Haskell protobuf bindings are checked in under an exact
   hash manifest, so Darwin neither installs nor launches `protoc` or a Haskell generator plugin
   during an ordinary build or lint run
 - after `./.build/infernix` exists on Apple Silicon, supported host-native commands may reconcile
@@ -198,22 +199,25 @@ that ceiling and are host-reserve claimants.
 The two prerequisites are the same command. `infernix init` measures this host's memory into the
 manifest and then derives the per-machine ceiling into the untracked repo-root
 `cabal.project.local`, which states its job count and compiler heap/address settings. The derived
-plan separately carries the fixed 1024 MiB control/helper cap and accounts
+plan separately carries the fixed 512 MiB control/helper cap and accounts
 `jobs × compilerHeap + (jobs + 1) × controlHeap`: the live Cabal driver plus one helper/native
 auxiliary slot per worker. On Darwin the effective measurement subtracts the conservatively observed
 active Colima pledge from physical RAM; an unavailable or malformed fixed-path observation refuses
 initialization instead of assuming a zero pledge. A clean clone has no binary capable of that typed
 observation, so `./bootstrap/apple-silicon.sh build` performs its narrow fixed-path stage-0
-measurement and uses an exact one-worker 4096 MiB compiler plus two 1024 MiB control claims; it does
+measurement and uses an exact one-worker 2048 MiB compiler plus two 512 MiB control claims; it does
 not pretend initialization occurred. Commands such as `up` subsequently run `infernix init`, while
 standalone `build` remains only a seed-bound rebuild. Regenerate rather than edit the generated file
 — a hand-edited job count divided from nothing is the failure the doctrine exists for.
 
-For an 8192 MiB account the derived one-worker plan uses a 6144 MiB compiler heap, not a fixed
-4096 MiB heap: after reserving `(jobs + 1) × 1024 MiB` for the driver/helper claims, the mint assigns
-the remaining account to the compiler slot. The 4096 MiB value is a measured floor; the derived cap
-is the largest residual share the admitted job count can use without exceeding the account, not an
-estimate of expected consumption.
+For an 8192 MiB account the derived plan funds three workers at a 2048 MiB compiler heap each: after
+reserving `(jobs + 1) × 512 MiB` for the driver/helper claims, the mint divides the remaining account
+across the compiler slots. The 2048 MiB value is the measured 1328 MiB single-compiler peak times a
+1.5 margin rounded up to a 256 MiB step, and the 512 MiB control slot funds the measured 470 MiB
+non-compiler remainder at the same margin; the derived cap is the largest residual share the admitted
+job count can use without exceeding the account, not an estimate of expected consumption. The
+per-process address-space ceiling is the larger of three times the heap cap and the executable's
+baked reservation plus its margin, so a small heap cap never lowers it beneath the runner.
 
 After running `infernix init`, the opt-in `infernix internal
 validate-darwin-build-memory` command is the closed Apple-host evidence surface for that unenforced

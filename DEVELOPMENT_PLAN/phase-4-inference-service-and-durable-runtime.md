@@ -1,6 +1,6 @@
 # Phase 4: Inference Service and Durable Runtime
 
-**Status**: Done
+**Status**: Active — Sprint 4.51 is `Active`; Sprints 4.1–4.50 retain their closed scope.
 
 **Referenced by**: [README.md](README.md), [00-overview.md](00-overview.md), [system-components.md](system-components.md), [../documents/architecture/configuration_doctrine.md](../documents/architecture/configuration_doctrine.md), [../documents/engineering/cluster_config_manifest.md](../documents/engineering/cluster_config_manifest.md)
 
@@ -3475,9 +3475,63 @@ establish a model-specific behavior.
 
 None. Closure evidence is the newest Phase 4 row in the [Recorded Attestations](cohort-validation-waves.md#recorded-attestations).
 
+## Sprint 4.51: Calibrated Toolchain Floors and Per-Context Accounts [Active]
+
+**Status**: Active
+**Code-side closure**: The calibrated floors, the address-space floor, the stage-0 threshold, the Dockerfile and committed project caps, and the unit assertions are implemented; the machine-independent gate set below is the closure evidence once it is recorded.
+**Cohort gate**: Wave R4 — selected `apple-silicon` plus native `linux-cpu`.
+**Blocked by**: nothing — Sprint 4.31's single claimable pool and Sprint 4.50 are closed.
+**Implementation targets**: `src/Infernix/BuildMemory.hs`, `bootstrap/apple-silicon.sh`, `docker/Dockerfile`, `cabal.project`, `test/cabal-format/cabal.project`, `test/unit/Spec.hs`
+**Docs to update**: `documents/architecture/bounded_host_memory.md`, `documents/development/local_dev.md`, `documents/operations/apple_silicon_runbook.md`, `README.md`
+
+### Objective
+
+Make a 16 GiB Apple Silicon host able to run the complete Apple lane. One 6144 MiB toolchain floor was
+applied to two independently minted pools — host RAM left after the Colima pledge, and the Colima VM's
+own RAM — each at a 50% share. A host satisfied the first only with a VM of at most 4 GiB and the
+second only with a VM of roughly 12 GiB or more, so the pair needed about 24 GiB of host RAM although
+the measured toolchain peak is 1328 MiB in the largest compiler process and 1798 MiB across the whole
+concurrent tree. The two pools were already minted per context; the shared floor is what coupled them.
+
+### Deliverables
+
+- Derive the per-compiler heap floor from the measurement: the 1328 MiB single-process peak times a
+  150% margin, rounded up to a 256 MiB step, is 2048 MiB (was 4096 MiB). The measurement, margin and
+  derivation are named constants beside the floor.
+- Derive the control/helper slot from the measured 470 MiB non-compiler remainder: two 512 MiB slots
+  fund it at 2.2 times (was 1024 MiB slots). The Cabal driver cap, the Dockerfile and bootstrap driver
+  caps, and the committed project caps carry the same values.
+- Keep the address-space ceiling at the larger of three times the heap cap and the executable's baked
+  reservation plus its margin, so a smaller heap floor cannot lower a ceiling beneath the runner.
+- Mint the host-side account from the host pool and the in-VM account from the memory the VM
+  observes, each refused by name when it cannot fund one compiler plus two control claims; the minimum
+  account is 3072 MiB (was 6144 MiB), so the Apple stage-0 threshold is 6144 MiB effective memory
+  (was 12288 MiB).
+- Retire the fixed 4096 MiB floor, the fixed 6144 MiB seed account and the 12288 MiB stage-0 threshold
+  through the removal ledger.
+
+### Validation
+
+- Unit tests assert that the floor equals the measurement times the margin rounded up by less than one
+  step, that two control slots fund the measured remainder at that margin, that the minimum funded
+  budget is exactly one calibrated compiler plus two control claims, and that a 16 GiB host with an
+  8 GiB Colima VM funds the host account and the in-VM account from their own pools while a pool
+  left too small by the pledge is still refused.
+- Run governed build, aggregate lint/unit, focused docs/plan gates and Wave R4. A sampled-peak
+  evidence run through `infernix internal validate-darwin-build-memory` shows a clean build inside the
+  calibrated account; a sample below the account is evidence of the margin, not a bound the kernel
+  enforces. The 512 MiB slot is validated for the Cabal driver and the plan-rendered caps only; the
+  repository's own baked executable caps remain 1024 MiB and are not part of this claim.
+
+### Remaining Work
+
+Run Wave R4's `apple-silicon` plus native `linux-cpu` full-suite results with rebuilt packages and
+images, and record a sampled-peak run on the calibrated account. Waves R7–R9's Apple lane cannot run
+on a 16 GiB host until this sprint closes.
+
 ## Remaining Work
 
-None. Closure evidence is the newest Phase 4 row in the [Recorded Attestations](cohort-validation-waves.md#recorded-attestations): the Apple full suite `run-gSQPVS` and the `linux-cpu` full suite `run-1F5B8L`, each passing all 18 required gates and 21 of 21 browser tests on one source (inventory SHA-256 `41b02982c4d46e90196030ace41210a2dfb6c50973da0d0cfee4e22c776163d5`) with a stable source.
+Sprint 4.51 only. Sprints 4.1–4.50 are closed; their closure evidence is the newest Phase 4 row in the [Recorded Attestations](cohort-validation-waves.md#recorded-attestations): the Apple full suite `run-gSQPVS` and the `linux-cpu` full suite `run-1F5B8L`, each passing all 18 required gates and 21 of 21 browser tests on one source (inventory SHA-256 `41b02982c4d46e90196030ace41210a2dfb6c50973da0d0cfee4e22c776163d5`) with a stable source.
 
 ## Documentation Requirements
 

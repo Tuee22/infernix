@@ -22,9 +22,12 @@ surface that no longer exists is not something a reader of this plan needs told 
 
 | Existing surface | Location | Removal condition | Owning sprint |
 |------------------|----------|-------------------|---------------|
+| Fixed 4096 MiB per-compiler heap floor | `src/Infernix/BuildMemory.hs` (`minimumProcessHeapMib`) | The floor is the recorded measurement times a stated margin | [4.51](phase-4-inference-service-and-durable-runtime.md) |
+| Fixed one-worker 6144 MiB seed account and 12288 MiB stage-0 threshold | `bootstrap/apple-silicon.sh`, `bootstrap/common.sh` | Stage-0 derives its minimum from the calibrated one-compiler account | [4.51](phase-4-inference-service-and-durable-runtime.md) |
+| One toolchain floor applied to both the host pool and the VM pool | `src/Infernix/Types.hs`, `src/Infernix/BuildMemory.hs` | Host and in-image accounts are minted from their own contexts' pools | [4.51](phase-4-inference-service-and-durable-runtime.md) |
 
-The table is empty: no shortcut surface is currently tracked for removal. That is a statement about
-the ledger, not a claim that the repository is free of everything a future sprint may name.
+The ledger lists only surfaces that still exist. That is a statement about the ledger, not a claim
+that the repository is free of everything a future sprint may name.
 
 Rows identify implementation surfaces, not whole files to delete. Keep legitimate tests and
 supported behavior while removing the named shortcuts. Missing historical evidence is tracked in

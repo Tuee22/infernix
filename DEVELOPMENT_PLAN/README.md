@@ -13,7 +13,7 @@ govern this plan.
 
 ## Current execution gate
 
-Phases 0–6 are `Done`. Phases 7–9 remain `Active` with their scoped cohort gates.
+Phases 0–3 and 5–6 are `Done`. Phase 4 is `Active` for Sprint 4.51 and Phases 7–9 remain `Active` with their scoped cohort gates; the Apple lane of Waves R7–R9 needs Wave R4's closure on a 16 GiB host.
 [Open waves R7–R9](cohort-validation-waves.md#wave-table) each require one selected accelerator plus
 `linux-cpu`. The [phase table](#current-phase-overview) is the sole phase-status summary.
 
@@ -180,7 +180,7 @@ trust the phase document.
 | 1 | Done | [Sprints 1.44–1.61](phase-1-repository-and-control-plane-foundation.md) and the [Phase 1 attestation](cohort-validation-waves.md#recorded-attestations): validation, lifecycle and resource authority, pinned image distribution, durable dispatch, retained storage, and browser continuity. |
 | 2 | Done | [Sprint 2.19](phase-2-kind-cluster-storage-and-lifecycle.md) and the [Phase 2 attestation](cohort-validation-waves.md#recorded-attestations): retained MinIO ownership and access across reconciliation. |
 | 3 | Done | [Sprint 3.18](phase-3-platform-services-and-edge-routing.md) and the [Phase 3 attestation](cohort-validation-waves.md#recorded-attestations): platform, routes, and registry publication. |
-| 4 | Done | [Sprint 4.50](phase-4-inference-service-and-durable-runtime.md) and the [Phase 4 attestation](cohort-validation-waves.md#recorded-attestations): real cache lifecycle, complete accounting, and behavioral realness for required inference successes. |
+| 4 | Active | [Sprint 4.51](phase-4-inference-service-and-durable-runtime.md) is `Active`: calibrated toolchain floors and per-context accounts, so a 16 GiB Apple host can run the Apple lane (Wave R4). Retained scope: [Sprint 4.50](phase-4-inference-service-and-durable-runtime.md) and the [Phase 4 attestation](cohort-validation-waves.md#recorded-attestations): real cache lifecycle, complete accounting, and behavioral realness for required inference successes. |
 | 5 | Done | [Sprint 5.13](phase-5-web-ui-and-shared-types.md) and the [Phase 5 attestation](cohort-validation-waves.md#recorded-attestations): backend static-file containment, Gateway negative tests, and routed browser evidence. |
 | 6 | Done | [Sprint 6.55](phase-6-validation-and-e2e-hardening.md) and the [Phase 6 attestation](cohort-validation-waves.md#recorded-attestations): Required device checks cannot silently skip; bounded fixture-process cleanup and structured execution evidence. |
 | 7 | Active | Sprints 7.30–7.33 have native Linux amd64 code-side closure; Wave R7 is validation-only. [Sprints 7.30–7.33](phase-7-demo-app-durable-context.md) and [Wave R7](cohort-validation-waves.md#wave-table): Dispatcher replay, genuine conversation/KV reconstruction, engine cancellation, bounded previews, and rendered audio/playback evidence. |

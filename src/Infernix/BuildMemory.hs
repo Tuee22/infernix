@@ -151,6 +151,9 @@ module Infernix.BuildMemory
     heapToAddressSpaceMultiplier,
     maximumBuildJobs,
     toolchainControlHeapMib,
+    measuredLargestCompilerPeakMib,
+    measuredNonCompilerRemainderMib,
+    calibrationMarginPercent,
     minimumProcessAddressMib,
     minimumProcessHeapMib,
     toolchainAddressSpaceReservationMib,
@@ -325,13 +328,34 @@ maximumBuildJobs = 8
 -- | The fixed heap cap for Cabal and Haskell control/helper images, in MiB.
 --
 -- The clean-build calibration measured 1798 MiB across the complete concurrent
--- compiler/driver tree while its largest compiler alone held 1328 MiB. A 1024
--- MiB control slot is therefore more than twice the measured non-compiler
--- remainder. It is deliberately distinct from 'minimumProcessHeapMib': giving
--- every Cabal, test, Setup, and helper image a compiler-sized claim made the
--- account arithmetic false before a compiler could start.
+-- compiler/driver tree while its largest compiler alone held 1328 MiB, so the
+-- non-compiler remainder ('measuredNonCompilerRemainderMib') is 470 MiB for the
+-- whole tree. The smallest complete claimant set carries two control slots
+-- (the live Cabal driver and one worker-associated helper), so 512 MiB per slot
+-- funds 1024 MiB, which is 2.2 times the measured remainder and above the
+-- 'calibrationMarginPercent' multiple of it. The driver was also observed
+-- planning this checkout's full build, tests included, under a 384 MiB heap.
+-- The slot is deliberately distinct from 'minimumProcessHeapMib': giving every
+-- Cabal, test, Setup, and helper image a compiler-sized claim made the account
+-- arithmetic false before a compiler could start.
 toolchainControlHeapMib :: Int
-toolchainControlHeapMib = 1024
+toolchainControlHeapMib = 512
+
+-- | The peak resident set, in MiB, of the largest single compiler process across
+-- a complete clean @cabal build all --enable-tests@ of this checkout.
+measuredLargestCompilerPeakMib :: Int
+measuredLargestCompilerPeakMib = 1328
+
+-- | The peak resident set, in MiB, of every non-compiler process summed across
+-- that same build: the 1798 MiB tree total less the largest compiler.
+measuredNonCompilerRemainderMib :: Int
+measuredNonCompilerRemainderMib = 1798 - measuredLargestCompilerPeakMib
+
+-- | The multiple, in percent, a calibrated slot must keep over the measurement
+-- it is calibrated from. A floor is the measurement times this margin, rounded
+-- up to a whole slot, never a round number chosen for comfort.
+calibrationMarginPercent :: Int
+calibrationMarginPercent = 150
 
 -- | The smallest per-process runtime heap cap a plan may carry, in MiB.
 --
@@ -340,15 +364,23 @@ toolchainControlHeapMib = 1024
 -- of this checkout — 611 module compilations across six components that each
 -- rebuild @src\/@, so the largest module is compiled six times — peaked at
 -- __1328 MiB__ resident in the largest single compiler process and __1798 MiB__
--- summed across every concurrent compiler and @cabal@ process. 4096 MiB is
--- 3.1 times the single-process peak.
+-- summed across every concurrent compiler and @cabal@ process. The floor is
+-- that single-process peak ('measuredLargestCompilerPeakMib') times
+-- 'calibrationMarginPercent' (1992 MiB), rounded up to a whole 256 MiB
+-- allocation step: 2048 MiB, 1.54 times the peak. The earlier 4096 MiB value
+-- was 3.1 times the peak and, applied to both the host pool and the Colima VM
+-- pool at their 50% shares, needed a 24 GiB host although no task uses that
+-- much memory.
 --
 -- A ceiling set below what a legitimate build needs converts a working
 -- development loop into a failing one, which is the calibration-honesty
 -- obligation the doctrine names; that is why the floor is a measured multiple
 -- and not the measurement itself.
 minimumProcessHeapMib :: Int
-minimumProcessHeapMib = 4096
+minimumProcessHeapMib =
+  roundUpTo 256 (measuredLargestCompilerPeakMib * calibrationMarginPercent `div` 100)
+  where
+    roundUpTo step value = ((value + step - 1) `div` step) * step
 
 -- | Address space a runtime needs per MiB of usable heap.
 --
@@ -361,8 +393,17 @@ heapToAddressSpaceMultiplier :: Int
 heapToAddressSpaceMultiplier = 3
 
 -- | The smallest per-process address-space ceiling a plan can carry, in MiB.
+--
+-- The larger of what the heap floor derives and what the built executable's own
+-- baked reservation needs: a runner that lowers its address-space limit below a
+-- reservation it already holds dies on its next allocation, so a smaller heap
+-- floor must not shrink the ceiling beneath that reservation. The ceiling is
+-- address space, not resident memory; the heap cap still bounds residency.
 minimumProcessAddressMib :: Int
-minimumProcessAddressMib = minimumProcessHeapMib * heapToAddressSpaceMultiplier
+minimumProcessAddressMib =
+  max
+    (minimumProcessHeapMib * heapToAddressSpaceMultiplier)
+    (toolchainAddressSpaceReservationMib + reservationMarginMib)
 
 -- | The address space the built @infernix@ executable reserves through
 -- @-with-rtsopts=-xr@, in MiB.
@@ -399,9 +440,9 @@ reservationMarginMib = 4096
 --
 -- Those files have to carry a bound before any @infernix@ binary exists, so
 -- they cannot be derived from a measured fact. The committed account is three
--- 4096 MiB compiler slots plus four 1024 MiB control/helper slots: exactly
--- 16384 MiB. It fits the smallest host this repository is developed on and
--- still leaves every compiler 3.1 times the measured single-process peak.
+-- 2048 MiB compiler slots plus four 512 MiB control/helper slots: exactly
+-- 8192 MiB. It fits the smallest host this repository is developed on and
+-- still leaves every compiler 1.5 times the measured single-process peak.
 -- 'renderCabalProjectLocal' supersedes it per machine.
 committedBuildJobs :: Int
 committedBuildJobs = 3
@@ -412,7 +453,8 @@ committedRtsHeapMib = minimumProcessHeapMib
 
 -- | The per-process address-space ceiling committed to @cabal.project@, in MiB.
 committedProcessAddressMib :: Int
-committedProcessAddressMib = committedRtsHeapMib * heapToAddressSpaceMultiplier
+committedProcessAddressMib =
+  max (committedRtsHeapMib * heapToAddressSpaceMultiplier) minimumProcessAddressMib
 
 -- | Check an explicit account budget, in MiB.
 mkBuildMemoryBudget :: Int -> Either String BuildMemoryBudget
@@ -526,7 +568,9 @@ deriveBuildMemoryPlan budget concurrency
     perProcessHeapMib =
       availableCompilerMib `div` jobs
     processAddressMibInteger =
-      toInteger perProcessHeapMib * toInteger heapToAddressSpaceMultiplier
+      max
+        (toInteger perProcessHeapMib * toInteger heapToAddressSpaceMultiplier)
+        (toInteger minimumProcessAddressMib)
 
 -- | Observe the bound immediately before a toolchain spawn.
 --

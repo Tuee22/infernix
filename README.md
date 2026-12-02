@@ -343,7 +343,7 @@ Supported contract:
 
 - the Apple stage-0 build requires fixed `/opt/homebrew/bin/colima` with a nonempty, parseable
   profile inventory and fixed `/opt/homebrew/bin/jq`, which the bootstrap reconciles through
-  Homebrew. It refuses unless at least 12288 MiB effective memory remains after the active Colima
+  Homebrew. It refuses unless at least 6144 MiB effective memory remains after the active Colima
   pledge, and it never installs Colima, creates a Colima profile or VM, or switches Docker contexts
 - after `./.build/infernix` exists on Apple Silicon, supported host-native commands may reconcile
   Homebrew-managed CLI tools such as `kind`, `kubectl`, `helm`, Node.js, the Homebrew-managed
@@ -583,7 +583,7 @@ CUDA-capable Linux host. A cross-hardware claim requires both gates with package
 Bare host Cabal is not a supported validation path. Apple clean-clone and rebuild work goes through
 `./bootstrap/apple-silicon.sh build`, whose fixed stage-0 preflight uses
 `/opt/homebrew/bin/colima` plus `/opt/homebrew/bin/jq` to measure physical memory and the active
-Colima pledge, then requires at least 12288 MiB effective memory before its exact seed-bound Cabal
+Colima pledge, then requires at least 6144 MiB effective memory before its exact seed-bound Cabal
 invocation. The bootstrap may reconcile `jq` through Homebrew, but it does not install Colima or
 create a profile or VM. On Linux CPU and Linux GPU, build, lifecycle, docs lint, and validation
 commands run through the outer-container launcher.

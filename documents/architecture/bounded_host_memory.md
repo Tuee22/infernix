@@ -25,6 +25,16 @@
   `jobs × compilerHeap + (jobs + 1) × controlHeap`. The extra claims are the live Cabal driver plus
   one helper/native-auxiliary slot per worker. A per-process cap is not a host bound, and Darwin's
   claimant sum is arithmetic and sampled evidence rather than an enforced aggregate.
+- **Each execution context funds its own account.** The host-side account is minted from the host's
+  claimable pool (physical RAM less the Colima pledge). The account for a build that runs inside a
+  Colima VM or container image is minted from the memory that context observes. Neither is a
+  precondition of the other, so no single VM size has to satisfy both, and a context that cannot fund
+  its own complete claimant set refuses by name.
+- **The compiler floor is a calibrated multiple of a measurement.** The per-compiler heap floor is
+  the measured single-process peak times a stated margin of at least 1.5, recorded beside the
+  constant. It is not a round number, and it is never raised to make an account look generous: a
+  floor above what the build uses makes a host refuse work it could run. Concurrency is what the
+  budget affords, never fewer than one, and a budget below the one-compiler minimum is refused.
 - **Exclusivity is host-scoped, and single-flight alone is narrower than the host.** One opaque
   authority serializes calls to its own package-owned child lifecycle. Independent CLI images,
   checkouts, and stage-0 bootstrap processes do not share that token, so the account is admitted
@@ -49,7 +59,7 @@ processes this repository starts are host-reserve claimants and are named in
 Four clauses.
 
 **1 — A ceiling is inseparable from its concurrency and companion claims.** The declared quantity
-is a *budget* for an account, not a per-process number. The plan first reserves the fixed 1024 MiB
+is a *budget* for an account, not a per-process number. The plan first reserves the fixed 512 MiB
 control heap for the live Cabal driver and one worker-associated helper per compiler job, then
 divides the residual across compiler heaps. This clause exists because the obvious form of the fix
 is wrong: a 48 GiB per-process heap cap under `jobs: $ncpus` on a 32-core host permits 1536 GiB before
@@ -182,8 +192,8 @@ region resolved is a refusal rather than a choice between the two answers. On
 Darwin the observation is the complete generated `cabal.project.local` triple — exactly one
 `jobs:` row, one `-M` heap cap, and one `-xr` runtime reservation, all equal to the live plan — not
 the heap cap alone. The fixed control cap is carried by the same plan. This distinction is
-load-bearing: a 64 GiB host with a 48 GiB active Colima pledge yields an 8192 MiB account, one worker,
-two 1024 MiB control claims, and a 6144 MiB residual compiler heap. Checking only a plausible heap
+load-bearing: a 64 GiB host with a 48 GiB active Colima pledge yields an 8192 MiB account, three workers,
+four 512 MiB control claims, and a 2048 MiB compiler heap for each. Checking only a plausible heap
 value can accept stale concurrency and recreate the oversubscription. That account is a share of the
 same non-virtual-machine pool the inference partition divides, which is why it is admitted against a
 host claim rather than added alongside one. The arithmetic on that same host is the whole argument:
@@ -382,6 +392,11 @@ toolchain — not otherwise.
 
 ## Validation
 
+- the unit suite asserts that the minimum funded budget is one calibrated compiler plus two control
+  claims, that a smaller budget is refused with both operands named, that job count rises with
+  budget, and that the host account and the in-image account are minted from different pools. The
+  calibrated floor and its margin are asserted against the recorded measurement, not trusted to
+  stay in agreement.
 - `infernix test lint` plus the negative-compilation suite exercises the closed toolchain authority
   under `-Wall -Werror` and proves a package consumer cannot construct that authority, derive a
   ceiling without its concurrency, or coerce the spawn/Darwin authority across nominal region tags.

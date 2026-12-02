@@ -1527,13 +1527,13 @@ runBuildMemoryBoundFixture scratchDirectory = do
         ( "sampleMetric: sampled peak aggregate physical footprint" `isInfixOf` report
             && "sampleCount: 3" `isInfixOf` report
             && "sampledPeakAggregatePhysicalFootprintBytes: 2147483648" `isInfixOf` report
-            && "planAccountToSampledPeakMultiple: 3.00x" `isInfixOf` report
+            && "planAccountToSampledPeakMultiple: 1.50x" `isInfixOf` report
             && "activeColimaPledgeMib: 49152" `isInfixOf` report
-            && "planCompilerJobsTimesHeapMib: 4096" `isInfixOf` report
-            && "planControlHeapMib: 1024" `isInfixOf` report
+            && "planCompilerJobsTimesHeapMib: 2048" `isInfixOf` report
+            && "planControlHeapMib: 512" `isInfixOf` report
             && "planControlClaimCount: 2" `isInfixOf` report
-            && "planControlAccountMib: 2048" `isInfixOf` report
-            && "planAccountMib: 6144" `isInfixOf` report
+            && "planControlAccountMib: 1024" `isInfixOf` report
+            && "planAccountMib: 3072" `isInfixOf` report
             && "installedRuntimeCliInheritedGhcrts: ignored (proved with adversarial invalid GHCRTS)" `isInfixOf` report
             && "excludedHostReserveClaimants: operator CLI parent and fixed observer tools" `isInfixOf` report
             && "invocation.1.exitStatus: 0" `isInfixOf` report
@@ -1765,8 +1765,12 @@ runBuildMemoryAssertions unitTestRoot = do
     (toolchainAddressSpaceReservationMib < minimumProcessAddressMib)
     "the reservation invariant is stated in the same units the plan is"
   assert
-    (minimumProcessAddressMib == minimumProcessHeapMib * heapToAddressSpaceMultiplier)
-    "the address-space floor is derived from the heap floor rather than declared separately"
+    ( minimumProcessAddressMib
+        == max
+          (minimumProcessHeapMib * heapToAddressSpaceMultiplier)
+          (toolchainAddressSpaceReservationMib + 4096)
+    )
+    "the address-space floor is the larger of the heap-derived value and the executable's reservation plus its margin"
   assert
     ( isLeft
         ( mkDarwinBuildMemoryInvocationEvidence
@@ -1797,9 +1801,9 @@ runBuildMemoryAssertions unitTestRoot = do
     "the per-process heap cap is the budget divided by the job count"
   assert
     ( planProcessAddressMib plan
-        == planRtsHeapMib plan * heapToAddressSpaceMultiplier
+        == max (planRtsHeapMib plan * heapToAddressSpaceMultiplier) minimumProcessAddressMib
     )
-    "the per-process address-space ceiling is derived from the heap cap"
+    "the per-process address-space ceiling is derived from the heap cap and never falls below the minimum"
   assert
     (planToolchainAccountMib plan <= planBudgetMib plan)
     "the plan's complete compiler and control/helper account never exceeds its budget"
@@ -1870,7 +1874,7 @@ runBuildMemoryAssertions unitTestRoot = do
     "the committed cabal.project heap cap is the calibrated floor"
   assert
     ( committedProcessAddressMib
-        == committedRtsHeapMib * heapToAddressSpaceMultiplier
+        == max (committedRtsHeapMib * heapToAddressSpaceMultiplier) minimumProcessAddressMib
     )
     "the committed cabal.project address-space reservation is derived from its heap cap"
   assert
@@ -1879,6 +1883,52 @@ runBuildMemoryAssertions unitTestRoot = do
   assert
     (planCompilerHeapAccountMib plan + planControlAccountMib plan == committedAccountMib)
     "the committed account includes both compiler and control/helper claimants"
+
+  -- Sprint 4.51: the floors are measurements times a stated margin, not round
+  -- numbers, and the arithmetic is what a 16 GiB host is checked against.
+  assert
+    ( minimumProcessHeapMib * 100
+        >= BuildMemory.measuredLargestCompilerPeakMib * BuildMemory.calibrationMarginPercent
+        && minimumProcessHeapMib - BuildMemory.measuredLargestCompilerPeakMib * BuildMemory.calibrationMarginPercent `div` 100
+          < 256
+    )
+    "the compiler heap floor is the measured peak times the margin, rounded up by less than one allocation step"
+  assert
+    ( 2 * toolchainControlHeapMib * 100
+        >= BuildMemory.measuredNonCompilerRemainderMib * BuildMemory.calibrationMarginPercent
+    )
+    "the smallest complete claimant set funds the measured non-compiler remainder at the stated margin"
+  assert
+    ( isRight (mkBuildMemoryBudget (minimumProcessHeapMib + 2 * toolchainControlHeapMib))
+        && isLeft (mkBuildMemoryBudget (minimumProcessHeapMib + 2 * toolchainControlHeapMib - 1))
+    )
+    "the minimum funded budget is exactly one calibrated compiler plus two control claims"
+  let fundsOneCompiler poolResult =
+        case poolResult >>= BuildMemory.buildMemoryBudgetForPool of
+          Left _ -> False
+          Right budget -> isRight (BuildMemory.resolveBuildConcurrency budget)
+      -- A 16 GiB Apple host: the host-side pool is physical RAM less the Colima
+      -- pledge, and the in-VM pool is the memory the VM itself reports. Each is
+      -- minted from its own context, so no single VM size has to satisfy both.
+      hostSidePool = mkHostClaimablePool 16384 8192
+      inVmPool = mkHostClaimablePool 7822 0
+  assert
+    (fundsOneCompiler hostSidePool && fundsOneCompiler inVmPool)
+    "a 16 GiB host with an 8 GiB Colima VM funds the host account and the in-VM account from their own pools"
+  assert
+    (not (fundsOneCompiler (mkHostClaimablePool 16384 12288)))
+    "a host pool left too small by the pledge is still refused by name"
+  assert
+    ( either
+        (const False)
+        (> 1)
+        ( do
+            pool <- mkHostClaimablePool 65536 32768
+            budget <- BuildMemory.buildMemoryBudgetForPool pool
+            BuildMemory.buildConcurrencyJobs <$> BuildMemory.resolveBuildConcurrency budget
+        )
+    )
+    "job count rises with the budget"
 
   let rendered = renderCabalProjectLocal plan
   assert
@@ -5895,7 +5945,7 @@ main = do
         && "31c5e9e3c7bf013cf41fb97765ee255c140024a6b175b6cc9b64beddd7c23ba7" `isInfixOf` linuxDockerfileContents
         && "protoc-${PROTOC_VERSION}-linux-${protoc_asset_arch}.zip" `isInfixOf` linuxDockerfileContents
         && not ("proto-lens-protoc" `isInfixOf` cabalManifestContents)
-        && "cabal +RTS -M1024M -RTS \\\n         install proto-lens-protoc-0.9.0.1" `isInfixOf` linuxDockerfileContents
+        && "cabal +RTS -M512M -RTS \\\n         install proto-lens-protoc-0.9.0.1" `isInfixOf` linuxDockerfileContents
         && "-rtsopts=ignore -with-rtsopts=-M1024M" `isInfixOf` linuxDockerfileContents
         && "GHCRTS=-M1024M /opt/infernix/proto-tools/protoc" `isInfixOf` linuxDockerfileContents
         && not ("GHCRTS=-M1024M cabal" `isInfixOf` linuxDockerfileContents)
@@ -5907,11 +5957,11 @@ main = do
         -- honouring it, which is how `entropy-0.4.1.11` failed this gate. The
         -- driver and compiler caps stay on the command line, where they bind.
         && not
-          ( "GHCRTS=-M1024M cabal +RTS -M1024M -RTS \\\n         build all --only-dependencies"
+          ( "GHCRTS=-M1024M cabal +RTS -M512M -RTS \\\n         build all --only-dependencies"
               `isInfixOf` linuxDockerfileContents
           )
         && not
-          ( "GHCRTS=-M1024M cabal +RTS -M1024M -RTS \\\n         install proto-lens-protoc"
+          ( "GHCRTS=-M1024M cabal +RTS -M512M -RTS \\\n         install proto-lens-protoc"
               `isInfixOf` linuxDockerfileContents
           )
         && "--plugin=protoc-gen-haskell=/opt/infernix/proto-tools/proto-lens-protoc" `isInfixOf` linuxDockerfileContents

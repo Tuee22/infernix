@@ -6,9 +6,9 @@ with-compiler: ghc-9.12.4
 
 -- This project is entered only through the closed ToolchainCabalFormat
 -- invocation, whose authority-derived final arguments supersede this fallback.
--- Keep the standalone project bounded too: one 4096 MiB compiler plus the
--- Cabal and helper 1024 MiB claims is a 6144 MiB account.
+-- Keep the standalone project bounded too: one 2048 MiB compiler plus the
+-- Cabal and helper 512 MiB claims is a 3072 MiB account.
 jobs: 1
 
 package *
-    ghc-options: +RTS -M4096M -xr12288M -RTS
+    ghc-options: +RTS -M2048M -xr12288M -RTS

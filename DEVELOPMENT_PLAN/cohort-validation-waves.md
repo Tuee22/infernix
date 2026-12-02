@@ -26,9 +26,12 @@
 
 | Wave | Phase | Chosen accelerator | Paired lane | Gate | State |
 |------|-------|--------------------|-------------|------|-------|
+| R4 | 4 | `apple-silicon` | `linux-cpu` | Sprint 4.51; `infernix test all` on both lanes | Code-side implemented; full suites pending |
 | R7 | 7 | `apple-silicon` | `linux-cpu` | Sprints 7.30–7.33; `infernix test all` on both lanes | Code-side gates passed; full suites pending |
 | R8 | 8 | `apple-silicon` | `linux-cpu` | Sprints 8.15; `infernix test all` on both lanes | Code-side gates passed; full suites pending |
 | R9 | 9 | `apple-silicon` | `linux-cpu` | Sprints 9.12; `infernix test all` on both lanes | Code-side gates passed; full suites pending |
+
+On a 16 GiB Apple host the Apple lane of R7–R9 depends on R4: the unmodified budget floor needs a VM of at most 4 GiB for the host build and about 12 GiB or more for the in-VM image build. Run R4 first, in numerical order.
 
 All rows are open obligations, not scheduled or completed runs. The paired CPU lane is native arm64
 or amd64 as recorded by the actual run; emulated Apple/Linux execution does not qualify. Hardware

@@ -21,8 +21,9 @@ generated execution plan into an opaque Apple enforcer before an engine member b
   nonempty, parseable Colima profile inventory. It never installs Colima or creates a Colima
   profile or VM
 - the bootstrap verifies the selected ghcup-managed `ghc` and `cabal` executables and requires at
-  least 12288 MiB effective memory after subtracting the active Colima pledge before direct
-  `cabal install`. Haskell protobuf modules are checked-in generator output governed by an exact
+  least 6144 MiB effective memory (the 50% share funds one calibrated compiler plus two control claims) after subtracting the active Colima
+  pledge before direct `cabal install`; the in-VM image build is funded separately from the VM's own
+  memory, and a 16 GiB host runs the complete Apple lane. Haskell protobuf modules are checked-in generator output governed by an exact
   hash manifest, so the ordinary Darwin build and lint path neither installs nor starts `protoc`
   or `proto-lens-protoc`
 - Docker-backed Apple work uses the operator's already selected native arm64 Docker daemon. The

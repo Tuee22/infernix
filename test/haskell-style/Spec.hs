@@ -545,7 +545,7 @@ assertComponentRtsClosure = do
         [ "write-ghc-environment-files: never",
           "with-compiler: ghc-9.12.4",
           "jobs: 1",
-          "ghc-options: +RTS -M4096M -xr12288M -RTS"
+          "ghc-options: +RTS -M2048M -xr12288M -RTS"
         ]
     )
     (fail "haskell-style-check: the Cabal-format project is missing its bounded fallback account")

@@ -170,8 +170,8 @@ COPY web/package.json /workspace/web/package.json
 COPY web/scripts /workspace/web/scripts
 COPY python/pyproject.toml /workspace/python/pyproject.toml
 
-# Clean-image seed envelope: each Cabal invocation is one 4096 MiB compiler
-# plus the live driver and one worker auxiliary at 1024 MiB each (6144 MiB
+# Clean-image seed envelope: each Cabal invocation is one 2048 MiB compiler
+# plus the live driver and one worker auxiliary at 512 MiB each (3072 MiB
 # total). Driver and compiler caps are carried on each invocation; the compiler
 # heap/address flags and final jobs value override project/config files at the
 # child boundary.
@@ -184,23 +184,23 @@ COPY python/pyproject.toml /workspace/python/pyproject.toml
 # `wai-websockets`, failed its configure step for exactly this reason. Dropping
 # the export here gives up no bound that ever applied, because the cap was fatal
 # rather than effective on those helpers; the driver cap (`cabal +RTS -M1024M`)
-# and the compiler cap (`--ghc-options=+RTS -M4096M -xr12288M`) are both still
+# and the compiler cap (`--ghc-options=+RTS -M2048M -xr12288M`) are both still
 # passed on the command line, where they bind. This is why the plugin below is
 # linked `-rtsopts=ignore -with-rtsopts=-M1024M`: that is the one binary this
 # image later runs *with* GHCRTS set, so it must be built to admit it.
 RUN mkdir -p /workspace/.build /workspace/tools/generated_proto \
-    && cabal +RTS -M1024M -RTS update --verbose=2 \
-    && cabal +RTS -M1024M -RTS \
+    && cabal +RTS -M512M -RTS update --verbose=2 \
+    && cabal +RTS -M512M -RTS \
          build all --only-dependencies \
          --jobs=1 \
-         '--ghc-options=+RTS -M4096M -xr12288M -RTS' \
-    && cabal +RTS -M1024M -RTS \
+         '--ghc-options=+RTS -M2048M -xr12288M -RTS' \
+    && cabal +RTS -M512M -RTS \
          install proto-lens-protoc-0.9.0.1 \
          --installdir=/opt/infernix/proto-tools \
          --install-method=copy \
          --overwrite-policy=always \
          --jobs=1 \
-         '--ghc-options=+RTS -M4096M -xr12288M -RTS -rtsopts=ignore -with-rtsopts=-M1024M' \
+         '--ghc-options=+RTS -M2048M -xr12288M -RTS -rtsopts=ignore -with-rtsopts=-M1024M' \
     && test -x /opt/infernix/proto-tools/proto-lens-protoc \
     && npm --prefix web install --no-audit --no-fund \
     && python3 -m venv --copies /workspace/python/.venv \
@@ -326,7 +326,7 @@ RUN mkdir -p /workspace/.build /opt/infernix /opt/infernix/dhall \
 # lazy model bootstrap (`adapters/model_bootstrap.py` `snapshot_download`) runs in
 # this base venv, so removing `hf_xet` forces the un-throttled HTTP fallback. This
 # is a dependency-level removal, not an env var, per the configuration doctrine.
-# The two retained Cabal steps repeat the same closed 6144 MiB seed envelope;
+# The two retained Cabal steps repeat the same closed 3072 MiB seed envelope;
 # they are sequential and carry their driver/compiler caps on the invocation.
 RUN mkdir -p /workspace/tools/generated_proto \
     && poetry install --directory python \
@@ -337,18 +337,18 @@ RUN mkdir -p /workspace/tools/generated_proto \
          --python_out /workspace/tools/generated_proto \
          /workspace/proto/infernix/manifest/runtime_manifest.proto \
          /workspace/proto/infernix/runtime/inference.proto \
-    && cabal +RTS -M1024M -RTS \
+    && cabal +RTS -M512M -RTS \
          build all \
          --jobs=1 \
-         '--ghc-options=+RTS -M4096M -xr12288M -RTS' \
-    && cabal +RTS -M1024M -RTS \
+         '--ghc-options=+RTS -M2048M -xr12288M -RTS' \
+    && cabal +RTS -M512M -RTS \
          install \
          --installdir=/workspace/.build \
          --install-method=copy \
          --overwrite-policy=always \
          all:exes \
          --jobs=1 \
-         '--ghc-options=+RTS -M4096M -xr12288M -RTS' \
+         '--ghc-options=+RTS -M2048M -xr12288M -RTS' \
     && install /workspace/.build/infernix /usr/local/bin/infernix \
     && /usr/local/bin/infernix internal linux-host-seed > /opt/infernix/dhall/ImageHostSeed.dhall \
     && cp /opt/infernix/dhall/ImageHostSeed.dhall /opt/infernix/dhall/InfernixHost.dhall
