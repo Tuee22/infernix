@@ -226,6 +226,17 @@ Worker protocol:
   ceiling actually in force inside the process that will allocate, which is the conformance layer of
   [../architecture/bounded_inference_memory.md](../architecture/bounded_inference_memory.md) and the
   only report that distinguishes a limit that was set from a limit the running image fits under
+- the worker request also carries the two CPU execution terms an adapter cannot discover for itself:
+  the **load precision** and the **intra-op thread bound**. A CPU adapter loads weights in the
+  precision the executing processor runs natively — half-precision storage is widened when the
+  processor has no native half-precision arithmetic, because emulated half-precision arithmetic is
+  orders of magnitude slower than native single precision — and sizes its intra-op parallelism to the
+  CPU quota actually delivered to the engine, not to the logical cores the kernel reports. The
+  Haskell worker observes the delivered quota (the container CPU limit on Linux, the machine's
+  performance cores on Apple) and the processor's arithmetic features, projects both onto the typed
+  request, and the adapter applies them programmatically before the first weight is loaded and
+  before any parallel region runs. Neither value is read from the process environment, and an
+  adapter that needs a value it was not given is a request-envelope change
 - the shared project exposes one Poetry console script per adapter together with matching
   `setup-*` entrypoints
 - each Apple `setup-*` materialization writes an idempotent repo-local bootstrap manifest at
@@ -273,7 +284,8 @@ which the demo worker resolves against the demo-gated infernix-demo-objects MinI
 ## Engine Parameters
 
 **An adapter does not choose its own memory-shaping parameters; it receives them.** Context length,
-batch size, generation bound, key/value cache dtype, device-arena size, and load strategy are terms
+batch size, generation bound, key/value cache dtype, weight load precision, intra-op thread bound,
+device-arena size, and load strategy are terms
 in the requirement the model was admitted against, so an adapter that picks its own does not tune
 the admission, it invalidates it. A literal in adapter source is a number that was never compared
 against a machine — the same objection that makes a machine's capacity an observation rather than a

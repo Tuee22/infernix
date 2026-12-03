@@ -139,6 +139,12 @@ Agents rebuild packages and images as appropriate before testing. A missing requ
 usage observations are unavailable. Local and remote artifact accounting exercise the same complete
 supported layout and explicitly refuse unsupported shards.
 
+Inference waits follow [cost, deadlines, and liveness](../engineering/testing.md#cost-deadlines-and-liveness):
+each deadline derives from the engine's measured per-position cost and the work the request carries,
+each wait names the earliest engine boundary event that proves its property, and engine speed is
+asserted by its own named check rather than by a shared timeout. Required checks are owner-scoped under
+[the testing doctrine](../engineering/testing.md#execution-evidence-and-trust-boundary).
+
 Focused regressions cover backend and routed path containment; queued-work replay after the owning
 coordinator restarts; verified conversation reconstruction and actual engine reuse; cancellation
 through resource release; real cache hydration; bounded backend/browser previews; actual MIDI

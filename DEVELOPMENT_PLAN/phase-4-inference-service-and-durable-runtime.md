@@ -1,6 +1,6 @@
 # Phase 4: Inference Service and Durable Runtime
 
-**Status**: Active — Sprint 4.51 is `Active`; Sprints 4.1–4.50 retain their closed scope.
+**Status**: Active — Sprint 4.51 is `Active` and Sprint 4.52 is `Planned` and Sprint 4.53 is `Blocked` by it; Sprints 4.1–4.50 retain their closed scope.
 
 **Referenced by**: [README.md](README.md), [00-overview.md](00-overview.md), [system-components.md](system-components.md), [../documents/architecture/configuration_doctrine.md](../documents/architecture/configuration_doctrine.md), [../documents/engineering/cluster_config_manifest.md](../documents/engineering/cluster_config_manifest.md)
 
@@ -15,6 +15,8 @@
 Sprints 4.1–4.50 are complete. Sprint 4.50 made the cache commands address the engine-consumed tree and report observed state, published readiness only after verification, applied one checkpoint-selection policy to the local and staged-object paths, and added the behavioral acceptance a claimed inference success must clear.
 
 The newest Phase 4 row in [Recorded Attestations](cohort-validation-waves.md#recorded-attestations) closes Sprint 4.50; the earlier row remains scoped to the source and assertions it records.
+
+Sprints 4.52 and 4.53 correct how a CPU engine executes and how long the broker waits for it. A CPU engine that loads half-precision weights on a processor without native half-precision arithmetic, and that runs more intra-op threads than its CPU quota delivers, costs about 1.5 s per conversation position on the `linux-cpu` lane, so one request over a long replayed prefix outlasts a 900 s broker acknowledgement window and a client deadline sized for short prompts. Sprint 4.52 owns the engine's precision, thread bound, measured cost, and the named speed check; Sprint 4.53 owns the acknowledgement window derived from the admitted execution bound. Wave R4 closes Sprints 4.51–4.53 together on one frozen source, verified against this phase's closure bound.
 
 Implementation follows the named code-side prerequisites below; pending accelerator scheduling alone does not block subsequent implementation. Sprint 4.50 requires a real cache lifecycle integration check and explicit required-success inference cases. The selected sign-off is `apple-silicon` plus native `linux-cpu`, recorded in Wave R4 in [cohort-validation-waves.md](cohort-validation-waves.md), against one frozen implementation. The current paired suites pass while the cache lifecycle step checks only unauthenticated access and the per-model loop accepts typed refusals. Those outcomes do not establish the required cache cycle or inference successes. The realness harness also sets its engine-executed observation unconditionally, so it needs independent execution evidence.
 
@@ -3526,12 +3528,124 @@ concurrent tree. The two pools were already minted per context; the shared floor
 ### Remaining Work
 
 Run Wave R4's `apple-silicon` plus native `linux-cpu` full-suite results with rebuilt packages and
-images, and record a sampled-peak run on the calibrated account. Waves R7–R9's Apple lane cannot run
-on a 16 GiB host until this sprint closes.
+images, together with Sprints 4.52–4.53 on one frozen source, and record a sampled-peak run on the
+calibrated account. Waves R7–R9's Apple lane cannot run on a 16 GiB host until this sprint closes.
+
+## Sprint 4.52: Run CPU Inference at Native Precision Within the Delivered Quota [Planned]
+
+**Status**: Planned
+**Code-side closure**: Not started.
+**Cohort gate**: Wave R4 — selected `apple-silicon` plus native `linux-cpu`.
+**Blocked by**: nothing — Sprint 4.49's declared load strategy and Sprint 4.50 are closed.
+**Implementation targets**: `proto/infernix/runtime/inference.proto`, `python/adapters/transformers_python.py`, `python/adapters/`, `src/Infernix/Runtime/Worker.hs`, `src/Infernix/Runtime/CappedEngine/`, `src/Infernix/ExecutionPlan/`, `test/unit/Spec.hs`, `test/integration/Spec.hs`
+**Docs to update**: `documents/development/python_policy.md`, `documents/engineering/model_lifecycle.md`, `documents/architecture/bounded_inference_memory.md`, `documents/development/testing_strategy.md`
+
+### Objective
+
+Make a CPU engine execute in the precision its processor runs natively, with the parallelism its CPU
+quota actually delivers, and make its cost observable. The Transformers CPU adapter loads weights with
+`torch_dtype="auto"`, which keeps a bfloat16 checkpoint in bfloat16. On a processor without native
+bfloat16 arithmetic that executes at about 0.3 GFLOP/s; the same weights widened to single precision
+prefill 80 to 700 times faster on the same two-CPU budget. With the default thread count (eight) under
+a two-CPU quota the engine pod was throttled in 87% of its active scheduling periods. The result is
+about 1.5 s per conversation position, so a 625-position replayed prefix needs about 1,080 s where a
+65-position one needs about 100 s. The other CPU adapters already choose single precision explicitly;
+this sprint makes the choice a typed, observed term rather than a framework default.
+
+### Deliverables
+
+- Carry two terms on the typed worker request: the weight load precision and the intra-op thread
+  bound. The Haskell worker observes the processor's arithmetic features and the delivered CPU quota
+  (the container CPU limit on Linux; the machine's performance cores on Apple) and projects both onto
+  the request. A processor with native half-precision arithmetic keeps the stored precision; any other
+  widens half-precision weights to single precision. The thread bound is the delivered quota rounded
+  up, never the kernel's logical core count. No value is read from the process environment.
+- Every CPU adapter applies both terms programmatically before its first weight is loaded and before
+  any parallel region runs, acknowledges them on the response with the ceiling acknowledgement the
+  adapter already returns, and replaces the framework default load precision in the Transformers CPU
+  adapter. An adapter that receives no precision or thread term is a request-envelope refusal.
+- Charge the weight term at the load precision. The execution shape gains the precision term, the
+  requirement derivation scales the artifact's stored tensor bytes to it, and admission and the
+  conformance acknowledgement both name it, so widening a half-precision checkpoint cannot understate
+  resident memory or exceed the engine's memory limit unadmitted.
+- Report cost from the engine's own record. The adapter returns the number of positions it processed
+  on the worker response, and the engine emits one boundary line per execution naming the request,
+  the positions, and the elapsed time, so cost per position is observable without timing the client.
+- Add an `engine-calibration` integration group owned by this phase. At the start of the integration
+  run it executes two real requests of different sizes on the lane's history-consuming LLM engine and on
+  its cheapest LLM engine, derives a fixed per-request cost and a cost per position from the engines' own
+  records, records them in the run's state, and asserts the cost per position against a per-lane
+  ceiling. The ceiling is the measured single-precision cost times a stated margin, held as named
+  constants beside that derivation. The check fails by name, as `engine too slow: <cost> s/position
+  (ceiling <ceiling>)`, and the measurement is available to later waits in the same run.
+
+### Validation
+
+- Unit tests cover precision selection over processor feature sets (native half precision keeps the
+  stored precision; none widens), thread-bound derivation from a CPU quota, a fractional quota, an
+  unlimited quota, and the Apple performance-core count, request encoding round trips, the widened
+  requirement charge, and refusal of a request missing either term. An adapter that ignores the
+  received precision, and a constant-precision adapter, are independent negative controls.
+- Run `poetry run check-code`, the proto lint with its committed binding snapshot regenerated, and
+  the governed build, aggregate lint/unit, and focused docs/plan gates.
+- On the `linux-cpu` lane, the calibration group passes with a measured cost per position at or below
+  the ceiling, and the per-model group completes the Transformers CPU LLM row with its recorded cost
+  per position under the same ceiling. A deliberately widened ceiling is not a passing run.
+
+### Remaining Work
+
+All deliverables. Then the cohort gate only: Wave R4's selected `apple-silicon` plus native
+`linux-cpu` full-suite results against one frozen implementation, verified against this phase's
+closure bound.
+
+## Sprint 4.53: Derive the Acknowledgement Window from the Admitted Execution Bound [Blocked]
+
+**Status**: Blocked
+**Code-side closure**: Not started.
+**Cohort gate**: Wave R4 — selected `apple-silicon` plus native `linux-cpu`.
+**Blocked by**: Sprint 4.52 — it supplies the lane's cost-per-position ceiling and the engine's recorded cost that the window is derived from.
+**Implementation targets**: `src/Infernix/Runtime/Pulsar.hs`, `src/Infernix/EngineRouting.hs`, `src/Infernix/ExecutionPlan/`, `test/unit/Spec.hs`, `test/integration/Spec.hs`
+**Docs to update**: `documents/architecture/daemon_topology.md`, `documents/tools/pulsar.md`, `documents/development/testing_strategy.md`
+
+### Objective
+
+Make the broker's wait for an engine longer than any execution the plan admitted. The engine pool
+consumer's acknowledgement timeout is a fixed 900 s literal, and an execution over a long replayed
+prefix is able to outlast it, which would turn a slow healthy execution into a redelivered, duplicated
+one. Delivery is at-least-once, and redelivery is reserved for a machine that is gone.
+
+### Deliverables
+
+- Replace the fixed acknowledgement timeout with a window derived from the admitted plan: the
+  engine's fixed per-request cost plus the lane's cost-per-position ceiling times the admitted
+  context length, times a stated margin, never below a named floor. The derivation and its margin are
+  named constants beside the ceiling, and the window is a function of the pool's admitted models, not
+  a literal.
+- Refuse a plan in which a pool's window does not exceed its own admitted bound. A pool with no
+  admitted model keeps the floor.
+- Account executions per request identity from the engine's boundary lines. A request registered more
+  than once outside a deliberately killed engine is a failure of the run, reported with both
+  registrations.
+
+### Validation
+
+- Unit tests with a controlled clock assert that the derived window exceeds the admitted bound for
+  every admitted model on each lane, that a literal window below the bound is refused, and that the
+  floor applies to an empty pool. Controlled children state that they prove the window arithmetic and
+  nothing about a real engine.
+- The integration run's duplicate-execution accounting reports zero unexpected duplicate
+  registrations across the aggregate check on the selected pair, and a deliberately killed engine is
+  the positive control that the accounting does see a redelivery.
+- Run the governed build, aggregate lint/unit, focused docs/plan gates, and Wave R4.
+
+### Remaining Work
+
+All deliverables. Then the cohort gate only: Wave R4's selected pair, shared with Sprints 4.51 and
+4.52.
 
 ## Remaining Work
 
-Sprint 4.51 only. Sprints 4.1–4.50 are closed; their closure evidence is the newest Phase 4 row in the [Recorded Attestations](cohort-validation-waves.md#recorded-attestations): the Apple full suite `run-gSQPVS` and the `linux-cpu` full suite `run-1F5B8L`, each passing all 18 required gates and 21 of 21 browser tests on one source (inventory SHA-256 `41b02982c4d46e90196030ace41210a2dfb6c50973da0d0cfee4e22c776163d5`) with a stable source.
+Sprints 4.51–4.53. Sprints 4.1–4.50 are closed; their closure evidence is the newest Phase 4 row in the [Recorded Attestations](cohort-validation-waves.md#recorded-attestations): the Apple full suite `run-gSQPVS` and the `linux-cpu` full suite `run-1F5B8L`, each passing all 18 required gates and 21 of 21 browser tests on one source (inventory SHA-256 `41b02982c4d46e90196030ace41210a2dfb6c50973da0d0cfee4e22c776163d5`) with a stable source.
 
 ## Documentation Requirements
 
@@ -3573,6 +3687,6 @@ Sprint 4.51 only. Sprints 4.1–4.50 are closed; their closure evidence is the n
 
 **Remediation documentation obligations:**
 
-- Keep the contracts named by Sprints 4.50 prescriptive in `documents/`; implementation state and validation evidence stay in this plan.
+- Keep the contracts named by Sprints 4.50, 4.52, and 4.53 prescriptive in `documents/`; implementation state and validation evidence stay in this plan.
 - Document positive behavior, explicit refusal/unsupported behavior, resource and trust boundaries, and the independent controls that establish each claim.
 - Keep [README.md](README.md), [cohort-validation-waves.md](cohort-validation-waves.md), and [legacy-tracking-for-deletion.md](legacy-tracking-for-deletion.md) aligned with actual outstanding work; delete removal rows only after the named implementation surface is gone.

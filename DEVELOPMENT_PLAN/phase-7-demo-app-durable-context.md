@@ -1,6 +1,6 @@
 # Phase 7: Demo App Multi-User Durable Context
 
-**Status**: Active — Sprints 7.30–7.33 have validated code-side closure. Wave R7 is the remaining cohort gate.
+**Status**: Active — Sprints 7.30 and 7.33 have validated code-side closure. Sprints 7.31 and 7.32 are `Active` with explicit outstanding code-side work, and Sprint 7.34 is `Blocked` by them. Wave R7 is the cohort gate.
 
 **Referenced by**: [README.md](README.md),
 [00-overview.md](00-overview.md), [system-components.md](system-components.md),
@@ -21,7 +21,9 @@ Sprints 7.1–7.29 retain their closed headings and only their established scope
 
 The missing Phase 7 entry in [Recorded Attestations](cohort-validation-waves.md#recorded-attestations) remains unresolved. Preserve closed sprint headings; recover verifiable underlying evidence or rerun the required gates before phase closure.
 
-Implementation follows the named code-side prerequisites below; pending accelerator scheduling alone does not block subsequent implementation. Sprints 7.30–7.33 code-side closure is implemented and validated on native Linux amd64. The selected sign-off is `apple-silicon` plus native `linux-cpu`, recorded in Wave R7 in [cohort-validation-waves.md](cohort-validation-waves.md), against one frozen implementation. Neither lane has validated the new criteria. A pending wave is validation-only once the machine-independent gates pass.
+Sprint 7.31 withdraws a cancelled prompt from the turns an engine replays, and Sprint 7.32 settles a cancelled request with its durable `Cancelled` result and an acknowledgement instead of a negative acknowledgement that redelivers and re-executes it. A cancelled prompt that stays in the replayed prefix makes the next request pay for it, and a negatively acknowledged cancellation executes the withdrawn request again. Sprint 7.34 rebuilds the conversation validators on engine boundary events, the cheapest real engine that carries each property, and deadlines derived from the engine's measured cost.
+
+Implementation follows the named code-side prerequisites below; pending accelerator scheduling alone does not block subsequent implementation. Sprints 7.30 and 7.33 code-side closure is implemented and validated on native Linux amd64; the code-side claims of Sprints 7.31 and 7.32 are narrowed to what each sprint lists as closed. The selected sign-off is `apple-silicon` plus native `linux-cpu`, recorded in Wave R7 in [cohort-validation-waves.md](cohort-validation-waves.md), against one frozen implementation. Neither lane has validated the new criteria. A pending wave is validation-only once the machine-independent gates pass.
 
 ## Current Repo Assessment
 
@@ -1889,7 +1891,7 @@ No new full-suite result is claimed.
 ## Sprint 7.31: Reconstruct Conversation Context and Use Verified Engine KV State [Active]
 
 **Status**: Active
-**Code-side closure**: The daemon reconstructs the ordered prefix from durable history through the request's own offset, requires the recomputed projection hash to match before the engine is reached, carries the verified turns on the worker envelope, and publishes cache validity only from a completed execution. Cache identity binds tenant, context, model, artifact, template, and execution shape.
+**Code-side closure**: The daemon reconstructs the ordered prefix from durable history through the request's own offset, requires the recomputed projection hash to match before the engine is reached, carries the verified turns on the worker envelope, and publishes cache validity only from a completed execution. Cache identity binds tenant, context, model, artifact, template, and execution shape. Outstanding: a prompt resolved by `UserCancel` still contributes its user turn to the replayed prefix.
 **Cohort gate**: Wave R7.
 **Blocked by**: nothing — Sprint 7.30 code-side closure is validated.
 **Implementation targets**: `src/Infernix/Runtime/KVCache.hs`, `src/Infernix/Runtime/Worker.hs`, `src/Infernix/Runtime/Pulsar.hs`, `src/Infernix/Dispatch/SingleFlight.hs`, `python/adapters/`, `test/integration/Spec.hs`
@@ -1916,6 +1918,10 @@ constructed engine state.
   replay explicitly; do not claim a cache hit.
 - Charge resident KV and reconstruction buffers to the bounded execution budget. Remove the
   unused/hash-only success path through the cleanup ledger.
+- Withdraw a cancelled prompt from the replayed turns. The prefix an engine receives omits every
+  prompt resolved by `UserCancel` and any result for it, while the `prefixHash` and the durable
+  projection still cover the complete log so tamper and gap detection are unchanged. A request that
+  follows a cancellation carries only the turns that remain part of the conversation.
 
 ### Validation
 
@@ -1931,12 +1937,17 @@ constructed engine state.
 - Independently remove a retained event, alter its bytes, mismatch `conversationLogOffset`, and
   supply a foreign context with a matching-looking hash. Each fails durable-prefix verification
   before engine use; a complete matching prefix is the positive control.
+- Unit tests over the turn projection assert that a cancelled prompt, and a result for it, contribute
+  no turn; that a prompt cancelled after another prompt completed leaves the completed pair intact;
+  that the hash over the complete log is unchanged by the omission; and that an uncancelled prompt
+  with no result keeps its turn. The paired negative restores the cancelled turn and fails each case.
 - Run the common governed code-side gates and Wave R7 with explicit reuse versus replay results
   for supported backends.
 
 ### Remaining Work
 
-Cohort gate only: record Wave R7's selected pair, including the multi-turn request whose second
+Withdraw a cancelled prompt from the replayed turns and add the turn-projection tests. Then the
+cohort gate: record Wave R7's selected pair, including the multi-turn request whose second
 answer depends on a fact in the first. No engine binding in the supported set holds KV state across
 requests, so every backend is told to replay and reports replay; the reuse arm is exercised by the
 identity and publication assertions rather than by a backend that cannot honour it.
@@ -1944,7 +1955,7 @@ identity and publication assertions rather than by a backend that cannot honour 
 ## Sprint 7.32: Cancel Engine Execution Before Releasing Execution Authority [Active]
 
 **Status**: Active
-**Code-side closure**: The coordinator forwards a typed cancellation to the substrate's cancel topic, every engine consumes it, and the machine running that request interrupts it. The execution registers under its durable identity inside the execution authority, so the authority is released only after the interrupted execution's own cleanup is terminal.
+**Code-side closure**: The coordinator forwards a typed cancellation to the substrate's cancel topic, every engine consumes it, and the machine running that request interrupts it. The execution registers under its durable identity inside the execution authority, so the authority is released only after the interrupted execution's own cleanup is terminal. Outstanding: the interrupted request is not settled. The consumer negatively acknowledges it, the broker redelivers it, and the engine executes the withdrawn request again after the successor; no durable `Cancelled` result is published.
 **Cohort gate**: Wave R7.
 **Blocked by**: nothing — Sprint 7.31 code-side closure is validated.
 **Implementation targets**: `src/Infernix/Runtime/Pulsar.hs`, `src/Infernix/Runtime/Worker.hs`, `src/Infernix/Runtime/CappedEngine.hs`, `src/Infernix/Dispatch/SingleFlight.hs`, `test/integration/Spec.hs`, `web/playwright/inference.spec.js`
@@ -1968,6 +1979,12 @@ execution's verified cleanup before that successor starts.
 - Define the completion/cancellation winner, duplicate cancel handling, late result suppression,
   and restart/redelivery recovery without falsely claiming exactly-once computation.
 - Expose cancellation progress and failure visibly through durable conversation state.
+- Settle a cancelled running request as a terminal event: publish the durable `Cancelled` result
+  through the result bridge, then acknowledge the pool message. A cancellation never negatively
+  acknowledges, because redelivery would execute the request the user withdrew; the engine executes
+  a cancelled request at most once. Extract the acknowledgement decision as a pure function over the
+  execution outcome (completed, failed, cancelled, shut down) so each settlement is tested without a
+  broker.
 
 ### Validation
 
@@ -1978,11 +1995,18 @@ execution's verified cleanup before that successor starts.
   cancellation winning, lost consumer/restart, late result, and cleanup failure.
 - A disabled cancellation consumer must fail the runtime assertion even if the browser already
   displays a cancellation event. Normal completion without cancellation is the positive control.
+- Unit tests over the extracted settlement function assert that cancellation acknowledges after the
+  terminal result and never negatively acknowledges, that failure and completion keep their
+  settlement, and that shutdown before a terminal result leaves the message unacknowledged. A
+  composition test with a controlled child proves the successor stays blocked until the cancelled
+  execution's cleanup is terminal and states that it proves ordering only.
 - Run the common governed code-side gates and Wave R7, including the routed browser cancel flow.
 
 ### Remaining Work
 
-Cohort gate only: record Wave R7's selected pair, including the routed browser cancel flow and the
+Settle a cancelled request with its durable `Cancelled` result and an acknowledgement, add the
+settlement and ordering tests, and delete the negative-acknowledgement path. Then the cohort gate:
+record Wave R7's selected pair, including the routed browser cancel flow and the
 completion-versus-cancellation race against a real engine. No new full-suite result is claimed.
 
 ## Sprint 7.33: Bound Artifact Preview and Verify MIDI and Media Rendering [Active]
@@ -2035,9 +2059,72 @@ scheduling audio from the decoded notes removes the missing asset rather than sh
 megabytes of samples to restore it. The observable signal is the note events the renderer decoded,
 which a renderer that failed to load an instrument could not produce.
 
+## Sprint 7.34: Bound Conversation Validators by Engine Events and Derived Deadlines [Blocked]
+
+**Status**: Blocked
+**Code-side closure**: Not started.
+**Cohort gate**: Wave R7.
+**Blocked by**: Sprint 6.56, Sprint 7.31, and Sprint 7.32 — the validators consume the deadline kernel and evidence waits, and assert the cancelled-prompt withdrawal and the durable `Cancelled` settlement.
+**Implementation targets**: `test/integration/Spec.hs`, `test/unit/Spec.hs`, `web/playwright/inference.spec.js`
+**Docs to update**: `documents/development/demo_app_test_plan.md`, `documents/development/testing_strategy.md`, `documents/engineering/testing.md`
+
+### Objective
+
+Make the conversation validators prove their properties at the earliest observable engine event on
+the cheapest real engine that can carry them, so the check is bounded by what it asserts and not by
+how slow one engine is. The multi-turn, cancellation, restart, and throughput validators currently run
+every step on the slowest conversation engine and wait for whole completions under one fixed per-lane
+deadline. That makes the check cost hours on `linux-cpu`, fails it on a deadline unrelated to any
+property, and leaves the properties weaker than their contract: the multi-turn prompts never depend on
+each other, the restart never observes the in-flight prompt executing before the kill, and the cancel
+step asserts at most one terminal result where the contract requires a durable `Cancelled` result.
+
+### Deliverables
+
+- Multi-turn validator: runs on an engine that consumes conversation history. It asserts the engine's
+  verified-prefix event for the second turn as soon as the request reaches the engine, and asserts
+  fact-dependence by input sensitivity: two contexts that differ only in a fact stated in the first
+  turn produce different second-turn results under pinned deterministic decoding, and a replicate of
+  one context reproduces its own result exactly. The completion wait uses the derived deadline.
+- Cancellation validator: the victim is a short standard prompt whose execution start the engine
+  event stream confirms, escalating to a longer prompt when the cancel arrives after the engine
+  already finished. It asserts the engine's cancellation outcome, exactly one durable `Cancelled`
+  result with an acknowledgement and no redelivery, exactly one execution of the cancelled prompt,
+  and the successor's registration after that outcome as the proof that authority was released. The
+  successor runs in a second context on the lane's cheapest real LLM engine and completes under the
+  derived deadline. A later request in the cancelled context carries no turn for the cancelled prompt.
+- Restart validator: prompts A and B run on the cheapest real LLM engine; the engine's process-start
+  event for A precedes the coordinator restart, and A and B each complete exactly once. The fixed
+  recovery bound is replaced by the derived deadline for two serial executions.
+- Throughput validator: runs on the cheapest real LLM engine, and its p95 ceiling is the derived
+  per-prompt deadline times the prompt count.
+- Delete the per-lane inference deadline constants, the fixed restart recovery bound, the fixed
+  engine-start wait, the fixed dispatcher-discovery sleep, and the oversized cancel-victim prompt from
+  the integration suite; every caller takes the kernel or an evidence wait. Assign the conversation
+  groups to this phase as their owner.
+- Add the controlled-child unit tests the doctrine allows, each stating the single property it
+  proves: the replay/live fold step that deduplicates the overlap, and the parameterised cleanup
+  bound.
+
+### Validation
+
+- Each validator keeps an independent negative control: a context-free adapter fails the
+  fact-dependence assertion; a consumer that negatively acknowledges a cancellation fails the
+  exactly-once and no-redelivery assertions; an engine that is not observed executing before the
+  restart fails the restart assertion; a stub engine is not substituted at the integration tier.
+- On the selected pair the receipt itemizes each conversation group's elapsed time, and the named
+  engine-speed check and the lane budget report from Sprints 4.52 and 6.56 are present.
+- Run governed build, aggregate lint/unit, focused docs/plan gates, then Wave R7's selected pair on one
+  frozen source, verifying each lane's receipt against this phase's closure bound.
+
+### Remaining Work
+
+All deliverables. Then the cohort gate only: Wave R7's selected `apple-silicon` plus native
+`linux-cpu` full-suite results against one frozen implementation, including Sprints 7.30–7.33.
+
 ## Remaining Work
 
-Cohort gate only: record Wave R7's `apple-silicon` plus native `linux-cpu` full-suite results with appropriately rebuilt packages. Sprints 7.30–7.33 have code-side closure; no new cohort result is claimed. Closed sprint headings retain only their established scope; the follow-on criteria are the phase's outstanding work.
+Sprints 7.31 and 7.32 complete their outstanding code-side work, Sprint 7.34 follows, and then Wave R7's `apple-silicon` plus native `linux-cpu` full-suite results with appropriately rebuilt packages. Sprints 7.30 and 7.33 have code-side closure; no new cohort result is claimed. Closed sprint headings retain only their established scope; the follow-on criteria are the phase's outstanding work.
 
 ## Documentation Requirements
 
@@ -2047,5 +2134,5 @@ Cohort gate only: record Wave R7's `apple-silicon` plus native `linux-cpu` full-
 - [Demo design](../documents/architecture/demo_app_design.md), [web UI architecture](../documents/architecture/web_ui_architecture.md), [web portal](../documents/reference/web_portal_surface.md), and [API surface](../documents/reference/api_surface.md): durable UI state, explicit render/load errors, self-hosted MIDI assets, and meaningful media rendering/playback.
 - [Keycloak](../documents/tools/keycloak.md), [access control](../documents/architecture/access_control_doctrine.md), and [frontend contracts](../documents/development/frontend_contracts.md): auth, user/admin boundaries, Haskell-owned snapshots and generated browser contracts.
 - [Kubernetes storage](../documents/engineering/k8s_storage.md), [cluster runbook](../documents/operations/cluster_bootstrap_runbook.md), and [Apple runbook](../documents/operations/apple_silicon_runbook.md): platform-service PVCs, no daemon PVCs, one process per role per machine, and explicit Apple host-engine startup.
-- [Testing strategy](../documents/development/testing_strategy.md), [demo test plan](../documents/development/demo_app_test_plan.md), and [testing doctrine](../documents/engineering/testing.md): positive and adversarial execution evidence, required-check accounting, real broker restart, history-dependent inference, cancellation, preview bounds, and media output.
+- [Testing strategy](../documents/development/testing_strategy.md), [demo test plan](../documents/development/demo_app_test_plan.md), and [testing doctrine](../documents/engineering/testing.md): positive and adversarial execution evidence, required-check accounting, real broker restart, history-dependent inference, cancellation, preview bounds, media output, work-proportional deadlines, and waits on engine boundary events.
 - [Root README](../README.md) summarizes and links to these contracts. [Plan README](README.md), [system components](system-components.md), [cohort waves](cohort-validation-waves.md), and [deletion ledger](legacy-tracking-for-deletion.md) hold actual scope, evidence obligations, and only still-existing removal surfaces.

@@ -171,7 +171,10 @@ Rules:
   initializing an empty queue
 - engine-pool messages are acknowledged only after engine materialization, inference, and durable
   result publication succeed, while failed materialization leaves the message unacked or negatively
-  acknowledged for redelivery
+  acknowledged for redelivery. A cancelled request is settled by its durable `Cancelled` result
+  followed by acknowledgement, never by negative acknowledgement. The consumer's acknowledgement
+  timeout is derived from the admitted execution bound and exceeds it, so a healthy slow execution is
+  never redelivered by timeout
 - cancellation is keyed to the canonical inference request and reaches the executing engine. The
   engine stops and reaps the owned computation and releases affected cache state before terminal
   `Cancelled` publication, then releases its serialized execution authority; a

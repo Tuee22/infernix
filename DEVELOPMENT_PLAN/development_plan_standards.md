@@ -661,6 +661,13 @@ Substrate-specific validation is explicit.
   CPU or Apple runs may mark an inapplicable GPU check not-applicable, recording the reason.
 - Every fixture process is owned through cleanup and reaping on success, failure, timeout, and
   cancellation. Aggregate exit status is checked alongside required-check execution records.
+- A client deadline on an inference is derived from the engine's measured cost for the work the
+  request carries, plus a stated margin, and is capped below the broker acknowledgement window. It
+  is not an authored per-lane constant. Engine speed is asserted by its own named check, so a slow
+  engine fails as slow and a stalled engine fails as stalled. A validator waits on the earliest
+  engine boundary event that proves its property and uses the cheapest real engine that can carry it;
+  the realness contract still bars stubs at the integration tier. The canonical rules live in
+  [../documents/engineering/testing.md](../documents/engineering/testing.md#cost-deadlines-and-liveness).
 - Apple harness orchestration starts and cleans up its own host engine and proves the cluster
   coordinator-to-host Pulsar handoff. Operator instructions separately require an explicit host
   engine process after `cluster up`; harness-owned startup does not validate that manual flow.
@@ -862,6 +869,24 @@ and is listed below as something a clean report leaves open.
 What a clean report does not establish: that the plan is well written, that a
 recorded status is true, that a cited receipt describes a run that happened, or
 that a `Done` cites the attestation row its evidence produced.
+
+#### Q. Closure scope by owner
+
+A phase's closure is a claim about the behavior that phase owns, so the evidence it rests on is the
+subset of the required-check inventory owned by that phase or an earlier one. Every required check,
+and every group of assertions inside the aggregate integration check, declares its owner phase in the
+structured receipt. The aggregate run still executes the whole inventory on one source and reports
+every entry, and `infernix test all` still exits non-zero when any entry fails; a scoped closure
+reads only the entries at or below its own phase, and entries owned by later phases are recorded as
+later-owned and are never consulted. Groups run in ascending owner order inside one cluster
+lifetime, and a failed group does not stop the groups that do not name it as a prerequisite, so a
+defect in later-owned behavior can neither block an earlier phase's attestation nor hide an
+earlier-owned group from the run. Without this rule a phase closes only when every later phase's
+checks also pass, which is the forward dependency Section A forbids written as evidence.
+
+One pair of full-suite runs on one frozen source discharges every open wave whose code-side closure
+is complete on that source. Each such phase appends its own attestation row recording its closure
+scope, and no phase waits for a run that its own scope does not need.
 
 #### Q. Execution evidence and trust boundary
 

@@ -107,7 +107,14 @@ The unit layer runs through the `infernix-unit` Cabal stanza and the PureScript
 
 ## Integration Layer
 
-The integration layer runs through the `infernix-integration` Cabal stanza.
+The integration layer runs through the `infernix-integration` Cabal stanza. Its assertions are
+grouped by owner and execute in ascending owner order inside one cluster lifetime, as specified in
+[the testing doctrine](../engineering/testing.md#execution-evidence-and-trust-boundary). Every
+inference wait follows
+[cost, deadlines, and liveness](../engineering/testing.md#cost-deadlines-and-liveness), and an
+engine-calibration check measures the engine's cost per prompt position on the lane's engines
+before any work-proportional deadline is computed. It fails by name, reporting the measured cost
+beside the lane's ceiling, when the engine is slower than the lane allows.
 
 Coverage:
 
@@ -137,7 +144,8 @@ Coverage:
   producer names and WebSocket `initialSequenceId`-backed sequence ids, then asserts the broker
   stored exactly one conversation event and one draft event.
 - **Durable-context prompt round-trip.** The suite publishes context metadata, creates the
-  conversation topic, waits for dispatcher discovery, submits a prompt, and asserts a completed
+  conversation topic, waits for dispatcher discovery by observing the coordinator's own discovery
+  evidence rather than a fixed sleep, submits a prompt, and asserts a completed
   `ConversationInferenceResultEvent` appears on the real conversation log after the coordinator
   contexts consumer hydrates `ContextModelMap` and the dispatcher → request/batch → engine →
   result-bridge path runs.
@@ -153,23 +161,35 @@ Coverage:
   counts with no extras, and reports p95 completion latency for the full-suite smoke gate. Prompts
   request an exact short response so the smoke measures routing and queue behavior instead of
   spending its budget on unconstrained prose. Because one machine owns exactly one engine process,
-  completion uses one substrate-specific deadline for the full serial engine queue rather than a
-  short timeout attached to whichever concurrently dispatched context the harness inspects first. The
+  completion uses one derived deadline for the full serial engine queue (the work-proportional
+  per-prompt deadline times the prompt count) rather than a short timeout attached to whichever
+  concurrently dispatched context the harness inspects first. The
   `validateMultiUserDurablePromptThroughputWith` surface permits larger matrices without changing
   the test body.
-- **Dispatcher replay.** Hold prompt A in observed execution, acknowledge queued prompt B, restart
-  the owning coordinator with its existing subscription, and require B to dispatch and complete
-  after A resolves. Test replay/live overlap and missing or invalid checkpoint/history. A fresh
+- **Dispatcher replay.** Hold prompt A in observed execution (the engine's process-start event for
+  A precedes the restart), acknowledge queued prompt B, restart the owning coordinator with its
+  existing subscription, and require B to dispatch and complete after A resolves. Both prompts run on
+  the lane's cheapest real LLM engine, and each completes exactly once. Test replay/live overlap and missing or invalid checkpoint/history. A fresh
   subscription or an in-memory fold does not establish this restart property.
-- **Runtime KV-cache path.** Multi-turn real inference requires information from an earlier turn.
-  Instrument the engine boundary to establish verified history/offset/hash consumption and genuine
-  state construction. Native reuse is asserted only for engines supporting an actual retained state
+- **Runtime KV-cache path.** Multi-turn real inference requires information from an earlier turn,
+  and the second answer depends on a fact stated only in the first. It runs on an engine that
+  consumes conversation history. Instrument the engine boundary to establish verified
+  history/offset/hash consumption and genuine state construction; the engine's verified-prefix
+  event is asserted as soon as the request reaches the engine, and the completion wait is the
+  work-proportional deadline. Native reuse is asserted only for engines supporting an actual retained state
   handle; one-request subprocesses must demonstrate history-fed reconstruction. Tampered hash/offset,
   missing history, failed construction, model changes, cancellation, and restart are independent
   negatives. An enum or metadata-map hit is insufficient, and retained state remains memory-accounted.
 - **Engine cancellation.** Cancel before dispatch and during observed execution, including
-  completion/redelivery races. Require one durable terminal outcome, bounded child termination and
-  reaping, released execution authority, invalidated state, and successful subsequent work.
+  completion/redelivery races. The cancelled request is a short standard prompt whose execution is
+  observed to have started, and the run escalates to a longer prompt when the cancel arrives after
+  the engine already finished. Require one durable `Cancelled` terminal result, acknowledged by the
+  engine and never redelivered or re-executed, bounded child termination and reaping, released
+  execution authority, and invalidated state. The engine's registration of the successor request
+  after the cancellation outcome proves the authority was released; the successor then completes on
+  the lane's cheapest real LLM engine in a second context. Execution of the cancelled prompt is
+  asserted to occur exactly once. The cancelled prompt contributes no turn to a later request's
+  replayed prefix.
 - **Real cache lifecycle.** Hydrate verified model artifacts into the actual engine-owned cache,
   execute, evict the selected idle generation, rebuild, and execute again. Assert owner/runtime/model
   identity, measured counts, missing/corrupt-payload refusal, and active-reader exclusion. A webapp
@@ -392,9 +412,10 @@ Ordinary full-suite defaults:
 - prompt: an exact short-response instruction carrying a unique validation token
 - generation shape: the generated demo LLM catalog carries a 64-token bound, consumed by the
   framework and native engine invocation rather than restated in the test or runner
-- model: substrate-appropriate primary LLM lane
-  (`linux-cpu` → SmolLM2-135M-Instruct on Transformers + PyTorch CPU; `linux-gpu` →
-  Qwen2.5-1.5B-Instruct on vLLM; `apple-silicon` → Qwen1.5-1.8B-Chat-4bit on MLX-LM)
+- model: the substrate's cheapest real LLM engine, because routing, ordering, and queue behavior do
+  not depend on the model's context handling
+  (`linux-cpu` → TinyLlama on llama.cpp; `linux-gpu` → Qwen2.5-1.5B-Instruct on vLLM;
+  `apple-silicon` → Qwen1.5-1.8B-Chat-4bit on MLX-LM)
 
 The helper is parameterized by `ThroughputMatrix`; stress runs can raise N/K/P, while the ordinary
 full-suite gate keeps the compact matrix so validation remains bounded.
@@ -411,9 +432,11 @@ Assertions:
 4. **Batching is observed.** For engines that support continuous batching, total throughput
    exceeds single-stream throughput by a configurable margin recorded in the assertion.
 5. **Bounded p95 latency.** 95th-percentile per-prompt wall-clock latency stays under a
-   substrate-specific full-queue ceiling. The ceiling is the lane's bounded per-prompt queue slot
-   (180 seconds on Apple, 300 seconds on Linux CPU, and 120 seconds on Linux GPU) multiplied by
-   N × K × P, matching the supported one-engine-per-machine topology.
+   full-queue ceiling derived from the engine's measured cost: the work-proportional per-prompt
+   deadline defined in [the testing doctrine](../engineering/testing.md#cost-deadlines-and-liveness)
+   multiplied by N × K × P, matching the supported one-engine-per-machine topology. The ceiling is
+   never an authored per-lane constant, and a p95 above it reports engine speed through the named
+   speed check before it is reported as a queue defect.
 6. **No producer-dedup false positives.** Every `UserPrompt` with a unique
    `clientIdempotencyKey` produces exactly one inference dispatch and exactly one result.
 

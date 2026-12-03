@@ -1,6 +1,6 @@
 # Phase 6: Validation, E2E, and Hardening
 
-**Status**: Done — Sprint 6.55 closed on `linux-gpu` plus native `linux-cpu` ([attestation](cohort-validation-waves.md#recorded-attestations)).
+**Status**: Active — Sprint 6.56 is `Blocked`; Sprint 6.55 closed on `linux-gpu` plus native `linux-cpu` ([attestation](cohort-validation-waves.md#recorded-attestations)).
 
 **Referenced by**: [README.md](README.md),
 [00-overview.md](00-overview.md), [system-components.md](system-components.md),
@@ -22,9 +22,11 @@ The existing Phase 6 row in [Recorded Attestations](cohort-validation-waves.md#r
 
 Implementation follows the named code-side prerequisites below; pending accelerator scheduling alone does not block subsequent implementation. The engine-log selector and GPU framework budget require code-side revalidation. The selected sign-off is `linux-gpu` plus native `linux-cpu`, recorded in Wave R6 in [cohort-validation-waves.md](cohort-validation-waves.md), against one frozen implementation. Both lanes have now validated these criteria; see the Phase 6 row in Recorded Attestations.
 
+Sprint 6.56 gives the validation harness the mechanics that keep slow engines, inherited work, and fixed constants from masquerading as stalls: deadlines derived from a measured engine cost, waits on the earliest engine boundary event, slow-versus-stalled classification, run isolation from earlier runs' retained requests, and a declared lane budget. It adds no CUDA-bound deliverable, so its sign-off is `apple-silicon` plus native `linux-cpu` in Wave R6, against one frozen implementation, verified against this phase's closure bound.
+
 ## Current Repo Assessment
 
-The lint, unit, integration, and browser entrypoints exist. Sprint 6.55 owns required-check accounting, actual CUDA execution in the supported engine workload, fixture cleanup, and results. Existing Phase 6 evidence is scope-limited and does not prove checks that were skipped or assertions that only accepted a refusal. Kernel prevention, sampled breach, engine failure, and missing result require distinct evidence.
+The lint, unit, integration, and browser entrypoints exist. Sprint 6.55 owns required-check accounting, actual CUDA execution in the supported engine workload, fixture cleanup, and results. Existing Phase 6 evidence is scope-limited and does not prove checks that were skipped or assertions that only accepted a refusal. Kernel prevention, sampled breach, engine failure, and missing result require distinct evidence. Sprint 6.56 owns the deadline kernel, evidence waits, slow-versus-stalled classification, run isolation, and the lane budget; until it closes, inference waits are fixed per-lane constants and a failed run's unanswered requests carry into the next run.
 
 ## Validation Surface
 
@@ -104,6 +106,67 @@ contracts, and generated-catalog logic, and put the validation doctrine in canon
 
 None. Wave R6 closed: `linux-gpu` full suite `run-9xWddG` and native-amd64 `linux-cpu` full suite `run-lxzVpV` both exited 0 against one frozen implementation, including the required real-output rows, Demucs/Torch/SoundFile provisioning on the CPU lane, and the NVIDIA validation stage on the GPU lane.
 
+## Sprint 6.56: Derive Inference Deadlines, Isolate Runs, and Budget the Lane [Blocked]
+
+**Status**: Blocked
+**Code-side closure**: Not started.
+**Cohort gate**: Wave R6 — selected `apple-silicon` plus native `linux-cpu`.
+**Blocked by**: Sprint 4.52 — its recorded engine calibration and engine boundary lines are the measurement the deadline kernel reads.
+**Implementation targets**: `src/Infernix/Validation.hs`, `src/Infernix/Cluster/Internal.hs`, `test/integration/Spec.hs`, `test/unit/Spec.hs`
+**Docs to update**: `documents/engineering/testing.md`, `documents/development/testing_strategy.md`, `documents/operations/cluster_bootstrap_runbook.md`
+
+### Objective
+
+Stop the harness from reporting a slow engine, an inherited queue, or an out-of-date constant as a
+stalled platform. The integration suite waits on inference with one fixed per-lane constant sized in
+the past for short single-turn prompts; that constant also bounds throughput, so a request that carries
+a longer replayed prefix fails it deterministically while the engine is progressing. A failed run
+leaves its unanswered requests in retained broker state and the next run's single engine executes them
+first, adding tens of minutes to the next run and corrupting its timings. Aggregate run time is
+not reported against any declared budget, so the cost of the cluster lifecycle (more than half of a
+`linux-cpu` run) is invisible.
+
+### Deliverables
+
+- A deadline kernel. A client wait on an inference is the engine's calibrated fixed cost plus the
+  calibrated cost per position times the request's positions (verified prefix plus generation
+  bound), times a stated margin, capped strictly below the acknowledgement window. The calibration is
+  the record the engine-calibration group produced in the same run; an absent calibration fails
+  closed and never falls back to a constant. The margin and cap are named constants beside the kernel.
+- Evidence waits. A typed wait observes an engine boundary line — request registration, verified
+  prefix, process start, cancellation outcome — through a bounded readiness poll that returns the
+  observed evidence with its timing, or a typed timeout that names the last evidence seen. A wait for
+  coordinator discovery observes the coordinator's own discovery evidence, replacing the fixed
+  sleep.
+- Slow-versus-stalled classification. When a deadline expires, the failure report states whether the
+  engine was progressing (its child's CPU or its boundary lines advanced inside the last interval) or
+  stalled, and prints the measured cost against the derived bound.
+- Run isolation. Before cluster work begins, the harness detects unanswered requests belonging to an
+  earlier run in the retained broker state of its harness-owned identities and resets that harness
+  state under the cluster lease, reporting which requests it cleared. The same reset runs on every
+  exit path, passing or failing, and still preserves validation receipts, locks, and secrets.
+- Lane budget. The receipt itemizes cluster lifecycle time and inference time per group and reports
+  the aggregate elapsed time against a per-lane declared budget held as named constants with their
+  measured basis. Exceeding the budget is a distinct named result that does not change a passing
+  correctness outcome.
+
+### Validation
+
+- Unit tests with a controlled clock and controlled engine logs assert: the deadline grows with
+  positions and never exceeds the acknowledgement-window cap; an absent calibration refuses; a wait
+  returns observed evidence, and a missing event returns a typed timeout naming the last evidence; a
+  progressing log classifies slow and a static one classifies stalled; a stale request is detected and
+  reset on a failing exit path as well as a passing one; the budget report itemizes and flags
+  exceedance without altering a pass. Each positive control is paired with the negative that breaks
+  only its own condition, and each controlled child states what it proves.
+- Run governed build, aggregate lint/unit, focused docs/plan gates, then Wave R6's selected pair on one
+  frozen source, verifying each lane's receipt against this phase's closure bound.
+
+### Remaining Work
+
+All deliverables. Then the cohort gate only: Wave R6's selected `apple-silicon` plus native
+`linux-cpu` full-suite results, shared with the other open waves as Section Q allows.
+
 ## Documentation Requirements
 
 **Engineering docs to create/update:**
@@ -168,6 +231,6 @@ None. Wave R6 closed: `linux-gpu` full suite `run-9xWddG` and native-amd64 `linu
 
 **Remediation documentation obligations:**
 
-- Keep the contracts named by Sprints 6.55 prescriptive in `documents/`; implementation state and validation evidence stay in this plan.
+- Keep the contracts named by Sprints 6.55 and 6.56 prescriptive in `documents/`; implementation state and validation evidence stay in this plan.
 - Document positive behavior, explicit refusal/unsupported behavior, resource and trust boundaries, and the independent controls that establish each claim.
 - Keep [README.md](README.md), [cohort-validation-waves.md](cohort-validation-waves.md), and [legacy-tracking-for-deletion.md](legacy-tracking-for-deletion.md) aligned with actual outstanding work; delete removal rows only after the named implementation surface is gone.

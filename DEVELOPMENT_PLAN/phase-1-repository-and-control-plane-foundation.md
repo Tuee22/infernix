@@ -1,6 +1,6 @@
 # Phase 1: Repository and Control-Plane Foundation
 
-**Status**: Done — Sprints 1.44–1.61 are validated by the [Phase 1 attestation](cohort-validation-waves.md#recorded-attestations).
+**Status**: Active — Sprint 1.62 is `Planned`; Sprints 1.1–1.61 retain their closed scope, validated by the [Phase 1 attestation](cohort-validation-waves.md#recorded-attestations).
 
 **Referenced by**: [README.md](README.md), [00-overview.md](00-overview.md), [system-components.md](system-components.md), [../documents/architecture/configuration_doctrine.md](../documents/architecture/configuration_doctrine.md), [../documents/engineering/host_tools_manifest.md](../documents/engineering/host_tools_manifest.md)
 
@@ -13,9 +13,11 @@
 
 Sprints 1.1–1.61 are implemented and validated. The selected `apple-silicon` and native `linux-cpu` full suites are recorded in [Recorded Attestations](cohort-validation-waves.md#recorded-attestations).
 
+Sprint 1.62 gives every required check an owner phase so that a closure reads only the evidence its own phase and earlier phases own. The selected sign-off is `apple-silicon` plus native `linux-cpu`, recorded in Wave R1 in [cohort-validation-waves.md](cohort-validation-waves.md), against one frozen implementation. Wave R1 is validated on the scoped inventory this sprint introduces.
+
 ## Current Repo Assessment
 
-The binary owns validation, launcher identity, configuration generation, lifecycle authority, bounded resource admission, and retained-storage selection. The chart and warmup inventory use the same pinned multi-architecture MinIO distribution. Browser artifact and upload state survives asynchronous view replacement, and queued dispatch remains bound to its reconstructed durable prefix.
+The binary owns validation, launcher identity, configuration generation, lifecycle authority, bounded resource admission, and retained-storage selection. The required-check inventory is closed and typed but carries no owner: a closure for any phase reads the whole aggregate result, so a defect in newer behavior blocks the attestation of older behavior. Sprint 1.62 owns that gap. The chart and warmup inventory use the same pinned multi-architecture MinIO distribution. Browser artifact and upload state survives asynchronous view replacement, and queued dispatch remains bound to its reconstructed durable prefix.
 
 ## Substrate Foundation
 
@@ -3405,6 +3407,62 @@ Preserve non-root workload access to retained state when a Linux launcher uses a
 ### Remaining Work
 
 None.
+
+## Sprint 1.62: Scope Closure Evidence by Owner Phase [Planned]
+
+**Status**: Planned
+**Code-side closure**: Not started.
+**Cohort gate**: Wave R1 — selected `apple-silicon` plus native `linux-cpu`.
+**Blocked by**: nothing — Sprint 1.61 is closed.
+**Implementation targets**: `src/Infernix/Validation.hs`, `src/Infernix/CLI.hs`, `src/Infernix/CommandRegistry.hs`, `test/integration/Spec.hs`, `test/unit/Spec.hs`
+**Docs to update**: `documents/engineering/testing.md`, `documents/development/testing_strategy.md`, `documents/development/demo_app_test_plan.md`, `documents/reference/cli_reference.md`, `documents/reference/cli_surface.md`
+
+### Objective
+
+Make a phase's closure evidence the part of the run that phase owns. Every phase closes on one
+`infernix test all` result, and that result includes assertions for behavior introduced by later
+phases, so a defect in newer behavior currently prevents the attestation of older behavior even
+though the older phase's own checks passed. A plan whose earlier phases cannot close without later
+ones is not workable in numerical order, so the closure inventory is owner-scoped and the aggregate
+integration check is ordered by owner.
+
+### Deliverables
+
+- Give every entry of the closed required-check inventory a typed owner phase, held in one table
+  beside `requiredChecks` so that adding an entry without an owner does not compile. The aggregate
+  integration check contributes one inventory entry per owned assertion group instead of one entry
+  for the whole check, and each existing `integration-step` belongs to exactly one group.
+- Execute the integration groups in ascending owner order inside the one cluster lifetime the check
+  already uses. Record a failed group and continue with every group that does not declare it a
+  prerequisite; a group whose prerequisite failed is recorded as not executed with that reason and
+  never as passed. Cluster bring-ups and teardowns are not multiplied: the groups share the lifetime.
+- Record each entry's owner, outcome, and elapsed time in the structured receipt. Receipt
+  verification accepts a closure bound and checks exactly the entries owned at or below it: a
+  missing, duplicated, skipped, or failed entry at or below the bound fails verification, an entry
+  above the bound is listed as later-owned with its own outcome and is never consulted, and an
+  altered owner tag fails verification.
+- Keep the aggregate exit status a claim about the whole inventory: `infernix test all` exits
+  non-zero whenever any entry fails, and the attestation row records the closure bound it was
+  verified against.
+- Assign each existing integration group its owner from the phase whose sprint introduced the
+  behavior it proves, and document the assignment rule where the inventory is documented.
+
+### Validation
+
+- Unit tests over controlled receipts assert each owner-scoping rule independently: a bound reads
+  only entries at or below it; a failure above the bound leaves a lower closure verifiable; a failure
+  at or below the bound fails that closure and every higher one; a dropped, duplicated, or skipped
+  entry fails; an altered owner tag fails; ascending execution order holds; a group with a failed
+  prerequisite is recorded as not executed. Every positive control is paired with the negative that
+  breaks only its own condition.
+- Run governed build, aggregate lint/unit, focused docs/plan gates, then Wave R1's selected pair on
+  one frozen source, verifying each lane's receipt against the Phase 1 closure bound.
+
+### Remaining Work
+
+All deliverables. Then the cohort gate only: record Wave R1's selected `apple-silicon` plus native
+`linux-cpu` full-suite results against one frozen implementation, shared with the other open waves
+as Section Q allows.
 
 ## Documentation Requirements
 

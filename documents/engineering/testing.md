@@ -54,6 +54,17 @@
 
 Agents rebuild the relevant package or image as appropriate before testing to keep the tested code synchronized with the intended changes. The development plan records the tested source or build, lane and device context, checks performed, and outcomes. Detailed receipts, logs, and output artifacts may be retained for debugging but are not required as historical records. [Docker policy](docker_policy.md#source-and-image-identity) describes the launcher handoff.
 
+The required-check inventory is owner-scoped. Every required check, and every group of assertions
+inside the aggregate integration check, declares its owner: the development-plan phase that
+introduced the behavior it proves. A closure for a phase consults only the inventory entries owned by
+that phase or an earlier one. Entries owned by later phases still execute and are reported with their
+own outcomes, but an earlier phase's closure never reads them, so a defect in newer behavior cannot
+prevent an older contract from being attested. Groups execute in ascending owner order inside one
+cluster lifetime, and a failed group is recorded while every group that does not name it as a
+prerequisite continues, so a failure in later-owned behavior cannot hide an earlier-owned group from
+the run. A zero aggregate exit remains a claim about the whole inventory; a scoped closure is a claim
+about the inventory subset it names.
+
 Report executed successes, expected refusals or breaches, failures, skips, and not-applicable checks separately. Missing required interpreter/device/allocation prerequisites, timeouts, missing required results during the run, and skipped mandatory assertions fail closure even when a process returns zero. An all-refused catalog cannot prove inference support; designated real-output cases must execute successfully.
 
 GPU parser/arithmetic checks are machine-independent. Live GPU observations and CUDA allocation
@@ -73,6 +84,41 @@ This evidence model addresses success-shaped substitutes; it is not an absolute
 unspoofability claim. An actor controlling both executor and evidence storage can forge internally
 consistent records. Build and runner review establish the trusted
 boundary; a historical attestation is not independent proof of execution. The development plan owns current implementation and attestation status.
+
+## Cost, Deadlines, and Liveness
+
+A validator proves a property, and it proves that property as cheaply as the real platform allows.
+Time is evidence about the engine and never a substitute for a property.
+
+- **Liveness and speed are separate checks.** A correctness assertion fails when the property is
+  false or when the engine demonstrably makes no progress. An engine that is progressing but slower
+  than a stated ceiling fails a distinct named speed check that reports the measured cost beside the
+  ceiling. A single fixed timeout never plays both roles, because it then reports a slow engine as a
+  stalled one.
+- **A deadline is derived from a measurement, and bounds work, not wall time.** Every client wait on
+  an inference is the engine's fixed per-request cost plus its measured per-position cost times the
+  positions the request carries (verified prefix plus generation bound), times a stated margin, and
+  is capped strictly below the broker acknowledgement window. The per-position cost is observed on the
+  engine under test in the same run, never authored beside the test. A constant sized for one request
+  shape does not gate another.
+- **A wait names the earliest observable event that proves the property.** The engine's
+  request-registration, verified-prefix, process-start, and cancellation-outcome boundary events are
+  observable within seconds of the engine reaching the request. A property that those events
+  establish — authority released, history delivered, execution begun — is asserted on them. A
+  completion wait appears only where completion is the property under test.
+- **The cheapest real engine that can carry the property is used.** A property that does not depend
+  on a history-consuming engine runs on the lane's cheapest real LLM engine. A property that does
+  depend on history runs on an engine that consumes it. No stub, fake, or constant-output engine
+  stands in at the integration tier; controlled children belong only to unit tests, each stating the
+  single property it proves.
+- **A run does not inherit work.** A harness run starts with no unanswered request belonging to an
+  earlier run in the retained broker state, and the harness resets its own retained state on every
+  exit path rather than only on success. Inheriting an earlier run's queue spends the single
+  engine's capacity on work the run did not submit and corrupts every timing it records.
+- **Aggregate runtime is a declared budget per lane.** The aggregate check reports its elapsed time
+  against the lane's declared budget, with cluster lifecycle time and inference time itemized.
+  Exceeding the budget is its own named result and does not retroactively reclassify a passing
+  correctness check.
 
 ## Lifecycle Failure Classification
 
@@ -193,6 +239,10 @@ boundary; a historical attestation is not independent proof of execution. The de
   active-mode catalog contains more entries
 - quietly swapping to another runtime mode when required substrate preflights are absent
 - running cross-architecture emulation as validation evidence
+- one fixed client deadline shared across inference requests of different sizes, or a deadline that
+  stands in for a liveness or speed assertion
+- a validator that waits for full completion when an earlier engine boundary event establishes the
+  property it proves
 - creating or switching Docker contexts, or creating a Colima VM, from Apple Silicon validation
 - claiming cross-hardware closure from evidence produced on only one accelerator
 - treating monitoring dashboards, metrics stacks, or scrape configuration as a supported gated
@@ -217,6 +267,13 @@ boundary; a historical attestation is not independent proof of execution. The de
   starts style-tool child processes at test runtime
 - runtime-mode-specific tests fail when required platform preflights are absent rather than
   quietly switching to another mode
+- an owner-scoped closure reads only the inventory entries owned by its phase or an earlier one,
+  reports later-owned entries separately, and fails when an entry it names is absent or skipped
+- every inference wait derives from the engine's measured per-position cost and stays below the
+  acknowledgement window; the named engine-speed check fails with the measured cost and the ceiling
+  when the engine is slower than its lane allows
+- a run that begins with an unanswered request from an earlier run is refused or reset, and the
+  report names which
 - the supported Node-based web validation paths stay warning-free by avoiding legacy
   `runSpec` or `runSpecT` entrypoints and by clearing conflicting `NO_COLOR` or `FORCE_COLOR`
   pairs before Playwright starts

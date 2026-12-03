@@ -75,7 +75,7 @@ metadata (`display_name`, `family`, `artifact_type`, `runtime_lane`, `selected_e
 `adapter_id`, `engine_install_root`), the model-cache/MinIO wiring (`model_cache_root`, quota,
 endpoint, buckets, region, and secret-file-backed access keys), and the admitted resource-indexed
 memory budget together with the execution shape (context length, batch, generation bound, load
-strategy) that budget was derived from, directly on the private
+strategy, weight load precision, and intra-op thread bound) that budget was derived from, directly on the private
 `WorkerRequest` envelope; the shared adapter entrypoints call
 `python/adapters/model_cache.configure()` before `get_model_path(model_id)` obtains the on-disk path
 to weights streamed from the eagerly pre-staged MinIO `infernix-models` bucket. Disk and memory are

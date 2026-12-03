@@ -458,6 +458,16 @@ depends on it and a future change that moved the acknowledgement would silently 
   failure is itself a terminal event: an adapter error, an unknown model, a malformed request, or an
   admission rejection each publish a `status=failed` result and *then* acknowledge, so a request that
   cannot succeed is answered rather than redelivered forever.
+- **The acknowledgement window outlasts the longest admitted execution.** The broker's
+  acknowledgement timeout for an engine pool is derived from the execution bound the plan admitted —
+  the generation bound times the engine's measured per-position cost over the largest verified
+  prefix, times a stated margin — and is always larger than that figure. A request that is still
+  executing is therefore never redelivered by timeout; redelivery is reserved for a machine that is
+  gone. A window that a healthy execution can outlast would convert slowness into duplicate compute.
+- **Cancellation is a terminal event, settled like any other.** A cancelled execution publishes its
+  durable `Cancelled` result and then acknowledges the pool message; it is not negatively
+  acknowledged, because redelivery would execute the request the user withdrew. A cancelled request
+  is executed at most once for the cancellation to have meaning.
 - **The exposure this leaves is duplicate compute, not lost work.** If a machine dies mid-inference
   the message is unacknowledged, the broker redelivers it to another `Shared` consumer, and the
   request is executed a second time. That is the intended trade.

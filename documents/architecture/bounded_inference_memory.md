@@ -218,7 +218,11 @@ derived rather than authored, so the related unmanaged states are also unbuildab
   GGUF carry prefix-indexed tensor tables; supported PyTorch ZIP files pair non-executed storage
   declarations with their bounded directory. The legacy Whisper GGML format has no such table, so a
   validated fixed header plus the actual object extent yields a conservative host-resident charge
-  without reading or trusting an authored family constant. The cache term is the closed function of
+  without reading or trusting an authored family constant. The weight term is charged at the
+  precision the engine loads the weights in, not the precision the artifact stores them in: an
+  engine that widens a stored half-precision checkpoint to the precision its processor executes
+  natively holds the widened bytes resident, so the load precision is part of the execution shape
+  and the charge scales with it. The cache term is the closed function of
   the model's declared geometry and the execution shape the engine will actually run under. The
   derivation refuses an artifact whose header overruns its file, whose tensor extents disagree with
   their declared shapes, whose offsets do not tile densely, or whose geometry disagrees with its own

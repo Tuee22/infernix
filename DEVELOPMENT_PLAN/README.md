@@ -13,9 +13,20 @@ govern this plan.
 
 ## Current execution gate
 
-Phases 0–3 and 5–6 are `Done`. Phase 4 is `Active` for Sprint 4.51 and Phases 7–9 remain `Active` with their scoped cohort gates; the Apple lane of Waves R7–R9 needs Wave R4's closure on a 16 GiB host.
-[Open waves R7–R9](cohort-validation-waves.md#wave-table) each require one selected accelerator plus
-`linux-cpu`. The [phase table](#current-phase-overview) is the sole phase-status summary.
+Phases 0, 2, 3, and 5 are `Done`. Phases 1, 4, 6, and 7 are `Active` with new or reopened sprints, and Phases 8–9 remain `Active` with their scoped cohort gates.
+[Open waves R1, R4, R6, R7, R8, and R9](cohort-validation-waves.md#wave-table) each require one selected accelerator plus
+`linux-cpu`, and one pair of full-suite runs on one frozen source discharges them
+([shared closure runs](cohort-validation-waves.md#shared-closure-runs)). The [phase table](#current-phase-overview) is the sole phase-status summary.
+
+Open work proceeds in this order, finishing each sprint's code-side closure and machine-independent
+gates before the next, as the [standards](development_plan_standards.md) require:
+
+1. Sprint 1.62 — closure evidence scoped by owner phase.
+2. Sprints 4.51, 4.52, then 4.53 — calibrated toolchain floors, CPU engine precision and measured cost, and the derived acknowledgement window.
+3. Sprint 6.56 — derived inference deadlines, run isolation, and the lane budget.
+4. Sprints 7.31 and 7.32 (outstanding code-side work), then 7.34 — withdrawn cancelled prompts, settled cancellation, and the rebuilt conversation validators. Sprints 7.30 and 7.33 have code-side closure.
+5. Sprints 8.15 and 9.12 — cohort gates only.
+6. The shared closure runs, with a phase's attestation row appended for each wave its bounded inventory passes.
 
 The retained attestation table has no closure tuple for Phase 7. This is an evidence
 gap, not proof that historical tests never ran. Recover a reliable record of the required checks or rerun the gates; do not invent a PASS. Existing tuples retain their historical facts and
@@ -84,9 +95,9 @@ The worktree contains substantial implementations for the one-binary CLI, platfo
 Pulsar routing, engine adapters, browser application, and role-based access control. The governing
 architecture describes the target contract; it is not evidence that every contract is enforced.
 
-What each open sprint owns is stated in its own phase document. Phase 6 is closed on
-`linux-gpu` plus `linux-cpu`; Phases 7–9 have passed their machine-independent gates, and none has
-passed its current accelerator cohort.
+What each open sprint owns is stated in its own phase document. Phases 1, 4, and 6 each carry
+open sprints that no accelerator cohort has validated; Phases 7–9 have passed their machine-independent
+gates for the sprints they list as closed, and none has passed its current accelerator cohort.
 
 Four limits on what that closure establishes, because each is a claim the code deliberately does
 not make. The static-file boundary is enforced at the canonicalized read, which does not close the
@@ -177,13 +188,13 @@ trust the phase document.
 | Phase | Current status | Current gate and retained implementation state |
 |-------|----------------|------------------------------------------------|
 | 0 | Done | Frozen at Sprint 0.36; no new Phase 0 work. |
-| 1 | Done | [Sprints 1.44–1.61](phase-1-repository-and-control-plane-foundation.md) and the [Phase 1 attestation](cohort-validation-waves.md#recorded-attestations): validation, lifecycle and resource authority, pinned image distribution, durable dispatch, retained storage, and browser continuity. |
+| 1 | Active | [Sprint 1.62](phase-1-repository-and-control-plane-foundation.md) is `Planned` ([Wave R1](cohort-validation-waves.md#wave-table)): closure evidence scoped by owner phase. Retained scope: [Sprints 1.44–1.61](phase-1-repository-and-control-plane-foundation.md) and the [Phase 1 attestation](cohort-validation-waves.md#recorded-attestations): validation, lifecycle and resource authority, pinned image distribution, durable dispatch, retained storage, and browser continuity. |
 | 2 | Done | [Sprint 2.19](phase-2-kind-cluster-storage-and-lifecycle.md) and the [Phase 2 attestation](cohort-validation-waves.md#recorded-attestations): retained MinIO ownership and access across reconciliation. |
 | 3 | Done | [Sprint 3.18](phase-3-platform-services-and-edge-routing.md) and the [Phase 3 attestation](cohort-validation-waves.md#recorded-attestations): platform, routes, and registry publication. |
-| 4 | Active | [Sprint 4.51](phase-4-inference-service-and-durable-runtime.md) is `Active`: calibrated toolchain floors and per-context accounts, so a 16 GiB Apple host can run the Apple lane (Wave R4). Retained scope: [Sprint 4.50](phase-4-inference-service-and-durable-runtime.md) and the [Phase 4 attestation](cohort-validation-waves.md#recorded-attestations): real cache lifecycle, complete accounting, and behavioral realness for required inference successes. |
+| 4 | Active | [Sprint 4.51](phase-4-inference-service-and-durable-runtime.md) is `Active` (calibrated toolchain floors and per-context accounts, so a 16 GiB Apple host can run the Apple lane), [Sprint 4.52](phase-4-inference-service-and-durable-runtime.md) is `Planned` (CPU engine precision, thread bound, and measured cost), and Sprint 4.53 is `Blocked` by it (acknowledgement window derived from the admitted bound); [Wave R4](cohort-validation-waves.md#wave-table). Retained scope: [Sprint 4.50](phase-4-inference-service-and-durable-runtime.md) and the [Phase 4 attestation](cohort-validation-waves.md#recorded-attestations): real cache lifecycle, complete accounting, and behavioral realness for required inference successes. |
 | 5 | Done | [Sprint 5.13](phase-5-web-ui-and-shared-types.md) and the [Phase 5 attestation](cohort-validation-waves.md#recorded-attestations): backend static-file containment, Gateway negative tests, and routed browser evidence. |
-| 6 | Done | [Sprint 6.55](phase-6-validation-and-e2e-hardening.md) and the [Phase 6 attestation](cohort-validation-waves.md#recorded-attestations): Required device checks cannot silently skip; bounded fixture-process cleanup and structured execution evidence. |
-| 7 | Active | Sprints 7.30–7.33 have native Linux amd64 code-side closure; Wave R7 is validation-only. [Sprints 7.30–7.33](phase-7-demo-app-durable-context.md) and [Wave R7](cohort-validation-waves.md#wave-table): Dispatcher replay, genuine conversation/KV reconstruction, engine cancellation, bounded previews, and rendered audio/playback evidence. |
+| 6 | Active | [Sprint 6.56](phase-6-validation-and-e2e-hardening.md) is `Blocked` by Sprint 4.52 ([Wave R6](cohort-validation-waves.md#wave-table)): derived inference deadlines, run isolation, and the lane budget. Retained scope: [Sprint 6.55](phase-6-validation-and-e2e-hardening.md) and the [Phase 6 attestation](cohort-validation-waves.md#recorded-attestations): Required device checks cannot silently skip; bounded fixture-process cleanup and structured execution evidence. |
+| 7 | Active | Sprints 7.30 and 7.33 have native Linux amd64 code-side closure. [Sprints 7.31 and 7.32](phase-7-demo-app-durable-context.md) are `Active` with outstanding code-side work (cancelled prompts withdrawn from the replayed prefix; cancellation settled by a durable `Cancelled` result), and Sprint 7.34 is `Blocked` by them and Sprint 6.56 (conversation validators on engine events and derived deadlines); [Wave R7](cohort-validation-waves.md#wave-table). Retained scope: dispatcher replay, genuine conversation/KV reconstruction, engine cancellation, bounded previews, and rendered audio/playback evidence. |
 | 8 | Active | Sprint 8.15 has native Linux amd64 code-side closure; Wave R8 is validation-only. [Sprints 8.15](phase-8-zero-tracked-dhall-config-and-eager-model-cache.md) and [Wave R8](cohort-validation-waves.md#wave-table): Validate sole-binary configuration generation through every consumer, using the Phase 1 bootstrap boundary. |
 | 9 | Active | Sprint 9.12 has native Linux amd64 code-side closure; Wave R9 is validation-only. [Sprints 9.12](phase-9-access-control-and-monitoring.md) and [Wave R9](cohort-validation-waves.md#wave-table): Reject malformed cache requests before effects; validate real cache operations and admin/tenant isolation. |
 
@@ -300,7 +311,7 @@ The target platform closes around these rules; the current gaps are owned above:
 | 4 | 0-3 | closes the runtime, adapter boundary, object-store contract, and Apple host-daemon bridge on top of the platform surfaces |
 | 5 | 0-4 | adds the clustered demo UI, generated frontend contracts, and routed browser validation on top of the runtime and publication contract |
 | 6 | 0-5 | validates the whole supported surface end to end and hardens the governed docs, routes, and lifecycle behavior around that implementation |
-| 7 | 0-6 | adds the multi-user durable-context demo application on top of the platform: Keycloak self-signup, WebSocket post-login transport, Pulsar-backed conversation log per context, MinIO-backed artifact upload/download/render-or-download, a Haskell-first logic boundary surfaced to PureScript via `purescript-bridge`, and the supported three-role daemon split (stateless Webapp role in the `infernix-demo` workload, stateless `infernix-coordinator`, substrate-specific engine pools). Current reconstruction, cancellation, media, and evidence obligations are owned by Sprints 7.30–7.33. |
+| 7 | 0-6 | adds the multi-user durable-context demo application on top of the platform: Keycloak self-signup, WebSocket post-login transport, Pulsar-backed conversation log per context, MinIO-backed artifact upload/download/render-or-download, a Haskell-first logic boundary surfaced to PureScript via `purescript-bridge`, and the supported three-role daemon split (stateless Webapp role in the `infernix-demo` workload, stateless `infernix-coordinator`, substrate-specific engine pools). Current reconstruction, cancellation, media, validator, and evidence obligations are owned by Sprints 7.30–7.34. |
 | 8 | 0-7 | adopts the hostbootstrap Dhall doctrine on top of the whole platform: zero version-controlled `.dhall`, the binary as sole generator of every `.dhall` (including ConfigMap/Secret bodies), explicit `init` / `test init` creation with ordinary commands failing fast when config is missing, the Apple bootstrap `up` wrapper explicitly running `init --if-missing`, a test harness that generates/runs/deletes the runtime config, and eager coordinator model-cache staging (replacing the lazy per-inference bootstrap) driven by the mounted `infernix.dhall`. |
 | 9 | 0-8 | adds the role-based access-control and monitoring surface on top of the whole demo platform: the Keycloak `infernix-admin` realm role + JWT `realm_access.roles` claim, the edge admin `SecurityPolicy` (a valid JWT is necessary but not sufficient for cluster-wide surfaces) plus ungated-route closure, the backend admin gate + admin cluster-wide monitoring panel, the per-user personal dashboard, per-user MinIO STS defense-in-depth, and the enforced Apple host-worker loopback data-plane invariant. Every dependency edge references an equal-or-lower-numbered phase, so the forward-only DAG holds — and since Sprint 0.25 that invariant covers ownership and evidence as well as blocker edges, checked mechanically rather than read for. |
 

@@ -357,6 +357,12 @@ engine and result bridge. Cancellation acknowledgement is not proof of engine cl
 may be queued for the engine but cannot execute until the previous authority is released. Replay is
 deterministic, and no completed output is manufactured to resolve a cancellation.
 
+A cancelled prompt is withdrawn from the conversation the model sees. The turns an engine replays
+for a later request omit every prompt resolved by `UserCancel` and any result for it, so a withdrawn
+prompt neither consumes the later request's context nor appears in its answer. The omission applies
+to the model input only: the `prefixHash` and the durable projection still cover the complete log,
+including the cancelled prompt and its cancel event, so tamper and gap detection are unchanged.
+
 ## Engine Cache Consistency
 
 Inference request envelopes carry `prefixHash`, a content hash of the deterministic projection at
