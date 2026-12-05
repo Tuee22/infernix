@@ -64,6 +64,7 @@ import System.FilePath ((</>))
 -- refinement happen before this function; the opaque placement carries the
 -- only model, engine binding, enforcer plan, and grant that may launch.
 executeExecutableInferenceWithKVCache ::
+  Text ->
   Paths ->
   Maybe KVCache.EngineKVCache ->
   Maybe KVCache.KVCacheRequestSeed ->
@@ -71,7 +72,7 @@ executeExecutableInferenceWithKVCache ::
   ExecutableModel ->
   InferenceRequest ->
   IO (Either ErrorResponse InferenceResult)
-executeExecutableInferenceWithKVCache paths maybeEngineCache maybeCacheSeed maybeVerifiedPrefix executableModel request
+executeExecutableInferenceWithKVCache requestIdentity paths maybeEngineCache maybeCacheSeed maybeVerifiedPrefix executableModel request
   | requestModelId request /= executableModelId executableModel =
       pure (Left (requestModelMismatchError executableModel request))
   | Text.all isSpace (inputText request) =
@@ -105,6 +106,7 @@ executeExecutableInferenceWithKVCache paths maybeEngineCache maybeCacheSeed mayb
           _ -> pure Nothing
       workerResult <-
         runExecutableInferenceWorker
+          requestIdentity
           paths
           executableModel
           request
@@ -168,6 +170,10 @@ renderExecutionShapeIdentity shape =
           executionGenerationBound shape,
           executionCacheElementWidth shape
         ]
+        <> [ Text.pack (show (executionLoadStrategy shape)),
+             Text.pack (show (executionCpuParameters shape)),
+             Text.pack (show (executionNativeThreads shape))
+           ]
     )
 
 -- | Publish or withdraw the engine's claim on this identity from the execution

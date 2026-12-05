@@ -5,6 +5,9 @@
 
 > **Purpose**: Provide the short-form overview of the supported `infernix` command families.
 
+The internal receipt verifier accepts `--through-phase PHASE` for owner-scoped closure.
+Without the option it verifies the entire required inventory.
+
 ## Binaries
 
 The repository ships one Haskell executable:

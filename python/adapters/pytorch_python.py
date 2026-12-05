@@ -16,7 +16,9 @@ from adapters.common import (
 from adapters.model_cache import get_model_path
 
 
-def _preferred_torch_device(torch_module: Any) -> str:
+def _preferred_torch_device(torch_module: Any, context: AdapterContext) -> str:
+    if context.cpu_execution is not None:
+        return "cpu"
     mps_backend = getattr(getattr(torch_module, "backends", object()), "mps", None)
     if mps_backend is not None and mps_backend.is_available():
         return "mps"
@@ -163,8 +165,12 @@ def _generate_bark(context: AdapterContext) -> ArtifactResult:
     # generation completed with real audio at about 6.02 GiB. Keep that bound
     # inside the adapter so arbitrary prompt length cannot escape the model's
     # declared 8 GiB execution ceiling.
-    device = _preferred_torch_device(torch)
-    dtype = torch.float16 if device in {"cuda", "mps"} else torch.float32
+    device = _preferred_torch_device(torch, context)
+    dtype = (
+        context.cpu_execution.torch_dtype(torch)
+        if context.cpu_execution is not None
+        else torch.float16
+    )
     processor = AutoProcessor.from_pretrained(str(weights_dir), local_files_only=True)
     model = BarkModel.from_pretrained(
         str(weights_dir),
@@ -204,7 +210,7 @@ def _separate_sources(context: AdapterContext) -> ArtifactResult:
         ) from exc
     weights_dir = get_model_path(context.model_id)
     checkpoint_path = weights_dir / "payload"
-    device = _preferred_torch_device(torch)
+    device = _preferred_torch_device(torch, context)
     input_audio = download_demo_object(context.input_object_ref)
     audio_array, sample_rate = soundfile.read(
         io.BytesIO(input_audio),
@@ -212,6 +218,8 @@ def _separate_sources(context: AdapterContext) -> ArtifactResult:
         always_2d=True,
     )
     waveform = torch.as_tensor(audio_array.T.copy())
+    if context.cpu_execution is not None:
+        waveform = waveform.to(dtype=context.cpu_execution.torch_dtype(torch))
     try:
         # The Demucs checkpoint is the trusted, content-addressed first-party
         # weight staged from `dl.fbaipublicfiles.com` into the model cache.
@@ -237,7 +245,13 @@ def _separate_sources(context: AdapterContext) -> ArtifactResult:
     with zipfile.ZipFile(archive, "w") as bundle:
         for index, source_name in enumerate(model.sources):
             stem_buffer = io.BytesIO()
-            stem_audio = stems[index].detach().cpu().transpose(0, 1).numpy()
+            stem_audio = (
+                stems[index]
+                .detach()
+                .to(device="cpu", dtype=torch.float32)
+                .transpose(0, 1)
+                .numpy()
+            )
             soundfile.write(stem_buffer, stem_audio, sample_rate, format="WAV")
             bundle.writestr(f"{source_name}.wav", stem_buffer.getvalue())
     return ArtifactResult(
@@ -256,7 +270,7 @@ def _separate_open_unmix(context: AdapterContext) -> ArtifactResult:
             "install the prebuilt host wheels for the source-separation engine."
         ) from exc
     weights_dir = get_model_path(context.model_id)
-    device = _preferred_torch_device(torch)
+    device = _preferred_torch_device(torch, context)
     input_audio = download_demo_object(context.input_object_ref)
     audio_array, sample_rate = soundfile.read(
         io.BytesIO(input_audio),
@@ -307,7 +321,6 @@ def _transcribe_mt3(context: AdapterContext) -> ArtifactResult:
 
     try:
         import librosa
-        import torch
     except ImportError as exc:
         raise RuntimeError(
             "librosa/torch are not installed in this engine venv; "
@@ -332,7 +345,7 @@ def _transcribe_mt3(context: AdapterContext) -> ArtifactResult:
     else:
         raise RuntimeError(f"unsupported mt3 model id {context.model_id!r}")
 
-    device = "cuda" if torch.cuda.is_available() else "cpu"
+    device = "cpu" if context.cpu_execution is not None else "cuda"
     input_audio = download_demo_object(context.input_object_ref)
     temp_wav = materialize_temp_input(input_audio, ".wav")
     audio, _sample_rate = librosa.load(temp_wav, sr=16000, mono=True)
@@ -375,7 +388,7 @@ def _transcribe_piano(context: AdapterContext) -> ArtifactResult:
         ) from exc
     weights_dir = get_model_path(context.model_id)
     checkpoint = str(weights_dir / "payload")
-    device = _preferred_torch_device(torch)
+    device = _preferred_torch_device(torch, context)
     input_audio = download_demo_object(context.input_object_ref)
     temp_wav = materialize_temp_input(input_audio, ".wav")
     audio, _ = librosa.load(temp_wav, sr=16000, mono=True)

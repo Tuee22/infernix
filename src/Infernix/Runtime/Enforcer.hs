@@ -12,6 +12,8 @@ import Data.List (sort)
 import Data.Map.Strict qualified as Map
 import Data.Text qualified as Text
 import Data.Time (getCurrentTime)
+import Infernix.Cluster.Command qualified as Command
+import Infernix.Cluster.Invoke qualified as Invoke
 import Infernix.Config (Paths, modelCacheRoot)
 import Infernix.DemoConfig (observeAppleHostMemoryPartition)
 import Infernix.ExecutionPlan
@@ -24,7 +26,7 @@ import Infernix.ExecutionPlan
 import Infernix.ExecutionPlan.Internal
   ( CompiledPlacement (placementDescriptor),
     CompiledRuntimePlan (compiledPlacements),
-    ModelRequirementObservation (ModelRequirementObservation),
+    ModelRequirementObservation (RefinedModelRequirementObservation),
     PlacementEnforcementShape
       ( GpuEnforcementShape,
         HostEnforcementShape,
@@ -37,11 +39,13 @@ import Infernix.ExecutionPlan.Internal
       ),
     RuntimeObservation (RuntimeObservation),
   )
+import Infernix.Models (usesCpuWorkerExecution, usesNativeCpuThreads)
 import Infernix.Models.Artifact (artifactHeaderStagedPrefixBytes, artifactHeaderStagedSuffixBytes, artifactIsTorchZip)
 import Infernix.Models.Requirement
-  ( deriveModelRequirement,
-    deriveModelRequirementFromStagedEdges,
-    deriveModelRequirementFromStagedPrefix,
+  ( deriveModelRequirementFromStagedEdgesWithCpu,
+    deriveModelRequirementFromStagedPrefixWithCpu,
+    deriveModelRequirementWithCpu,
+    derivedExecutionShape,
     derivedRequirement,
   )
 import Infernix.Objects.Layout qualified as ObjLayout
@@ -55,13 +59,13 @@ import Infernix.Runtime.CappedEngine
     verifyProcessGroupRssSampler,
   )
 import Infernix.Runtime.CappedEngine.Ceiling qualified as Ceiling
-import Infernix.Runtime.Enforcer.Internal (readCgroupMemoryLimitMib)
+import Infernix.Runtime.Enforcer.Internal (observeLinuxCpuExecution, parseDarwinCpuExecution, readCgroupMemoryLimitMib)
 import Infernix.Runtime.Worker
   ( WorkerModelCacheConfig (workerModelCacheRoot),
     loadWorkerModelCacheConfig,
     workerObjectUploadConfig,
   )
-import Infernix.Types (HostMemoryPartition, ModelDescriptor (modelId))
+import Infernix.Types (CpuExecution (observedCpuThreads), HostMemoryPartition, ModelDescriptor (modelId), ModelExecutionShape (executionNativeThreads))
 import Infernix.Web.Contracts (ObjectRef (objectBucket, objectKey))
 import Network.HTTP.Client (defaultManagerSettings, newManager)
 import System.Directory
@@ -73,6 +77,7 @@ import System.Directory
   )
 import System.FilePath ((</>))
 import System.IO (hClose, hPutStrLn, openBinaryTempFile, stderr)
+import System.Info (os)
 
 -- | Probe the enforcement mechanisms named by a compiled plan and refine it
 -- into the only value accepted by the engine launch boundary. Probe results
@@ -175,6 +180,15 @@ refineCompiledRuntimePlan paths compiledPlan = do
     Right runtimePlan ->
       Right <$> newEngineExecutionPlan runtimePlan
 
+observeCpuExecution :: Paths -> IO (Either Text.Text CpuExecution)
+observeCpuExecution paths =
+  case os of
+    "linux" -> observeLinuxCpuExecution
+    "darwin" -> do
+      output <- Invoke.tryClusterCommand paths Command.hostAppleCpuProbe
+      pure (either (Left . Text.pack) (parseDarwinCpuExecution . Text.pack) output)
+    platform -> pure (Left (Text.pack ("CPU execution observation is unavailable on " <> platform)))
+
 -- | Derive one memory requirement per placed model from the artifact this
 -- machine has staged for it.
 observeModelRequirements ::
@@ -188,35 +202,49 @@ observeModelRequirements paths compiledPlan = do
           (modelCacheRoot paths)
           (Text.unpack . workerModelCacheRoot)
           maybeCacheConfig
-  traverse (observeOne cacheRoot maybeCacheConfig) (Map.elems (compiledPlacements compiledPlan))
+      placements = Map.elems (compiledPlacements compiledPlan)
+  cpuObservation <-
+    if any (requiresCpu . placementDescriptor) placements
+      then fmap Just <$> observeCpuExecution paths
+      else pure (Right Nothing)
+  traverse (observeOne cacheRoot maybeCacheConfig cpuObservation) placements
   where
-    observeOne cacheRoot maybeCacheConfig placement = do
+    requiresCpu model = usesCpuWorkerExecution model || usesNativeCpuThreads model
+    observeOne cacheRoot maybeCacheConfig cpuObservation placement = do
       let model = placementDescriptor placement
-      selection <- resolveStagedArtifact cacheRoot (Text.unpack (modelId model))
-      derived <-
-        case selection of
-          -- The local cache is hydrated per request, so at daemon start it is
-          -- usually empty. The coordinator has already staged the object,
-          -- though, and a tensor table lives in the artifact's first few
-          -- kilobytes, so the requirement is derived from a ranged read of the
-          -- staged object rather than by downloading a checkpoint this machine
-          -- may never run.
-          StagedArtifactAbsent -> deriveFromStagedObject maybeCacheConfig model
-          StagedArtifactSelected artifactPath -> deriveModelRequirement model artifactPath
-          -- Phase 4 Sprint 4.50: the local and remote paths now refuse the same
-          -- layouts for the same reasons. A warm cache holding several shards
-          -- used to select the first one by sort order and report its tensor
-          -- table as the whole requirement, so the same model admitted against a
-          -- smaller number once its cache was populated than it did cold — the
-          -- one condition under which the admission mattered least.
-          StagedArtifactRefused reason -> pure (Left reason)
-      pure
-        ( ModelRequirementObservation
-            (modelId model)
-            (fmap derivedRequirement derived)
-        )
+          modelCpu = if requiresCpu model then cpuObservation else Right Nothing
+      derived <- either (pure . Left) (observeArtifact cacheRoot maybeCacheConfig model . workerCpu model) modelCpu
+      pure (RefinedModelRequirementObservation (modelId model) (admittedShape model <$> modelCpu <*> derived))
+    workerCpu model cpu
+      | usesCpuWorkerExecution model = cpu
+      | otherwise = Nothing
+    admittedShape model cpu requirement =
+      ( derivedRequirement requirement,
+        (derivedExecutionShape requirement)
+          { executionNativeThreads = if usesNativeCpuThreads model then observedCpuThreads <$> cpu else Nothing
+          }
+      )
 
-    deriveFromStagedObject maybeCacheConfig model =
+    observeArtifact cacheRoot maybeCacheConfig model cpu = do
+      selection <- resolveStagedArtifact cacheRoot (Text.unpack (modelId model))
+      case selection of
+        -- The local cache is hydrated per request, so at daemon start it is
+        -- usually empty. The coordinator has already staged the object,
+        -- though, and a tensor table lives in the artifact's first few
+        -- kilobytes, so the requirement is derived from a ranged read of the
+        -- staged object rather than by downloading a checkpoint this machine
+        -- may never run.
+        StagedArtifactAbsent -> deriveFromStagedObject cpu maybeCacheConfig model
+        StagedArtifactSelected artifactPath -> deriveModelRequirementWithCpu cpu model artifactPath
+        -- Phase 4 Sprint 4.50: the local and remote paths now refuse the same
+        -- layouts for the same reasons. A warm cache holding several shards
+        -- used to select the first one by sort order and report its tensor
+        -- table as the whole requirement, so the same model admitted against a
+        -- smaller number once its cache was populated than it did cold — the
+        -- one condition under which the admission mattered least.
+        StagedArtifactRefused reason -> pure (Left reason)
+
+    deriveFromStagedObject cpu maybeCacheConfig model =
       case maybeCacheConfig of
         Nothing ->
           pure
@@ -281,10 +309,10 @@ observeModelRequirements paths compiledPlan = do
                           artifactHeaderStagedSuffixBytes
                       pure $ case edges of
                         Nothing -> Left (Text.pack "the staged checkpoint's bounded edges do not identify one object version")
-                        Just (prefix, suffix, total) -> deriveModelRequirementFromStagedEdges model total prefix suffix
+                        Just (prefix, suffix, total) -> deriveModelRequirementFromStagedEdgesWithCpu cpu model total prefix suffix
                   | otherwise ->
                       withArtifactPrefixFile prefixBytes $ \prefixPath ->
-                        deriveModelRequirementFromStagedPrefix model prefixPath artifactBytes
+                        deriveModelRequirementFromStagedPrefixWithCpu cpu model prefixPath artifactBytes
 
 -- | Phase 4 Sprint 4.43 — choose the checkpoint among a model's staged objects.
 --

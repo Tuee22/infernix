@@ -22,6 +22,19 @@ mode-specific coverage, matrix behavior, and operator detail behind those canoni
 - the auxiliary routed-prefix checks require the live registry, MinIO, and Pulsar upstream
   responses on the shared edge
 
+The integration receipt has distinct owner groups for the control plane, storage, platform services
+and routing, inference and cache lifecycle, routed static content, durable conversation, generated
+configuration, and access control. Ownership follows the phase that introduced the behavior being
+asserted.
+The groups share the harness reservation and the demo-enabled cluster. Existing lifecycle fixtures
+exercise their explicit transitions inside that reservation. A failed prerequisite produces a
+skipped group with a reason, and each independent group still runs.
+
+The engine calibration group submits short and long inference inputs to the history-consuming
+LLM and the small native LLM. It reads the processed positions and monotonic elapsed time from the
+engine log by request identity. The measurements determine the fixed duration and per-position
+cost. A missing or duplicated measurement or a cost above the lane ceiling fails the group.
+
 ## Lane Ownership
 
 The validation surface is split by what only a real machine can prove:

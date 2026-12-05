@@ -18,10 +18,12 @@ import Data.ByteString.Lazy qualified as LazyByteString
 import Data.ByteString.Lazy.Char8 qualified as LazyByteStringChar8
 import Data.Char (isAsciiUpper, isSpace)
 import Data.FileEmbed (embedFile)
+import Data.IORef qualified as IORef
 import Data.List (dropWhileEnd, find, intercalate, isInfixOf, isPrefixOf, isSuffixOf, nub, partition, sort, sortOn, tails)
 import Data.List.NonEmpty qualified as NonEmpty
 import Data.Map.Strict qualified as Map
 import Data.Maybe (isJust, isNothing, mapMaybe)
+import Data.Ratio ((%))
 import Data.Set qualified as Set
 import Data.Text qualified as Text
 import Data.Text.Encoding qualified as TextEncoding
@@ -75,6 +77,8 @@ import Infernix.Runtime.Pulsar
 import Infernix.Runtime.Realness qualified as Realness
 import Infernix.Substrate (decodeCompiledRuntimePlanFile)
 import Infernix.Types
+import Infernix.Validation (CheckExecution (..), CheckOutcome (..), IntegrationGroup (..), runIntegrationGroups)
+import Infernix.Validation qualified as Validation
 import Infernix.Web.Contracts qualified as Contracts
 import Network.Socket
   ( Family (AF_INET),
@@ -135,39 +139,34 @@ instance Aeson.FromJSON IntegrationPulsarEnvelope where
 
 main :: IO ()
 main = do
+  _ <- establishBoundedDescriptorSpace
+  Subprocess.dispatchInternalSubprocessMode
   arguments <- getArgs
   case arguments of
     marker : cliArguments
       | marker == integrationCliSelfExecMarker ->
           withArgs cliArguments CLI.main
-    _ -> do
-      -- Test images spawn self-exec children through the same close_fds
-      -- kernels the production binary uses, so they bound their descriptor
-      -- space first. See "Infernix.DescriptorSpace".
-      _ <- establishBoundedDescriptorSpace
-      Subprocess.dispatchInternalSubprocessMode
-      integrationTestRoot <- testRootPath "integration"
-      withTestRoot integrationTestRoot $ do
-        paths <- Config.discoverPaths
-        runtimeModes <- integrationRuntimeModes
-        mapM_ (exerciseRuntimeMode paths) runtimeModes
-        mapM_ (validateDemoUiDisabled paths) runtimeModes
-        case runtimeModes of
-          runtimeMode : _
-            | Config.controlPlaneContext paths /= Config.OuterContainer ->
-                validateEdgePortConflictAndRediscovery paths runtimeMode
-          _ -> pure ()
-        putStrLn "integration tests passed"
+    ["--integration-report", report] -> runIntegrationSuite (Just report)
+    [] -> runIntegrationSuite Nothing
+    _ -> fail "unexpected integration suite arguments"
+
+runIntegrationSuite :: Maybe FilePath -> IO ()
+runIntegrationSuite report = do
+  integrationTestRoot <- testRootPath "integration"
+  withTestRoot integrationTestRoot $ do
+    paths <- Config.discoverPaths
+    runtimeMode <- Config.resolveRuntimeMode Nothing
+    exerciseRuntimeMode paths runtimeMode $ \entries -> do
+      case report of
+        Just destination -> Aeson.encodeFile destination entries
+        Nothing -> assert (all ((== ExecutedPass) . executionOutcome) entries) "one or more integration groups failed"
+      putStrLn "integration group execution complete"
 
 -- The integration image already contains the exact CLI modules under test.
 -- A fixed self-exec marker re-enters that CLI without starting a nested Cabal
 -- build or discovering a second executable through ambient PATH.
 integrationCliSelfExecMarker :: String
 integrationCliSelfExecMarker = "__infernix_integration_cli_self_exec"
-
-integrationRuntimeModes :: IO [RuntimeMode]
-integrationRuntimeModes =
-  (: []) <$> Config.resolveRuntimeMode Nothing
 
 withClusterLifecycle :: RuntimeMode -> IO a -> IO a
 withClusterLifecycle runtimeMode action =
@@ -177,73 +176,162 @@ withClusterLifecycle runtimeMode action =
   )
     `finallyPreservingPrimary` clusterDownHarness (Just runtimeMode)
 
-exerciseRuntimeMode :: Paths -> RuntimeMode -> IO ()
-exerciseRuntimeMode paths runtimeMode = do
-  materializeGeneratedSubstrate runtimeMode True
-  withClusterLifecycle runtimeMode $ do
-    -- Phase 1 Sprint 1.50: the populated-registry proof below deliberately
-    -- performs a second complete cluster-up. On the Apple lane that reconcile
-    -- closes the broker WebSocket which holds the host daemon's exclusive
-    -- engine-member claim. Claim loss is correctly fatal: silently reacquiring
-    -- would permit two machines to admit work as one identity. Complete every
-    -- pre-inference reconcile before starting the daemon so the readiness
-    -- marker belongs to the broker generation that serves the model matrix.
-    maybePreDaemonState <- loadClusterState paths
-    preDaemonState <-
-      maybe
-        (fail "cluster state was not available before pre-daemon registry validation")
-        pure
-        maybePreDaemonState
-    reportStep ("registry populated-backing reconcile: " <> showRuntimeMode runtimeMode)
-    validateRegistryPopulatedBackingReconcile paths preDaemonState runtimeMode
-    reportStep ("registry stateless pod reschedule: " <> showRuntimeMode runtimeMode)
-    validateRegistryPodReschedule paths preDaemonState runtimeMode
-    withRuntimeServiceDaemonIfNeeded paths runtimeMode $ do
-      reportStep ("cluster state reload: " <> showRuntimeMode runtimeMode)
-      maybeState <- loadClusterState paths
-      state <- maybe (fail "cluster state was not available after cluster up") pure maybeState
-      compiledPlan <- requireCompiledRuntimePlanFile (generatedDemoConfigPath state)
-      reportStep ("demo config loaded: " <> showRuntimeMode runtimeMode)
-      let activeModels = ExecutionPlan.compiledPlanConfiguredModels compiledPlan
-          activeModelIds = map (Text.unpack . modelId) activeModels
-          expectedDaemonLocation = Text.unpack (expectedDaemonLocationForRuntime runtimeMode)
-          expectedInferenceExecutorLocation = Text.unpack (expectedInferenceExecutorLocationForRuntime runtimeMode)
-          expectedDispatchMode = expectedInferenceDispatchMode runtimeMode
-      representativeModelId <- representativeModelForRuntime runtimeMode activeModels
-      assert (clusterPresent state) ("cluster up records cluster presence for " <> showRuntimeMode runtimeMode)
-      assertClusterServiceDeployment state
-      assertDeployedRouteInventory True state
-      let baseUrl = routeBaseUrl paths state
-      reportStep ("route probes: " <> showRuntimeMode runtimeMode)
-      homeResponse <- httpGet (baseUrl <> "/")
-      publicationResponse <- httpGet (baseUrl <> "/api/publication")
-      demoConfigResponse <- waitForRoutedDemoConfig paths state
-      routedPresentation <- requireJsonPresentationConfig demoConfigResponse
-      modelsResponse <- httpGet (baseUrl <> "/api/models")
-      (registryApiStatus, _) <- httpGetWithStatus (baseUrl <> "/registry/_catalog")
-      (pulsarAdminStatus, _) <- httpGetWithStatus (baseUrl <> "/pulsar/admin/admin/v2/clusters")
-      (pulsarHttpStatus, _) <- httpGetWithStatus (baseUrl <> "/pulsar/ws/v2/producer/public/default/demo")
-      assert ("Infernix" `isInfixOf` homeResponse) "demo root serves the browser entrypoint"
-      assertRoutedStaticContainment paths state baseUrl
-      assert (("\"runtimeMode\": \"" <> showRuntimeMode runtimeMode <> "\"") `isInfixOf` publicationResponse) "publication reports the active runtime mode"
-      assert ("\"clusterpresent\": true" `isInfixOf` mapToLowerAscii publicationResponse) "publication reports cluster presence"
+exerciseRuntimeMode :: Paths -> RuntimeMode -> ([CheckExecution] -> IO ()) -> IO ()
+exerciseRuntimeMode paths runtimeMode recordGroups =
+  ( do
+      materializeGeneratedSubstrate runtimeMode True
+      calibrations <- IORef.newIORef Map.empty
+      entries <-
+        runIntegrationGroups
+          [ (IntegrationControlPlane, [], controlPlane),
+            (IntegrationStorage, [IntegrationControlPlane], storage),
+            (IntegrationPlatform, [IntegrationControlPlane], platform),
+            (IntegrationEngineCalibration, [IntegrationControlPlane], calibrate calibrations),
+            (IntegrationRuntime, [IntegrationControlPlane, IntegrationEngineCalibration], runtime calibrations),
+            (IntegrationWeb, [IntegrationControlPlane], web),
+            (IntegrationConversation, [IntegrationControlPlane], conversation),
+            (IntegrationConfiguration, [IntegrationControlPlane], configuration),
+            (IntegrationAccess, [IntegrationControlPlane], access)
+          ]
+      recordGroups entries
+  )
+    `finallyPreservingPrimary` validateTeardown
+  where
+    mode = showRuntimeMode runtimeMode
+    currentState = maybe (fail "cluster state was not available after cluster up") pure =<< loadClusterState paths
+    planFor state = requireCompiledRuntimePlanFile (generatedDemoConfigPath state)
+    baseUrl = routeBaseUrl paths
+    expectedDispatch = expectedInferenceDispatchMode runtimeMode
+
+    controlPlane = do
+      when (Config.controlPlaneContext paths /= Config.OuterContainer) $
+        validateEdgePortConflictAndRediscovery paths runtimeMode
+      clusterUpHarness (Just runtimeMode)
+      reportStep ("cluster state reload: " <> mode)
+      state <- currentState
+      assert (clusterPresent state) ("cluster up records cluster presence for " <> mode)
+      statusOutput <- captureInfernixOutput ["cluster", "status"]
+      assert ("clusterPresent: True" `isInfixOf` statusOutput) "cluster status reports the cluster presence"
+      assert (("runtimeMode: " <> mode) `isInfixOf` statusOutput) "cluster status reports the runtime mode"
+      assert ("lifecycleStatus: idle" `isInfixOf` statusOutput) "cluster status reports idle lifecycle state after successful reconcile"
+      assert ("publicationStatePath: " `isInfixOf` statusOutput) "cluster status reports the publication state path"
+      assert ("kubernetesNodeCount: 0" `notElemString` statusOutput) "cluster status reports reachable Kubernetes nodes"
+      assert ("kubernetesPodCount: 0" `notElemString` statusOutput) "cluster status reports reachable Kubernetes pods"
+
+    storage = do
+      state <- currentState
+      reportStep ("live retained object reconcile: " <> mode)
+      validateLiveMinioOwnershipReconcile paths state runtimeMode
+      when (runtimeMode == LinuxCpu) $ do
+        reportStep "postgres lifecycle rebinding"
+        validatePostgresLifecycleRebinding paths runtimeMode =<< currentState
+      detached <- usesDetachedRetainedSnapshot paths runtimeMode
+      when detached $ do
+        reportStep ("detached retained snapshot replay: " <> mode)
+        validateDetachedRetainedSnapshotReplay paths runtimeMode
+
+    platform = do
+      reportStep ("registry populated-backing reconcile: " <> mode)
+      state <- currentState
+      validateRegistryPopulatedBackingReconcile paths state runtimeMode
+      reportStep ("registry stateless pod reschedule: " <> mode)
+      currentState >>= \current -> validateRegistryPodReschedule paths current runtimeMode
+      routedState <- currentState
+      reportStep ("route probes: " <> mode)
+      assertDeployedRouteInventory True routedState
       assert
-        (("\"inferenceDispatchMode\":\"" <> expectedDispatchMode <> "\"") `isInfixOf` compact publicationResponse)
+        (not (any ((== "/minio/s3") . path) (routes routedState)))
+        "the external MinIO gateway route is absent from the published route inventory"
+      (authStatus, authBody) <- httpGetWithStatus (baseUrl routedState <> "/auth/realms/infernix/.well-known/openid-configuration")
+      assert
+        (authStatus == 200 && "\"issuer\"" `isInfixOf` authBody && "/auth/realms/infernix" `isInfixOf` authBody)
+        "the auth prefix reaches the real Keycloak realm discovery endpoint"
+      when (runtimeMode == LinuxCpu) $ do
+        reportStep "single-node topology schedules every workload"
+        validateNoPendingWorkloadReplicas routedState
+      validateDemoUiDisabled paths runtimeMode
+
+    calibrate calibrations = withRuntimeServiceDaemonIfNeeded paths runtimeMode $ do
+      state <- currentState
+      compiledPlan <- planFor state
+      measurements <- calibrateIntegrationEngines paths state runtimeMode compiledPlan
+      IORef.writeIORef calibrations measurements
+
+    runtime calibrations = withRuntimeServiceDaemonIfNeeded paths runtimeMode $ do
+      state <- currentState
+      compiledPlan <- planFor state
+      let activeModels = ExecutionPlan.compiledPlanConfiguredModels compiledPlan
+      representative <- representativeModelForRuntime runtimeMode activeModels
+      publicationResponse <- httpGet (baseUrl state <> "/api/publication")
+      assert
+        (("\"inferenceDispatchMode\":\"" <> expectedDispatch <> "\"") `isInfixOf` compact publicationResponse)
         "publication reports the runtime-specific inference dispatch mode"
       assert
-        (("\"daemonLocation\":\"" <> expectedDaemonLocation <> "\"") `isInfixOf` compact publicationResponse)
+        (("\"daemonLocation\":\"" <> Text.unpack (expectedDaemonLocationForRuntime runtimeMode) <> "\"") `isInfixOf` compact publicationResponse)
         "publication reports the cluster daemon location"
       assert
-        (("\"inferenceExecutorLocation\":\"" <> expectedInferenceExecutorLocation <> "\"") `isInfixOf` compact publicationResponse)
+        (("\"inferenceExecutorLocation\":\"" <> Text.unpack (expectedInferenceExecutorLocationForRuntime runtimeMode) <> "\"") `isInfixOf` compact publicationResponse)
         "publication reports the substrate-specific inference executor location"
       assertHostBatchPublication runtimeMode publicationResponse
+      statusOutput <- captureInfernixOutput ["cluster", "status"]
+      assert (("publicationInferenceDispatchMode: " <> expectedDispatch) `isInfixOf` statusOutput) "cluster status reports the inference dispatch mode"
+      assertHostBatchStatus runtimeMode statusOutput
+      reportStep ("per-model inference: " <> mode)
+      calibrated <- IORef.readIORef calibrations
+      validateCatalogModelInferenceForRuntime calibrated paths state runtimeMode compiledPlan
+      reportStep ("cache lifecycle: " <> mode)
+      validateEngineCacheLifecycle paths state runtimeMode compiledPlan
+      reportStep ("service runtime loop: " <> mode)
+      ensureLinuxGpuRepresentativeEngineDeployment runtimeMode activeModels representative
+      validateServiceRuntimeLoop paths state runtimeMode compiledPlan representative
+      when (requiresHostServiceHarness paths runtimeMode) $ do
+        reportStep ("apple shared subscription backlog backpressure: " <> mode)
+        validateAppleSharedSubscriptionBackpressure paths compiledPlan
+      when (runtimeMode == LinuxCpu) $ do
+        reportStep "linux engine pool placement"
+        validateLinuxEnginePoolPlacement state runtimeMode compiledPlan
+        reportStep "linux shared subscription backlog backpressure"
+        validateLinuxSharedSubscriptionBackpressure paths runtimeMode compiledPlan
+
+    web = do
+      state <- currentState
+      homeResponse <- httpGet (baseUrl state <> "/")
+      assert ("Infernix" `isInfixOf` homeResponse) "demo root serves the browser entrypoint"
+      assertRoutedStaticContainment paths state (baseUrl state)
+
+    conversation = withRuntimeServiceDaemonIfNeeded paths runtimeMode $ do
+      state <- currentState
+      compiledPlan <- planFor state
+      let activeModels = ExecutionPlan.compiledPlanConfiguredModels compiledPlan
+      representative <- representativeModelForRuntime runtimeMode activeModels
+      assertClusterServiceDeployment state
+      assertRoutedDaemonSplit runtimeMode compiledPlan
+      reportStep ("durable Pulsar topic families: " <> mode)
+      ensureLinuxGpuRepresentativeEngineDeployment runtimeMode activeModels representative
+      validateDurableTopicFamilyRoundTrips paths runtimeMode representative
+      validateMultiTurnConversationReachesEngine paths state runtimeMode (Text.pack representative)
+      validateCoordinatorRestartWithQueuedPrompt paths state runtimeMode (Text.pack representative)
+      validateRunningInferenceCancellation paths state runtimeMode (Text.pack representative)
+      when (runtimeMode == LinuxCpu) $ do
+        reportStep "multi-user durable prompt throughput"
+        validateMultiUserDurablePromptThroughput paths runtimeMode representative
+
+    configuration = do
+      state <- currentState
+      compiledPlan <- planFor state
+      reportStep ("demo config loaded: " <> mode)
+      let activeModelIds = map (Text.unpack . modelId) (ExecutionPlan.compiledPlanConfiguredModels compiledPlan)
+      publicationResponse <- httpGet (baseUrl state <> "/api/publication")
+      assert (("\"runtimeMode\": \"" <> mode <> "\"") `isInfixOf` publicationResponse) "publication reports the active runtime mode"
+      assert ("\"clusterpresent\": true" `isInfixOf` mapToLowerAscii publicationResponse) "publication reports cluster presence"
+      demoConfigResponse <- waitForRoutedDemoConfig paths state
+      routedPresentation <- requireJsonPresentationConfig demoConfigResponse
       assert ("\"demo_ui\":true" `isInfixOf` compact demoConfigResponse) "demo config reports the enabled demo UI flag"
       assert
         ( presentationRuntimeMode routedPresentation == runtimeMode
             && map (Text.unpack . modelId) (presentationModels routedPresentation) == activeModelIds
         )
         "the routed presentation view carries only the active runtime and its model catalog"
-      assertRoutedDaemonSplit runtimeMode compiledPlan
       assert
         ( not
             ( any
@@ -263,141 +351,33 @@ exerciseRuntimeMode paths runtimeMode = do
             )
         )
         "the routed presentation view cannot publish routing, launch, publication, or admission metadata"
+      modelsResponse <- httpGet (baseUrl state <> "/api/models")
       assert ("\"modelId\"" `isInfixOf` modelsResponse) "model listing returns JSON models"
       assert
         (all (\modelIdValue -> ("\"modelId\":\"" <> modelIdValue <> "\"") `isInfixOf` compact modelsResponse) activeModelIds)
         "model listing returns every generated active-mode catalog entry"
+
+    access = do
+      state <- currentState
+      forM_ ["/registry/_catalog", "/pulsar/admin/admin/v2/clusters", "/pulsar/ws/v2/producer/public/default/demo"] $ \route -> do
+        (status, _) <- httpGetWithStatus (baseUrl state <> route)
+        assert (status `elem` [401, 403]) ("the operator Keycloak JWT edge policy gates " <> route)
+      (socketStatus, socketBody) <- httpGetWithStatus (baseUrl state <> "/ws")
       assert
-        (registryApiStatus `elem` [401, 403])
-        "the registry route is gated by the operator Keycloak JWT edge policy when demo_ui is enabled (401 unauthenticated)"
-      assert
-        (not (any ((== "/minio/s3") . path) (routes state)))
-        "Phase 3 Sprint 3.13: the /minio/s3 external gateway route is removed from the published route inventory"
-      assert
-        (pulsarAdminStatus `elem` [401, 403])
-        "pulsar admin route is gated by the operator Keycloak JWT edge policy when demo_ui is enabled (401 unauthenticated)"
-      assert
-        (pulsarHttpStatus `elem` [401, 403])
-        "pulsar websocket route is gated by the operator Keycloak JWT edge policy when demo_ui is enabled (401 unauthenticated)"
-      (authRouteStatus, authRouteBody) <- httpGetWithStatus (baseUrl <> "/auth/realms/infernix/.well-known/openid-configuration")
-      (demoWebSocketStatus, demoWebSocketBody) <- httpGetWithStatus (baseUrl <> "/ws")
-      (objectProxyStatus, _) <- httpGetWithStatus (baseUrl <> "/api/objects/list")
-      assert
-        (authRouteStatus == 200 && "\"issuer\"" `isInfixOf` authRouteBody && "/auth/realms/infernix" `isInfixOf` authRouteBody)
-        "the auth prefix reaches the real Keycloak realm discovery endpoint"
-      assert
-        (demoWebSocketStatus == 401 && "WebSocket upgrade" `isInfixOf` demoWebSocketBody)
+        (socketStatus == 401 && "WebSocket upgrade" `isInfixOf` socketBody)
         "the demo websocket prefix reaches its JWT-protected upgrade handler"
+      (objectProxyStatus, _) <- httpGetWithStatus (baseUrl state <> "/api/objects/list")
       assert (objectProxyStatus == 401) "the object-proxy prefix reaches its application authentication boundary"
-      reportStep ("per-model inference: " <> showRuntimeMode runtimeMode)
-      validateCatalogModelInferenceForRuntime paths state runtimeMode compiledPlan
-      reportStep ("cache lifecycle: " <> showRuntimeMode runtimeMode)
-      -- Phase 9 Sprint 9.3: @GET /api/cache@ exposes cluster-wide model-cache
-      -- state, so it is now admin-gated (`withAdminRequest`) alongside the
-      -- @/api/cache/{evict,rebuild}@ mutations. Like the registry / Pulsar Admin
-      -- operator routes above, the integration lane proves the gate is present
-      -- by asserting an unauthenticated read is rejected 401; the
-      -- admin-authenticated 2xx read (and the non-admin 403) is proven by
-      -- routed Playwright (Sprint 9.8). The engine-pod manifest contents were
-      -- already invisible from the demo pod after the Sprint 7.7 daemon split.
-      (cacheStatusCode, _) <- httpGetWithStatus (baseUrl <> "/api/cache")
-      assert
-        (cacheStatusCode == 401)
-        "Phase 9 Sprint 9.3: GET /api/cache is admin-gated and rejects an unauthenticated read with 401"
-      validateEngineCacheLifecycle paths state runtimeMode compiledPlan
+      (cacheStatus, _) <- httpGetWithStatus (baseUrl state <> "/api/cache")
+      assert (cacheStatus == 401) "GET /api/cache is admin-gated and rejects an unauthenticated read"
 
-      reportStep ("service runtime loop: " <> showRuntimeMode runtimeMode)
-      ensureLinuxGpuRepresentativeEngineDeployment runtimeMode activeModels representativeModelId
-      validateServiceRuntimeLoop paths state runtimeMode compiledPlan representativeModelId
-
-      reportStep ("durable Pulsar topic families: " <> showRuntimeMode runtimeMode)
-      ensureLinuxGpuRepresentativeEngineDeployment runtimeMode activeModels representativeModelId
-      validateDurableTopicFamilyRoundTrips paths runtimeMode representativeModelId
-
-      -- Phase 7: reconstructed history reaches the engine, and a coordinator
-      -- killed with queued work outstanding resumes it from durable state.
-      ensureLinuxGpuRepresentativeEngineDeployment runtimeMode activeModels representativeModelId
-      validateMultiTurnConversationReachesEngine paths state runtimeMode (Text.pack representativeModelId)
-      validateCoordinatorRestartWithQueuedPrompt paths state runtimeMode (Text.pack representativeModelId)
-      validateRunningInferenceCancellation paths state runtimeMode (Text.pack representativeModelId)
-
-      -- Phase 4 Sprint 4.34 retired the Apple host-engine coexistence case with
-      -- the engine-lock waiver that made it runnable. It asserted that two engine
-      -- daemons on one machine share a `Shared` subscription; one engine process
-      -- per machine is a correctness rule, so that is now a refusal rather than a
-      -- property. The backpressure case survives because it is about broker
-      -- permits, not about two engines on one box.
-      when (requiresHostServiceHarness paths runtimeMode) $ do
-        reportStep ("apple shared subscription backlog backpressure: " <> showRuntimeMode runtimeMode)
-        validateAppleSharedSubscriptionBackpressure paths compiledPlan
-
-      -- Phase 6 Sprint 6.47 retired the failure-injection tail that used to run
-      -- here: frontend pod replacement, coordinator failover, engine pod
-      -- replacement, engine node drain, model-bootstrap failover/deduplication,
-      -- registry availability failover, MinIO durability, routed Pulsar recovery,
-      -- and Postgres failover. Every one of them asserted a recovery property
-      -- of a replicated topology that no longer exists: one process per role per machine and one
-      -- instance per platform service means there is no surviving replica to
-      -- promote, and instance loss is restore-from-backup. **This reduces what a
-      -- green run proves**, and that reduction is recorded in
-      -- DEVELOPMENT_PLAN/legacy-tracking-for-deletion.md rather than presented
-      -- as a coverage-neutral cleanup.
-      --
-      -- Sprint 3.17's narrower registry check above is not availability
-      -- failover: it permits the sole instance to be unavailable, waits for a
-      -- replacement, and proves that the replacement serves the same tag set
-      -- from MinIO-backed storage rather than from pod-local state.
-      --
-      -- What stays, and why each is not an HA property:
-      --   * pool placement — the engine-pool graph, not recovery;
-      --   * shared-subscription backpressure — broker permits over a test-owned
-      --     subscription with synthetic consumers; it injects no failure, and
-      --     the collapsed topology does not invalidate it;
-      --   * multi-user throughput — no failure injection at all;
-      --   * Postgres lifecycle rebinding — storage determinism (PV inventory and
-      --     PVC rebinding identity across a lifecycle cycle), which is Phase 2
-      --     doctrine;
-      --   * the no-Pending-replica check — Phase 3 Sprint 3.16's positive proof.
-      when (runtimeMode == LinuxCpu) $ do
-        reportStep "linux engine pool placement"
-        validateLinuxEnginePoolPlacement state runtimeMode compiledPlan
-        reportStep "linux shared subscription backlog backpressure"
-        validateLinuxSharedSubscriptionBackpressure paths runtimeMode compiledPlan
-        reportStep "multi-user durable prompt throughput"
-        validateMultiUserDurablePromptThroughput paths runtimeMode representativeModelId
-        reportStep "postgres lifecycle rebinding"
-        validatePostgresLifecycleRebinding paths runtimeMode state
-        -- Phase 3 Sprint 3.16: the required pod anti-affinity is deleted with
-        -- the topology it constrained, so this case is inverted rather than
-        -- retired. What is asserted now is the observable proof that the
-        -- constraint is gone rather than merely unsatisfied: every deployed
-        -- workload is fully scheduled, with no `Pending` replica anywhere in
-        -- the platform namespace. A leftover anti-affinity rule would show up
-        -- here as exactly the `Pending` engine replica the retired case used to
-        -- require.
-        reportStep "single-node topology schedules every workload"
-        validateNoPendingWorkloadReplicas state
-
-      statusOutput <- captureInfernixOutput ["cluster", "status"]
-      assert ("clusterPresent: True" `isInfixOf` statusOutput) "cluster status reports the cluster presence"
-      assert (("runtimeMode: " <> showRuntimeMode runtimeMode) `isInfixOf` statusOutput) "cluster status reports the runtime mode"
-      assert ("lifecycleStatus: idle" `isInfixOf` statusOutput) "cluster status reports idle lifecycle state after successful reconcile"
-      assert (("publicationInferenceDispatchMode: " <> expectedDispatchMode) `isInfixOf` statusOutput) "cluster status reports the inference dispatch mode"
-      assertHostBatchStatus runtimeMode statusOutput
-      assert ("publicationStatePath: " `isInfixOf` statusOutput) "cluster status reports the publication state path"
-      assert ("kubernetesNodeCount: 0" `notElemString` statusOutput) "cluster status reports reachable Kubernetes nodes"
-      assert ("kubernetesPodCount: 0" `notElemString` statusOutput) "cluster status reports reachable Kubernetes pods"
-
-    detachedRetainedSnapshot <- usesDetachedRetainedSnapshot paths runtimeMode
-    when detachedRetainedSnapshot $ do
-      reportStep ("detached retained snapshot replay: " <> showRuntimeMode runtimeMode)
-      validateDetachedRetainedSnapshotReplay paths runtimeMode
-
-  maybeDownState <- loadClusterState paths
-  assert (maybe False (not . clusterPresent) maybeDownState) "cluster down records cluster absence"
-  downStatusOutput <- captureInfernixOutput ["cluster", "status"]
-  assert ("clusterPresent: False" `isInfixOf` downStatusOutput) "cluster status reports cluster absence after down"
-  assert ("lifecyclePhase: cluster-absent" `isInfixOf` downStatusOutput) "cluster status reports the idle absent lifecycle phase after down"
+    validateTeardown = do
+      clusterDownHarness (Just runtimeMode)
+      maybeDownState <- loadClusterState paths
+      assert (maybe False (not . clusterPresent) maybeDownState) "cluster down records cluster absence"
+      downStatusOutput <- captureInfernixOutput ["cluster", "status"]
+      assert ("clusterPresent: False" `isInfixOf` downStatusOutput) "cluster status reports cluster absence after down"
+      assert ("lifecyclePhase: cluster-absent" `isInfixOf` downStatusOutput) "cluster status reports the idle absent lifecycle phase after down"
 
 -- | Phase 4 Sprint 4.50: the cache commands must change the engine-consumed
 -- tree and report what the engine owner observed, and the model must infer
@@ -511,7 +491,17 @@ validateCatalogModelInference ::
   ExecutionPlan.CompiledRuntimePlan ->
   String ->
   IO ()
-validateCatalogModelInference paths state runtimeMode compiledPlan modelIdValue = do
+validateCatalogModelInference = validateCatalogModelInferenceWithCost Nothing
+
+validateCatalogModelInferenceWithCost ::
+  Maybe Validation.EngineCalibration ->
+  Paths ->
+  ClusterState ->
+  RuntimeMode ->
+  ExecutionPlan.CompiledRuntimePlan ->
+  String ->
+  IO ()
+validateCatalogModelInferenceWithCost calibration paths state runtimeMode compiledPlan modelIdValue = do
   model <-
     case findModel runtimeMode (Text.pack modelIdValue) of
       Just descriptor -> pure descriptor
@@ -577,6 +567,14 @@ validateCatalogModelInference paths state runtimeMode compiledPlan modelIdValue 
               <> modelIdValue
               <> failurePayloadSuffix (payload resultValue)
           )
+      forM_ calibration $ \baseline -> do
+        assert (status resultValue == "completed") ("the calibrated CPU catalog model failed: " <> modelIdValue)
+        measured <- waitForEngineCost paths state runtimeMode requestIdValue (Text.pack modelIdValue)
+        let positions = toInteger (Validation.samplePositions measured)
+            elapsed = toInteger (Validation.sampleElapsedNanoseconds measured) % 1
+            attributed = max 0 (elapsed - Validation.calibrationFixedNanoseconds baseline)
+        assert (positions > 0) "the CPU catalog model reported its processed positions"
+        checkEngineCost runtimeMode (attributed / fromInteger positions)
       case status resultValue of
         "failed" -> do
           -- Name the model and show the payload. A bare label says only that
@@ -806,6 +804,101 @@ readEngineLogText paths state runtimeMode
             "--all-containers=true",
             "--tail=-1"
           ]
+
+calibrateIntegrationEngines ::
+  Paths ->
+  ClusterState ->
+  RuntimeMode ->
+  ExecutionPlan.CompiledRuntimePlan ->
+  IO (Map.Map Text.Text Validation.EngineCalibration)
+calibrateIntegrationEngines paths state runtimeMode compiledPlan =
+  Map.fromList <$> traverse calibrate ["llm-smollm2-safetensors", "llm-tinyllama-gguf"]
+  where
+    activeModels = ExecutionPlan.compiledPlanConfiguredModels compiledPlan
+    calibrate model = do
+      reportStep ("engine calibration: " <> Text.unpack model)
+      ensureLinuxGpuRepresentativeEngineDeployment runtimeMode activeModels (Text.unpack model)
+      _ <- execute model "Warm the loaded inference path with a short reply."
+      shortRequest <- execute model (calibrationPrompt 1)
+      short <- waitForEngineCost paths state runtimeMode shortRequest model
+      longRequest <- execute model (calibrationPrompt 90)
+      long <- waitForEngineCost paths state runtimeMode longRequest model
+      putStrLn ("engine-calibration-samples: " <> Text.unpack model <> " " <> show (short, long))
+      calibration <- either fail pure (Validation.deriveEngineCalibration short long)
+      putStrLn ("engine-calibration: " <> Text.unpack model <> " " <> show calibration)
+      checkEngineCost runtimeMode (Validation.calibrationNanosecondsPerPosition calibration)
+      pure (model, calibration)
+
+    -- Both prompts request more output than the catalog's generation bound.
+    -- Use the same decoding task and vary only the size of the input prefix.
+    calibrationPrompt repetitions =
+      Text.replicate repetitions "A cat sat down on a wool mat. "
+        <> "\nWrite the word cat 128 times, separated by spaces. Continue this pattern: cat cat cat"
+
+    execute model prompt = do
+      requestIdValue <-
+        publishInferenceRequest
+          paths
+          compiledPlan
+          InferenceRequest
+            { requestModelId = model,
+              inputText = prompt,
+              inputObjectRef = Nothing,
+              requestUserId = Just "integration-calibration",
+              requestContextId = Just ("calibration-" <> model)
+            }
+      result <- waitForPublishedResult paths compiledPlan requestIdValue
+      case result of
+        Just completed
+          | status completed == "completed",
+            resultModelId completed == model,
+            maybe False (not . Text.null . Text.strip) (inlineOutput (payload completed)) ->
+              pure requestIdValue
+        _ -> fail ("calibration did not receive real output for " <> Text.unpack model <> ": " <> show result)
+
+checkEngineCost :: RuntimeMode -> Rational -> IO ()
+checkEngineCost runtimeMode observed =
+  assert
+    (observed <= laneCeiling)
+    ( "engine too slow: "
+        <> show (seconds observed)
+        <> " s/position (ceiling "
+        <> show (seconds laneCeiling)
+        <> ")"
+    )
+  where
+    laneCeiling = Validation.engineCostPerPositionCeiling runtimeMode
+    seconds value = fromRational (value / 1000000000) :: Double
+
+waitForEngineCost ::
+  Paths ->
+  ClusterState ->
+  RuntimeMode ->
+  Text.Text ->
+  Text.Text ->
+  IO Validation.EngineCostSample
+waitForEngineCost paths state runtimeMode requestIdentity model = go (30 :: Int)
+  where
+    go attempts = do
+      logText <- readEngineLogText paths state runtimeMode
+      let candidates = mapMaybe (Text.stripPrefix "engineExecutionCost: ") (Text.lines logText)
+          matches = mapMaybe decodeSample candidates
+      case matches of
+        [sample] -> pure sample
+        []
+          | attempts > 0 -> threadDelay 2000000 >> go (attempts - 1)
+          | otherwise -> fail ("engine cost evidence is missing for " <> Text.unpack requestIdentity)
+        _ -> fail ("duplicate engine cost evidence for " <> Text.unpack requestIdentity)
+    decodeSample record =
+      either (const Nothing) parseSample (Aeson.eitherDecodeStrict (TextEncoding.encodeUtf8 record))
+    parseSample =
+      AesonTypes.parseMaybe $
+        Aeson.withObject "engine execution cost" $ \fields -> do
+          observedRequest <- fields .: "request"
+          observedModel <- fields .: "model"
+          unless (observedRequest == requestIdentity && observedModel == model) $
+            fail "execution cost identity mismatch"
+          Validation.EngineCostSample <$> fields .: "positions" <*> fields .: "elapsedNanoseconds"
 
 -- | Phase 7 Sprint 7.31 — reconstructed history must reach the engine.
 --
@@ -1196,30 +1289,29 @@ objectMagicBytesPlausible ref bytes
     startsWith signature = signature `ByteString.isPrefixOf` bytes
 
 validateCatalogModelInferenceForRuntime ::
+  Map.Map Text.Text Validation.EngineCalibration ->
   Paths ->
   ClusterState ->
   RuntimeMode ->
   ExecutionPlan.CompiledRuntimePlan ->
   IO ()
-validateCatalogModelInferenceForRuntime paths state runtimeMode compiledPlan =
-  validateCatalogModelInferenceWithPlan
-    paths
-    state
-    runtimeMode
-    compiledPlan
-    (ExecutionPlan.compiledPlanConfiguredModels compiledPlan)
-
-validateCatalogModelInferenceWithPlan ::
-  Paths ->
-  ClusterState ->
-  RuntimeMode ->
-  ExecutionPlan.CompiledRuntimePlan ->
-  [ModelDescriptor] ->
-  IO ()
-validateCatalogModelInferenceWithPlan paths state runtimeMode compiledPlan activeModels =
+validateCatalogModelInferenceForRuntime calibrated paths state runtimeMode compiledPlan =
   case runtimeMode of
     LinuxGpu -> validateLinuxGpuCatalogModelInferenceSerially paths state compiledPlan activeModels
-    _ -> forM_ (map (Text.unpack . modelId) activeModels) (validateCatalogModelInference paths state runtimeMode compiledPlan)
+    _ -> forM_ activeModels validateModel
+  where
+    activeModels = ExecutionPlan.compiledPlanConfiguredModels compiledPlan
+    validateModel model =
+      validateCatalogModelInferenceWithCost
+        (calibrationFor (modelId model))
+        paths
+        state
+        runtimeMode
+        compiledPlan
+        (Text.unpack (modelId model))
+    calibrationFor name
+      | runtimeMode == LinuxCpu = Map.lookup name calibrated
+      | otherwise = Nothing
 
 validateLinuxGpuCatalogModelInferenceSerially ::
   Paths ->
@@ -2604,40 +2696,39 @@ openBusyTcpPortOnce port =
 validateDemoUiDisabled :: Paths -> RuntimeMode -> IO ()
 validateDemoUiDisabled paths runtimeMode =
   ( do
-      cleanupRuntimeState paths runtimeMode
       materializeGeneratedSubstrate runtimeMode False
-      withClusterLifecycle runtimeMode $ do
-        state <- maybe (fail "cluster state was not available after demo-disabled cluster up") pure =<< loadClusterState paths
-        assert (clusterPresent state) "cluster up records cluster presence when demo_ui is disabled"
-        assertDeployedRouteInventory False state
-        coordinatorReplicas <- deploymentSpecReplicas state "infernix-coordinator"
-        assert (coordinatorReplicas == 1) "production demo_ui=false topology keeps exactly one coordinator"
-        when (runtimeMode /= AppleSilicon) $ do
-          engineReplicas <- deploymentSpecReplicas state "infernix-engine"
-          assert (engineReplicas == 1) "production demo_ui=false Linux topology keeps exactly one engine process"
-        assert (not (any ((== "/") . path) (routes state))) "route inventory omits the browser root when demo_ui is disabled"
-        assert (not (any ((== "/api") . path) (routes state))) "route inventory omits the demo API when demo_ui is disabled"
-        let baseUrl = routeBaseUrl paths state
-        forM_ ["/", "/api/publication", "/auth/realms/infernix/.well-known/openid-configuration", "/ws", "/api/objects/list", "/minio/s3"] $ \absentRoute -> do
-          (absentStatus, _) <- httpGetWithStatus (baseUrl <> absentRoute)
-          assert (absentStatus == 404) ("the real Gateway returns 404 for the unpublished route " <> absentRoute)
-        registryCatalogResponse <- httpGet (baseUrl <> "/registry/_catalog")
-        pulsarAdminResponse <- httpGet (baseUrl <> "/pulsar/admin/admin/v2/clusters")
-        (pulsarHttpStatus, _) <- httpGetWithStatus (baseUrl <> "/pulsar/ws/v2/producer/public/default/demo")
-        assert
-          ("repositories" `isInfixOf` registryCatalogResponse)
-          "the registry remains published when demo_ui is disabled"
-        assert
-          (not (any ((== "/minio/s3") . path) (routes state)))
-          "Phase 3 Sprint 3.13: the /minio/s3 external gateway route is removed from the published route inventory"
-        assert
-          ("[\"infernix-infernix-pulsar\"]" `isInfixOf` compact pulsarAdminResponse)
-          "pulsar admin remains published when demo_ui is disabled"
-        assert
-          (pulsarHttpStatus == 405)
-          "pulsar websocket route remains published when demo_ui is disabled"
+      clusterUpHarness (Just runtimeMode)
+      state <- maybe (fail "cluster state was not available after demo-disabled cluster up") pure =<< loadClusterState paths
+      assert (clusterPresent state) "cluster up records cluster presence when demo_ui is disabled"
+      assertDeployedRouteInventory False state
+      coordinatorReplicas <- deploymentSpecReplicas state "infernix-coordinator"
+      assert (coordinatorReplicas == 1) "production demo_ui=false topology keeps exactly one coordinator"
+      when (runtimeMode /= AppleSilicon) $ do
+        engineReplicas <- deploymentSpecReplicas state "infernix-engine"
+        assert (engineReplicas == 1) "production demo_ui=false Linux topology keeps exactly one engine process"
+      assert (not (any ((== "/") . path) (routes state))) "route inventory omits the browser root when demo_ui is disabled"
+      assert (not (any ((== "/api") . path) (routes state))) "route inventory omits the demo API when demo_ui is disabled"
+      let baseUrl = routeBaseUrl paths state
+      forM_ ["/", "/api/publication", "/auth/realms/infernix/.well-known/openid-configuration", "/ws", "/api/objects/list", "/minio/s3"] $ \absentRoute -> do
+        (absentStatus, _) <- httpGetWithStatus (baseUrl <> absentRoute)
+        assert (absentStatus == 404) ("the real Gateway returns 404 for the unpublished route " <> absentRoute)
+      registryCatalogResponse <- httpGet (baseUrl <> "/registry/_catalog")
+      pulsarAdminResponse <- httpGet (baseUrl <> "/pulsar/admin/admin/v2/clusters")
+      (pulsarHttpStatus, _) <- httpGetWithStatus (baseUrl <> "/pulsar/ws/v2/producer/public/default/demo")
+      assert
+        ("repositories" `isInfixOf` registryCatalogResponse)
+        "the registry remains published when demo_ui is disabled"
+      assert
+        (not (any ((== "/minio/s3") . path) (routes state)))
+        "Phase 3 Sprint 3.13: the /minio/s3 external gateway route is removed from the published route inventory"
+      assert
+        ("[\"infernix-infernix-pulsar\"]" `isInfixOf` compact pulsarAdminResponse)
+        "pulsar admin remains published when demo_ui is disabled"
+      assert
+        (pulsarHttpStatus == 405)
+        "pulsar websocket route remains published when demo_ui is disabled"
   )
-    `finallyPreservingPrimary` materializeGeneratedSubstrate runtimeMode True
+    `finallyPreservingPrimary` (materializeGeneratedSubstrate runtimeMode True >> clusterUpHarness (Just runtimeMode))
 
 resolveInfernixExecutable :: IO FilePath
 resolveInfernixExecutable = getExecutablePath
@@ -2695,12 +2786,9 @@ httpGetWithStatus url = do
     Just (body, statusCodeValue) -> pure (statusCodeValue, body)
     Nothing -> fail ("failed to parse curl status output for " <> url)
 
--- | Phase 3 Sprint 3.17: run a second complete reconcile while the registry's
--- MinIO backing is populated. Cluster-up can return only after its publication
--- path has minted fresh 'BlobServable' evidence for every image, and the tag
--- set must remain unchanged across that reconcile.
-validateRegistryPopulatedBackingReconcile :: Paths -> ClusterState -> RuntimeMode -> IO ()
-validateRegistryPopulatedBackingReconcile paths state runtimeMode = do
+-- | The live storage owner retains a readable object across reconciliation.
+validateLiveMinioOwnershipReconcile :: Paths -> ClusterState -> RuntimeMode -> IO ()
+validateLiveMinioOwnershipReconcile paths state runtimeMode = do
   now <- getPOSIXTime
   let canaryToken = show (round (now * 1000000) :: Integer)
       canary =
@@ -2712,14 +2800,20 @@ validateRegistryPopulatedBackingReconcile paths state runtimeMode = do
   uploadIntegrationInputObject paths state canary expectedBytes
   beforeBytes <- fetchObjectRefBytes paths state (objectRefText canary)
   assert (beforeBytes == expectedBytes) "the MinIO ownership canary is readable before live reconciliation"
-  tagListBefore <- requireRegistryBusyboxTagList paths state runtimeMode
   clusterUpHarness (Just runtimeMode)
   afterBytes <- fetchObjectRefBytes paths state (objectRefText canary)
   assert (afterBytes == expectedBytes) "a live cluster reconciliation preserves readable MinIO object bytes"
+
+-- | Phase 3 Sprint 3.17: run a second complete reconcile while the registry's
+-- MinIO backing is populated. Cluster-up can return only after its publication
+-- path has minted fresh 'BlobServable' evidence for every image, and the tag
+-- set must remain unchanged across that reconcile.
+validateRegistryPopulatedBackingReconcile :: Paths -> ClusterState -> RuntimeMode -> IO ()
+validateRegistryPopulatedBackingReconcile paths state runtimeMode = do
+  tagListBefore <- requireRegistryBusyboxTagList paths state runtimeMode
+  clusterUpHarness (Just runtimeMode)
   tagListAfter <- requireRegistryBusyboxTagList paths state runtimeMode
-  assert
-    (tagListAfter == tagListBefore)
-    "a second cluster up preserves the populated registry tag set"
+  assert (tagListAfter == tagListBefore) "a second cluster up preserves the populated registry tag set"
   requireRegistryImageReadback paths state runtimeMode tagListAfter
 
 -- | The registry has one replica and therefore makes no availability claim.

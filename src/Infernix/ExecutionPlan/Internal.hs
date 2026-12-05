@@ -39,6 +39,7 @@ import Infernix.Types
     HostMemoryPartition,
     InferenceError,
     ModelDescriptor,
+    ModelExecutionShape,
     ModelResourceRequirement,
     PodMemoryLimit,
     Resource (..),
@@ -220,6 +221,7 @@ data PlacementObservation
 -- comparison.
 data ModelRequirementObservation
   = ModelRequirementObservation Text (Either Text ModelResourceRequirement)
+  | RefinedModelRequirementObservation Text (Either Text (ModelResourceRequirement, ModelExecutionShape))
   deriving (Eq, Show)
 
 -- | Everything the machine that will execute observed about itself and about

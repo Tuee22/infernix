@@ -9,6 +9,18 @@ module Infernix.Validation
   ( ValidationScope (..),
     RequiredCheck (..),
     CheckOutcome (..),
+    OwnerPhase (..),
+    CheckExecution (..),
+    IntegrationGroup (..),
+    EngineCostSample (..),
+    EngineCalibration (..),
+    deriveEngineCalibration,
+    engineCostPerPositionCeiling,
+    checkOwner,
+    parseOwnerPhase,
+    runIntegrationGroups,
+    withIntegrationValidation,
+    verifyPhaseReceipt,
     VerificationContext (..),
     SuiteContext (..),
     selectSuiteContext,
@@ -28,8 +40,8 @@ module Infernix.Validation
   )
 where
 
-import Control.Exception (IOException, SomeException, bracket, displayException, evaluate, mask, throwIO, try)
-import Control.Monad (unless, when)
+import Control.Exception (IOException, SomeAsyncException, SomeException, bracket, displayException, evaluate, fromException, mask, throwIO, try, tryJust)
+import Control.Monad (unless, void, when)
 import Crypto.Hash.SHA256 qualified as SHA256
 import Data.Aeson (FromJSON, ToJSON, eitherDecode, encode, object, withObject, (.:), (.=))
 import Data.Aeson.Types (parseEither)
@@ -39,8 +51,11 @@ import Data.ByteString.Lazy qualified as Lazy
 import Data.Char (isHexDigit)
 import Data.Either (fromRight)
 import Data.IORef (modifyIORef', newIORef, readIORef)
-import Data.List (isPrefixOf, sort)
+import Data.List (isPrefixOf, partition, sort, sortOn)
+import Data.Maybe (isJust)
+import Data.Ratio ((%))
 import Data.Text qualified as Text
+import Data.Word (Word64)
 import GHC.Clock (getMonotonicTimeNSec)
 import GHC.Generics (Generic)
 import GHC.IO.Handle (hDuplicate, hDuplicateTo)
@@ -100,6 +115,7 @@ data RequiredCheck
   | HaskellUnit
   | WebUnit
   | Integration
+  | IntegrationCheck IntegrationGroup
   | Browser
   | NvidiaValidation
   | NvidiaWatchdogCheck
@@ -111,6 +127,178 @@ data RequiredCheck
 instance ToJSON RequiredCheck
 
 instance FromJSON RequiredCheck
+
+data OwnerPhase = Phase0 | Phase1 | Phase2 | Phase3 | Phase4 | Phase5 | Phase6 | Phase7 | Phase8 | Phase9
+  deriving (Bounded, Enum, Eq, Ord, Show, Generic)
+
+instance ToJSON OwnerPhase
+
+instance FromJSON OwnerPhase
+
+parseOwnerPhase :: String -> Maybe OwnerPhase
+parseOwnerPhase = flip lookup [(show (fromEnum phase), phase) | phase <- [minBound .. maxBound]]
+
+data IntegrationGroup
+  = IntegrationControlPlane
+  | IntegrationStorage
+  | IntegrationPlatform
+  | IntegrationEngineCalibration
+  | IntegrationRuntime
+  | IntegrationWeb
+  | IntegrationConversation
+  | IntegrationConfiguration
+  | IntegrationAccess
+  deriving (Bounded, Enum, Eq, Ord, Show, Generic)
+
+instance ToJSON IntegrationGroup
+
+instance FromJSON IntegrationGroup
+
+-- | Ownership follows the sprint that introduced the behavior under assertion.
+checkOwner :: RequiredCheck -> OwnerPhase
+checkOwner check =
+  case check of
+    HaskellStyle -> Phase1
+    CabalFormat -> Phase1
+    FilesLint -> Phase0
+    ChartLint -> Phase3
+    ProtoLint -> Phase1
+    DocsLint -> Phase0
+    PlanLint -> Phase0
+    PythonQuality -> Phase1
+    BuildAll -> Phase1
+    CompileFail -> Phase1
+    ArtifactTransaction -> Phase1
+    AppleMaterializer -> Phase1
+    CappedEngineObserver -> Phase4
+    ExecutionPlanInternal -> Phase4
+    HaskellUnit -> Phase1
+    WebUnit -> Phase5
+    Integration -> Phase1
+    IntegrationCheck group ->
+      case group of
+        IntegrationControlPlane -> Phase1
+        IntegrationStorage -> Phase2
+        IntegrationPlatform -> Phase3
+        IntegrationEngineCalibration -> Phase4
+        IntegrationRuntime -> Phase4
+        IntegrationWeb -> Phase5
+        IntegrationConversation -> Phase7
+        IntegrationConfiguration -> Phase8
+        IntegrationAccess -> Phase9
+    Browser -> Phase5
+    NvidiaValidation -> Phase6
+    NvidiaWatchdogCheck -> Phase6
+    NvidiaCeilingBreachCheck -> Phase6
+    NvidiaCompetingTenantCheck -> Phase6
+    NvidiaHostCeilingCheck -> Phase6
+
+integrationGroups :: [IntegrationGroup]
+integrationGroups = sortOn integrationGroupOrder [minBound .. maxBound]
+
+integrationGroupOrder :: IntegrationGroup -> (OwnerPhase, IntegrationGroup)
+integrationGroupOrder group = (checkOwner (IntegrationCheck group), group)
+
+integrationChecks :: [RequiredCheck]
+integrationChecks = Integration : map IntegrationCheck integrationGroups
+
+checkLabel :: RequiredCheck -> String
+checkLabel (IntegrationCheck group) = show group
+checkLabel check = show check
+
+data CheckExecution = CheckExecution
+  { executionCheck :: RequiredCheck,
+    executionOwner :: OwnerPhase,
+    executionOutcome :: CheckOutcome,
+    executionDurationNanoseconds :: Word64
+  }
+  deriving (Eq, Show, Generic)
+
+instance ToJSON CheckExecution
+
+instance FromJSON CheckExecution
+
+-- | Catch assertion failures while preserving process cancellation.
+tryExecution :: IO a -> IO (Either SomeException a)
+tryExecution = tryJust $ \failure ->
+  case fromException failure :: Maybe SomeAsyncException of
+    Just _ -> Nothing
+    Nothing -> Just failure
+
+timeCheckExecution :: RequiredCheck -> IO () -> IO CheckExecution
+timeCheckExecution check action = do
+  started <- getMonotonicTimeNSec
+  outcome <- tryExecution action
+  finished <- getMonotonicTimeNSec
+  let result = either (ExecutedFailure . displayException) (const ExecutedPass) outcome
+  pure (CheckExecution check (checkOwner check) result (finished - started))
+
+runIntegrationGroups :: [(IntegrationGroup, [IntegrationGroup], IO ())] -> IO [CheckExecution]
+runIntegrationGroups groups = do
+  let ordered = sortOn (integrationGroupOrder . groupName) groups
+  unless (map groupName ordered == integrationGroups) $
+    ioError (userError "integration group inventory is incomplete or duplicated")
+  run [] ordered
+  where
+    groupName (group, _, _) = group
+    run completed [] = pure (reverse completed)
+    run completed ((group, prerequisites, action) : remaining) = do
+      dependencies <- mapM (prerequisite completed) prerequisites
+      let check = IntegrationCheck group
+          failed = [executionCheck entry | entry <- dependencies, executionOutcome entry /= ExecutedPass]
+      putStrLn ("integration-group: " <> show group)
+      entry <-
+        if null failed
+          then timeCheckExecution check action
+          else pure (CheckExecution check (checkOwner check) (Skipped ("prerequisite did not pass: " <> show failed)) 0)
+      print entry
+      run (entry : completed) remaining
+    prerequisite completed group =
+      maybe
+        (ioError (userError ("integration prerequisite must precede its dependent: " <> show group)))
+        pure
+        (lookup (IntegrationCheck group) [(executionCheck entry, entry) | entry <- completed])
+
+data EngineCostSample = EngineCostSample
+  { samplePositions :: Word64,
+    sampleElapsedNanoseconds :: Word64
+  }
+  deriving (Eq, Show)
+
+data EngineCalibration = EngineCalibration
+  { calibrationFixedNanoseconds :: Rational,
+    calibrationNanosecondsPerPosition :: Rational
+  }
+  deriving (Eq, Show)
+
+deriveEngineCalibration :: EngineCostSample -> EngineCostSample -> Either String EngineCalibration
+deriveEngineCalibration short long
+  | shortPositions <= 0 || longPositions <= shortPositions =
+      Left "calibration requires two positive, increasing position counts"
+  | shortElapsed <= 0 || longElapsed <= shortElapsed =
+      Left "calibration requires two positive, increasing engine timings"
+  | otherwise = Right (EngineCalibration (max 0 fixed) perPosition)
+  where
+    shortPositions = toInteger (samplePositions short)
+    longPositions = toInteger (samplePositions long)
+    shortElapsed = toInteger (sampleElapsedNanoseconds short)
+    longElapsed = toInteger (sampleElapsedNanoseconds long)
+    perPosition = (longElapsed - shortElapsed) % (longPositions - shortPositions)
+    fixed = fromInteger shortElapsed - fromInteger shortPositions * perPosition
+
+-- The slow CPU baseline was 1.5 s per position, and the lowest measured
+-- single-precision prefill improvement was 80x. Reserve 4x for the mixed
+-- prefill and generation timing that the engine reports.
+engineCostPerPositionCeiling :: RuntimeMode -> Rational
+engineCostPerPositionCeiling runtimeMode =
+  case runtimeMode of
+    LinuxCpu -> cpuCeiling
+    AppleSilicon -> cpuCeiling
+    LinuxGpu -> cpuCeiling
+  where
+    cpuCeiling = nativeCpuBaselineNanoseconds * calibrationTimingMargin
+    nativeCpuBaselineNanoseconds = 1500000000 % 80
+    calibrationTimingMargin = 4
 
 data CheckOutcome = ExecutedPass | ExecutedFailure String | Skipped String | NotApplicable String
   deriving (Eq, Show, Generic)
@@ -138,10 +326,11 @@ requiredChecks scope =
   case scope of
     LintScope -> [HaskellStyle, CabalFormat, FilesLint, ChartLint, ProtoLint, DocsLint, PlanLint, PythonQuality, BuildAll]
     UnitScope -> [CompileFail, ArtifactTransaction, AppleMaterializer, CappedEngineObserver, ExecutionPlanInternal, HaskellUnit, WebUnit]
-    AllScope -> requiredChecks LintScope <> requiredChecks UnitScope <> [Integration, Browser]
+    AllScope -> requiredChecks LintScope <> requiredChecks UnitScope <> integrationChecks <> [Browser]
     GpuUnitScope -> requiredChecks UnitScope <> [NvidiaValidation]
     GpuAllScope -> requiredChecks AllScope <> [NvidiaValidation]
     NvidiaScope -> [NvidiaWatchdogCheck, NvidiaCeilingBreachCheck, NvidiaCompetingTenantCheck, NvidiaHostCeilingCheck]
+    FocusedScope Integration -> integrationChecks
     FocusedScope check -> [check]
 
 withFocusedValidation :: RequiredCheck -> IO () -> IO ()
@@ -214,12 +403,15 @@ validateCheckOutcomes scope outcomes
   | otherwise = Right ()
 
 withValidation :: ValidationScope -> ((RequiredCheck -> IO () -> IO ()) -> IO ()) -> IO ()
-withValidation = withValidationDestination Nothing
+withValidation scope action = withValidationDestination Nothing scope (\check _ -> action check)
+
+withIntegrationValidation :: ValidationScope -> ((RequiredCheck -> IO () -> IO ()) -> ((FilePath -> IO ()) -> IO ()) -> IO ()) -> IO ()
+withIntegrationValidation = withValidationDestination Nothing
 
 withNvidiaValidation :: FilePath -> ((RequiredCheck -> IO () -> IO ()) -> IO ()) -> IO ()
-withNvidiaValidation destination = withValidationDestination (Just destination) NvidiaScope
+withNvidiaValidation destination action = withValidationDestination (Just destination) NvidiaScope (\check _ -> action check)
 
-withValidationDestination :: Maybe FilePath -> ValidationScope -> ((RequiredCheck -> IO () -> IO ()) -> IO ()) -> IO ()
+withValidationDestination :: Maybe FilePath -> ValidationScope -> ((RequiredCheck -> IO () -> IO ()) -> ((FilePath -> IO ()) -> IO ()) -> IO ()) -> IO ()
 withValidationDestination destination requestedScope action = do
   paths <- discoverPaths
   lane <- validationLane paths requestedScope
@@ -251,33 +443,57 @@ withValidationDestination destination requestedScope action = do
     ioError (userError "validation configuration changed while retaining its input")
   outcomesRef <- newIORef []
   artifactsRef <- newIORef []
-  let runCheck check operation = do
+  let reserveCheck check = do
         previous <- readIORef outcomesRef
-        unless (check `elem` requiredChecks scope && check `notElem` map fst previous) $
+        unless (check `elem` requiredChecks scope && check `notElem` map executionCheck previous) $
           ioError (userError ("unexpected or duplicated required check: " <> show check))
         currentLane <- validationLane paths scope
         unless (currentLane == lane) $
           ioError (userError "validation lane changed after the required checks were selected")
-        checkConfiguration <- retainConfiguration paths scope (receiptRoot </> show check)
-        putStrLn ("validation executing " <> show check <> "; logs: " <> receiptRoot </> show check)
-        started <- getMonotonicTimeNSec
-        outcome <- try @SomeException (retainCheckLogs (receiptRoot </> show check) operation)
-        finished <- getMonotonicTimeNSec
-        logs <- mapM (\name -> (,) name <$> fileDigest (receiptRoot </> show check </> name)) ["stdout.log", "stderr.log"]
-        let childPath = receiptRoot </> show check </> "device" </> "receipt.json"
+        retainConfiguration paths scope (receiptRoot </> checkLabel check)
+      record entry checkConfiguration logNames = do
+        let check = executionCheck entry
+            name = checkLabel check
+            root = receiptRoot </> name
+        logs <- mapM (\file -> (,) file <$> fileDigest (root </> file)) logNames
+        let childPath = root </> "device" </> "receipt.json"
         childPresent <- if check == NvidiaValidation then doesFileExist childPath else pure False
         childDigest <- if childPresent then Just <$> fileDigest childPath else pure Nothing
-        let result = either (ExecutedFailure . displayException) (const ExecutedPass) outcome
         Lazy.writeFile
-          (receiptRoot </> show check <> ".json")
-          (encode (object ["check" .= check, "outcome" .= result, "configuration" .= checkConfiguration, "logs" .= logs, "childReceiptDigest" .= childDigest, "durationNanoseconds" .= (finished - started)]))
-        modifyIORef' outcomesRef (<> [(check, result)])
-        digest <- fileDigest (receiptRoot </> show check <> ".json")
-        modifyIORef' artifactsRef (<> [(show check <> ".json", digest)])
-        putStrLn ("validation " <> show check <> ": " <> show result)
-        either throwIO pure outcome
+          (receiptRoot </> name <> ".json")
+          (encode (object ["execution" .= entry, "configuration" .= checkConfiguration, "logs" .= logs, "childReceiptDigest" .= childDigest]))
+        modifyIORef' outcomesRef (<> [entry])
+        digest <- fileDigest (receiptRoot </> name <> ".json")
+        modifyIORef' artifactsRef (<> [(name <> ".json", digest)])
+        putStrLn ("validation " <> name <> ": " <> show (executionOutcome entry))
+      runCheck :: RequiredCheck -> IO () -> IO ()
+      runCheck check operation = do
+        checkConfiguration <- reserveCheck check
+        let root = receiptRoot </> checkLabel check
+        putStrLn ("validation executing " <> checkLabel check <> "; logs: " <> root)
+        entry <- timeCheckExecution check (retainCheckLogs root operation)
+        record entry checkConfiguration standardLogs
+      runIntegration :: (FilePath -> IO ()) -> IO ()
+      runIntegration operation = do
+        let report = receiptRoot </> checkLabel Integration </> "groups.json"
+        runCheck Integration $ do
+          result <- tryExecution (operation report)
+          present <- doesFileExist report
+          when present $ do
+            entries <- either (ioError . userError) pure . eitherDecode =<< Lazy.readFile report
+            unless (map executionCheck entries == map IntegrationCheck integrationGroups && all validExecutionOwner entries) $
+              ioError (userError "integration report does not match the owner-ordered group inventory")
+            mapM_ (\entry -> reserveCheck (executionCheck entry) >>= \config -> record entry config []) entries
+          either throwIO pure result
+          unless present $ ioError (userError "integration suite did not produce its group report")
       finish actionOutcome = do
-        outcomes <- readIORef outcomesRef
+        executed <- readIORef outcomesRef
+        let outcomes =
+              executed
+                <> [ CheckExecution check (checkOwner check) (Skipped "validation stopped before this check") 0
+                   | check <- requiredChecks scope,
+                     check `notElem` map executionCheck executed
+                   ]
         postExpected <- sourceSnapshot expectedRoot
         postActual <- sourceSnapshot (repoRoot paths)
         postRetained <- sourceSnapshot (receiptRoot </> "source")
@@ -288,13 +504,13 @@ withValidationDestination destination requestedScope action = do
         artifactChecks <- mapM (artifactMatches receiptRoot) artifacts
         configurationChecks <- mapM (artifactMatches (receiptRoot </> "configuration")) configuration
         let stable = expected == postExpected && actual == postActual && retained == postRetained && binaryDigest == postBinary && configuration == postConfiguration && and artifactChecks && and configurationChecks
-            gate = validateCheckOutcomes scope outcomes
-            writeReceipt succeeded =
+            gate = validateCheckOutcomes scope [(executionCheck entry, executionOutcome entry) | entry <- outcomes]
+            writeReceipt settled succeeded =
               Lazy.writeFile
                 (receiptRoot </> "receipt.json")
                 ( encode
                     ( object
-                        [ "version" .= (1 :: Int),
+                        [ "version" .= (2 :: Int),
                           "digestAlgorithm" .= ("sha256-path-type-mode-payload-v1" :: String),
                           "scope" .= scope,
                           "coverageBoundary" .= ("suite terminal outcomes; fixture-level execution requires separate evidence" :: String),
@@ -311,22 +527,25 @@ withValidationDestination destination requestedScope action = do
                           "lane" .= validationLaneId lane,
                           "deviceContext" .= show (maybe MachineIndependentContext selectSuiteContext lane),
                           "configuration" .= configuration,
-                          "requiredChecks" .= requiredChecks scope,
+                          "requiredChecks" .= map (\check -> (check, checkOwner check)) (requiredChecks scope),
                           "outcomes" .= outcomes,
                           "artifacts" .= artifacts,
                           "actionOutcome" .= actionOutcome,
+                          "settled" .= settled,
                           "passed" .= succeeded
                         ]
                     )
                 )
-        writeReceipt False
+        writeReceipt False False
         putStrLn ("validation receipt: " <> receiptRoot </> "receipt.json")
         unless stable $ ioError (userError "validation source, executable, or configuration changed during execution")
         when (actionOutcome == ExecutedPass) $ do
-          either (ioError . userError) pure gate
-          verifyReceiptCandidate False scope verification expected receiptRoot
-          writeReceipt True
-  withValidationOutcome (action runCheck >> when (NvidiaValidation `elem` requiredChecks scope) (runDeviceValidationContext receiptRoot runCheck)) finish
+          case gate of
+            Left failure -> writeReceipt True False >> ioError (userError failure)
+            Right () -> do
+              _ <- verifyReceiptCandidate False Nothing scope verification expected receiptRoot
+              writeReceipt True True
+  withValidationOutcome (action runCheck runIntegration >> when (NvidiaValidation `elem` requiredChecks scope) (runDeviceValidationContext receiptRoot runCheck)) finish
 
 createReceiptRoot :: Paths -> Maybe FilePath -> IO FilePath
 createReceiptRoot paths destination =
@@ -365,8 +584,8 @@ observeVerificationContext paths lane scope expectedRoot _expected = do
   configuration <- mapM (\path -> (,) (takeFileName path) <$> fileDigest path) files
   pure (VerificationContext binary imageIdentity commit checkoutIdentity arch os (validationLaneId lane) configuration, executable)
 
-verifyStoredReceipt :: ValidationScope -> FilePath -> IO ()
-verifyStoredReceipt requestedScope receiptRoot = do
+verifyStoredReceipt :: ValidationScope -> Maybe OwnerPhase -> FilePath -> IO ()
+verifyStoredReceipt requestedScope bound receiptRoot = do
   paths <- discoverPaths
   lane <- validationLane paths requestedScope
   let expectedRoot = repoRoot paths
@@ -376,9 +595,16 @@ verifyStoredReceipt requestedScope receiptRoot = do
         _ -> requestedScope
   when (scope `elem` [GpuUnitScope, GpuAllScope, NvidiaScope] && lane /= Just LinuxGpu) $
     ioError (userError "GPU receipt verification requires the linux-gpu lane")
+  when (isJust bound && scope `notElem` [AllScope, GpuAllScope]) $
+    ioError (userError "--through-phase requires the full all scope")
   expected <- sourceSnapshot expectedRoot
   (verification, _) <- observeVerificationContext paths lane scope expectedRoot expected
-  verifyValidationReceipt scope verification expected receiptRoot
+  case bound of
+    Nothing -> verifyValidationReceipt scope verification expected receiptRoot
+    Just phase -> do
+      later <- verifyPhaseReceipt phase scope verification expected receiptRoot
+      putStrLn ("closure verified through phase " <> show (fromEnum phase))
+      mapM_ (\entry -> putStrLn ("later-owned " <> show entry)) later
   putStrLn ("verified retained validation receipt: " <> receiptRoot </> "receipt.json")
 
 -- | The same handles inherited by Cabal and its children are retained for
@@ -472,10 +698,20 @@ validationLaneId = maybe "machine-independent" (Text.unpack . runtimeModeId)
 -- | The expected source and inventory are supplied independently by the
 -- caller. Receipt-authored success and hashes cannot replace either input.
 verifyValidationReceipt :: ValidationScope -> VerificationContext -> [(FilePath, String, Int, String)] -> FilePath -> IO ()
-verifyValidationReceipt = verifyReceiptCandidate True
+verifyValidationReceipt scope verification expected receiptRoot =
+  void (verifyReceiptCandidate True Nothing scope verification expected receiptRoot)
 
-verifyReceiptCandidate :: Bool -> ValidationScope -> VerificationContext -> [(FilePath, String, Int, String)] -> FilePath -> IO ()
-verifyReceiptCandidate requireFinal scope verification expected receiptRoot = do
+verifyPhaseReceipt :: OwnerPhase -> ValidationScope -> VerificationContext -> [(FilePath, String, Int, String)] -> FilePath -> IO [CheckExecution]
+verifyPhaseReceipt phase = verifyReceiptCandidate True (Just phase)
+
+standardLogs :: [FilePath]
+standardLogs = ["stderr.log", "stdout.log"]
+
+validExecutionOwner :: CheckExecution -> Bool
+validExecutionOwner entry = executionOwner entry == checkOwner (executionCheck entry)
+
+verifyReceiptCandidate :: Bool -> Maybe OwnerPhase -> ValidationScope -> VerificationContext -> [(FilePath, String, Int, String)] -> FilePath -> IO [CheckExecution]
+verifyReceiptCandidate requireFinal bound scope verification expected receiptRoot = do
   payload <- Lazy.readFile (receiptRoot </> "receipt.json")
   value <- either (ioError . userError) pure (eitherDecode payload)
   recordedContext <-
@@ -485,12 +721,12 @@ verifyReceiptCandidate requireFinal scope verification expected receiptRoot = do
         value
   unless (recordedContext == verification) $
     ioError (userError "validation receipt differs from the independently expected binary, image, checkout, configuration, or runtime context")
-  (passed, actionOutcome, sourceDigest, entryAlgorithm, sourceAlgorithm) <-
+  (settled, passed, actionOutcome, sourceDigest, entryAlgorithm, sourceAlgorithm) <-
     either (ioError . userError) pure $
       parseEither
-        (withObject "validation terminal outcome" $ \record -> (,,,,) <$> record .: "passed" <*> record .: "actionOutcome" <*> record .: "sourceDigest" <*> record .: "digestAlgorithm" <*> record .: "sourceDigestAlgorithm")
+        (withObject "validation terminal outcome" $ \record -> (,,,,,) <$> record .: "settled" <*> record .: "passed" <*> record .: "actionOutcome" <*> record .: "sourceDigest" <*> record .: "digestAlgorithm" <*> record .: "sourceDigestAlgorithm")
         value
-  unless ((not requireFinal || passed) && actionOutcome == ExecutedPass && sourceDigest == sourceInventoryDigest expected && (entryAlgorithm :: String) == "sha256-path-type-mode-payload-v1" && (sourceAlgorithm :: String) == "sha256-aeson-source-inventory-v1") $
+  unless ((not requireFinal || (settled && (passed || isJust bound))) && actionOutcome == ExecutedPass && sourceDigest == sourceInventoryDigest expected && (entryAlgorithm :: String) == "sha256-path-type-mode-payload-v1" && (sourceAlgorithm :: String) == "sha256-aeson-source-inventory-v1") $
     ioError (userError "validation receipt has no successful terminal execution for the expected source")
   (version, recordedScope, source, stable, inventory, outcomes, artifacts, configuration) <-
     either (ioError . userError) pure $
@@ -507,36 +743,49 @@ verifyReceiptCandidate requireFinal scope verification expected receiptRoot = do
               <*> record .: "configuration"
         )
         value
-  unless ((version :: Int) == 1 && recordedScope == scope && source == expected && stable && inventory == requiredChecks scope) $
-    ioError (userError "validation receipt does not match the required execution handoff")
-  either (ioError . userError) pure (validateCheckOutcomes scope outcomes)
-  unless (sort (map fst artifacts) == sort [show check <> ".json" | check <- requiredChecks scope]) $
+  let inScope check = maybe True (checkOwner check <=) bound
+      expectedInventory = filter inScope (requiredChecks scope)
+      (owned, later) = partition (inScope . executionCheck) outcomes
+      names = map ((<> ".json") . checkLabel) expectedInventory
+      ownedArtifacts = filter ((`elem` names) . fst) artifacts
+      ownedInventory = filter (inScope . fst) inventory
+  unless ((version :: Int) == 2 && recordedScope == scope && source == expected && stable && ownedInventory == map (\check -> (check, checkOwner check)) expectedInventory && all (\(check, owner) -> owner == checkOwner check) inventory && all validExecutionOwner outcomes) $
+    ioError (userError "validation receipt does not match the required execution handoff or owner tags")
+  unless (sort (map executionCheck owned) == sort expectedInventory && all ((== ExecutedPass) . executionOutcome) owned) $
+    ioError (userError "required-check inventory has missing, duplicated, or unsuccessful checks")
+  unless (sort (map fst ownedArtifacts) == sort names && (isJust bound || length artifacts == length names)) $
     ioError (userError "validation receipt artifact inventory mismatch")
-  mapM_ (verifyArtifact receiptRoot) artifacts
-  mapM_ verifyCheck outcomes
+  mapM_ (verifyArtifact receiptRoot) ownedArtifacts
+  mapM_ verifyCheck owned
   mapM_ (verifyArtifact (receiptRoot </> "configuration")) (configuration :: [(FilePath, String)])
   retained <- sourceSnapshot (receiptRoot </> "source")
   unless (retained == expected) $
     ioError (userError "validation retained source preimage is missing or altered")
+  pure later
   where
-    verifyCheck :: (RequiredCheck, CheckOutcome) -> IO ()
-    verifyCheck (check, outcome) = do
-      payload <- Lazy.readFile (receiptRoot </> show check <> ".json")
+    verifyCheck :: CheckExecution -> IO ()
+    verifyCheck entry = do
+      let check = executionCheck entry
+          root = receiptRoot </> checkLabel check
+      payload <- Lazy.readFile (root <> ".json")
       value <- either (ioError . userError) pure (eitherDecode payload)
-      (recordedCheck, recordedOutcome, configuration, logs, childDigest) <-
+      (recorded, configuration, logs, childDigest) <-
         either (ioError . userError) pure $
           parseEither
-            (withObject "check execution" $ \record -> (,,,,) <$> record .: "check" <*> record .: "outcome" <*> record .: "configuration" <*> record .: "logs" <*> record .: "childReceiptDigest")
+            (withObject "check execution" $ \record -> (,,,) <$> record .: "execution" <*> record .: "configuration" <*> record .: "logs" <*> record .: "childReceiptDigest")
             value
-      unless ((recordedCheck, recordedOutcome) == (check, outcome)) $
-        ioError (userError "validation artifact contradicts its recorded check outcome")
-      mapM_ (verifyArtifact (receiptRoot </> show check </> "configuration")) (configuration :: [(FilePath, String)])
-      unless (sort (map fst logs) == ["stderr.log", "stdout.log"]) $
+      unless (recorded == entry) $
+        ioError (userError "validation artifact contradicts its recorded check execution")
+      mapM_ (verifyArtifact (root </> "configuration")) (configuration :: [(FilePath, String)])
+      let expectedLogs = case check of
+            IntegrationCheck _ -> []
+            _ -> standardLogs
+      unless (sort (map fst logs) == expectedLogs) $
         ioError (userError "validation check log inventory is incomplete")
-      mapM_ (verifyArtifact (receiptRoot </> show check)) logs
+      mapM_ (verifyArtifact root) logs
       case (check, childDigest) of
         (NvidiaValidation, Just digest) -> do
-          let child = receiptRoot </> show check </> "device"
+          let child = root </> "device"
           verifyArtifact child ("receipt.json", digest)
           verifyValidationReceipt NvidiaScope (verification {verificationConfiguration = configuration}) expected child
         (NvidiaValidation, Nothing) -> ioError (userError "required NVIDIA child receipt is absent")

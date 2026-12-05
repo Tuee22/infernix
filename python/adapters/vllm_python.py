@@ -3,7 +3,12 @@ from __future__ import annotations
 import gc
 from contextlib import suppress
 
-from adapters.common import AdapterContext, run_context_adapter, run_setup_from_argv
+from adapters.common import (
+    AdapterContext,
+    TextResult,
+    run_context_adapter,
+    run_setup_from_argv,
+)
 from adapters.model_cache import get_model_path
 
 # vLLM's requested arena does not include every allocation observed for the
@@ -96,7 +101,7 @@ def _device_arena_fraction(context: AdapterContext) -> float:
     return arena_mib / envelope_mib
 
 
-def transform(context: AdapterContext) -> str:
+def transform(context: AdapterContext) -> TextResult:
     # Phase 4 Sprint 4.7: real vLLM generation over a prebuilt host wheel.
     # vLLM is lazy-imported (it is CUDA-Linux-centric and absent on other
     # hosts) so the quality gate stays machine-independent.
@@ -143,8 +148,14 @@ def transform(context: AdapterContext) -> str:
             f"{turn.role}: {turn.text}" for turn in context.prompt_turns()
         )
         outputs = engine.generate([replayed], sampling)
-        continuation: str = outputs[0].outputs[0].text
-        return continuation
+        prompt_tokens = outputs[0].prompt_token_ids
+        if prompt_tokens is None:
+            raise RuntimeError("vLLM omitted the engine's prompt token count")
+        completion = outputs[0].outputs[0]
+        return TextResult(
+            completion.text,
+            positions=len(prompt_tokens) + len(completion.token_ids) - 1,
+        )
     finally:
         _release_vllm_engine(engine)
 

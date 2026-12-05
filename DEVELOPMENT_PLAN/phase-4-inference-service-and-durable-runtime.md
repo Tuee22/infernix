@@ -1,6 +1,6 @@
 # Phase 4: Inference Service and Durable Runtime
 
-**Status**: Active — Sprint 4.51 is `Active` and Sprint 4.52 is `Planned` and Sprint 4.53 is `Blocked` by it; Sprints 4.1–4.50 retain their closed scope.
+**Status**: Active — Sprint 4.51 has code-side closure, Sprint 4.52 has a native Linux CPU validation blocker, and Sprint 4.53 is blocked by Sprint 4.52. Sprints 4.1–4.50 retain their closed scope.
 
 **Referenced by**: [README.md](README.md), [00-overview.md](00-overview.md), [system-components.md](system-components.md), [../documents/architecture/configuration_doctrine.md](../documents/architecture/configuration_doctrine.md), [../documents/engineering/cluster_config_manifest.md](../documents/engineering/cluster_config_manifest.md)
 
@@ -16,13 +16,24 @@ Sprints 4.1–4.50 are complete. Sprint 4.50 made the cache commands address the
 
 The newest Phase 4 row in [Recorded Attestations](cohort-validation-waves.md#recorded-attestations) closes Sprint 4.50; the earlier row remains scoped to the source and assertions it records.
 
-Sprints 4.52 and 4.53 correct how a CPU engine executes and how long the broker waits for it. A CPU engine that loads half-precision weights on a processor without native half-precision arithmetic, and that runs more intra-op threads than its CPU quota delivers, costs about 1.5 s per conversation position on the `linux-cpu` lane, so one request over a long replayed prefix outlasts a 900 s broker acknowledgement window and a client deadline sized for short prompts. Sprint 4.52 owns the engine's precision, thread bound, measured cost, and the named speed check; Sprint 4.53 owns the acknowledgement window derived from the admitted execution bound. Wave R4 closes Sprints 4.51–4.53 together on one frozen source, verified against this phase's closure bound.
+Sprint 4.52 owns CPU execution precision, the thread bound, measured cost, and the speed check.
+Native Linux ARM64 calibration on the available Apple M1 measures TinyLlama at 139.0 ms per
+position against the 75 ms ceiling. Sprint 4.53 derives the acknowledgement window from the
+admitted execution bound after Sprint 4.52 clears that gate. Wave R4 closes Sprints 4.51–4.53 on
+one frozen source, verified against this phase's closure bound.
 
-Implementation follows the named code-side prerequisites below; pending accelerator scheduling alone does not block subsequent implementation. Sprint 4.50 requires a real cache lifecycle integration check and explicit required-success inference cases. The selected sign-off is `apple-silicon` plus native `linux-cpu`, recorded in Wave R4 in [cohort-validation-waves.md](cohort-validation-waves.md), against one frozen implementation. The current paired suites pass while the cache lifecycle step checks only unauthenticated access and the per-model loop accepts typed refusals. Those outcomes do not establish the required cache cycle or inference successes. The realness harness also sets its engine-executed observation unconditionally, so it needs independent execution evidence.
+Implementation follows the named code-side prerequisites below. Sprint 4.50 validates the
+engine-consumed cache lifecycle and the explicit required-success inference cases. The remaining
+sign-off is `apple-silicon` plus native `linux-cpu` on one frozen implementation, as specified in
+[Wave R4](cohort-validation-waves.md#wave-table).
 
 ## Current Repo Assessment
 
-The engine, Pulsar, artifact reader, and memory-admission modules exist. Sprint 4.50 owns real engine-consumed cache materialization/inspection/eviction/rebuild, consistent local and remote checkpoint accounting, and behavioral realness controls. A static guard reads source and cannot prove a model produced an output; a typed admission refusal is a refusal result and does not satisfy a required inference-success assertion. The current realness harness must obtain an independent execution observation before it can establish the behavioral acceptance.
+The engine, Pulsar, artifact reader, and memory-admission modules expose the runtime contract.
+Sprint 4.50 owns engine-consumed cache materialization, inspection, eviction, and rebuild, along
+with consistent local and remote checkpoint accounting and behavioral realness controls. A
+required inference success uses independent engine execution evidence. Sprint 4.52 records the
+engine's processed positions and elapsed time by request identity.
 
 ## Substrate Config Ownership Contract
 
@@ -3480,7 +3491,7 @@ None. Closure evidence is the newest Phase 4 row in the [Recorded Attestations](
 ## Sprint 4.51: Calibrated Toolchain Floors and Per-Context Accounts [Active]
 
 **Status**: Active
-**Code-side closure**: The calibrated floors, the address-space floor, the stage-0 threshold, the Dockerfile and committed project caps, and the unit assertions are implemented; the machine-independent gate set below is the closure evidence once it is recorded.
+**Code-side closure**: Complete on native Apple Silicon. The governed build, aggregate lint and unit, and focused docs and plan gates passed with the calibrated floors. The Darwin memory gate sampled a peak aggregate physical footprint of 3,022,952,256 bytes against the 8,192 MiB account on this 16 GiB host. The scratch build, executable install, and inherited `GHCRTS` isolation check passed.
 **Cohort gate**: Wave R4 — selected `apple-silicon` plus native `linux-cpu`.
 **Blocked by**: nothing — Sprint 4.31's single claimable pool and Sprint 4.50 are closed.
 **Implementation targets**: `src/Infernix/BuildMemory.hs`, `bootstrap/apple-silicon.sh`, `docker/Dockerfile`, `cabal.project`, `test/cabal-format/cabal.project`, `test/unit/Spec.hs`
@@ -3528,15 +3539,14 @@ concurrent tree. The two pools were already minted per context; the shared floor
 ### Remaining Work
 
 Run Wave R4's `apple-silicon` plus native `linux-cpu` full-suite results with rebuilt packages and
-images, together with Sprints 4.52–4.53 on one frozen source, and record a sampled-peak run on the
-calibrated account. Waves R7–R9's Apple lane cannot run on a 16 GiB host until this sprint closes.
+images, together with Sprints 4.52–4.53 on one frozen source to close Wave R4.
 
-## Sprint 4.52: Run CPU Inference at Native Precision Within the Delivered Quota [Planned]
+## Sprint 4.52: Run CPU Inference at Native Precision Within the Delivered Quota [Blocked]
 
-**Status**: Planned
-**Code-side closure**: Not started.
+**Status**: Blocked
+**Code-side closure**: CPU placement, worker protocol, memory charging, and engine calibration implemented. The rebuilt Apple launcher passed all nine aggregate lint checks and all seven unit checks. Required native calibration and per-model validation are outstanding.
 **Cohort gate**: Wave R4 — selected `apple-silicon` plus native `linux-cpu`.
-**Blocked by**: nothing — Sprint 4.49's declared load strategy and Sprint 4.50 are closed.
+**Blocked by**: validation-only hardware gate in Wave R4 — TinyLlama on native `linux-cpu` must meet 75 ms per position at the delivered two-CPU quota. The available Apple M1 with native ARM64 Colima measures 139.0 ms per position.
 **Implementation targets**: `proto/infernix/runtime/inference.proto`, `python/adapters/transformers_python.py`, `python/adapters/`, `src/Infernix/Runtime/Worker.hs`, `src/Infernix/Runtime/CappedEngine/`, `src/Infernix/ExecutionPlan/`, `test/unit/Spec.hs`, `test/integration/Spec.hs`
 **Docs to update**: `documents/development/python_policy.md`, `documents/engineering/model_lifecycle.md`, `documents/architecture/bounded_inference_memory.md`, `documents/development/testing_strategy.md`
 
@@ -3592,11 +3602,28 @@ this sprint makes the choice a typed, observed term rather than a framework defa
   the ceiling, and the per-model group completes the Transformers CPU LLM row with its recorded cost
   per position under the same ceiling. A deliberately widened ceiling is not a passing run.
 
+Native Apple Silicon receipts `run-Df2iWE` and `run-em2e4p` record passing aggregate lint and unit
+gates. Both carry source inventory SHA-256
+`2c7eaeaf8e4cb75c7f0a2ad4cbf46ea1ffa84e1e278bf7af8acef1d3e01c0693`.
+
+Native ARM64 integration `run-R3nRCW` uses the M1 host's existing 15 GiB Colima VM and the
+two-CPU engine quota. The engine records the following samples with the 75 ms per-position ceiling
+applied to both models.
+
+| Model | Short sample | Long sample | Cost per position | Gate outcome |
+|-------|--------------|-------------|-------------------|--------------|
+| SmolLM2 | 123 positions in 168.262 s | 924 positions in 174.780 s | 8.14 ms | Pass |
+| TinyLlama | 110 positions in 15.510 s | 970 positions in 135.067 s | 139.0 ms | Fail |
+
+The settled receipt records the calibration failure and skips its dependent per-model runtime
+group. It carries source inventory SHA-256
+`1c615ab09f6c286029e5736c9da767a97b20911658401cd5680de573c910bc34`. Wave R4 remains open.
+
 ### Remaining Work
 
-All deliverables. Then the cohort gate only: Wave R4's selected `apple-silicon` plus native
-`linux-cpu` full-suite results against one frozen implementation, verified against this phase's
-closure bound.
+Pass the native `linux-cpu` calibration and per-model checks against the declared cost ceiling.
+Then run Wave R4's selected `apple-silicon` plus native `linux-cpu` full suites against one frozen
+implementation, verified against this phase's closure bound.
 
 ## Sprint 4.53: Derive the Acknowledgement Window from the Admitted Execution Bound [Blocked]
 

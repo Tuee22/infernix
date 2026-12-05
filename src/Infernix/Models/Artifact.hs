@@ -51,7 +51,9 @@ import Data.List (mapAccumL, sortOn)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.Encoding qualified as TextEncoding
+import Infernix.Models.TorchPickle (TorchStorage (..))
 import Infernix.Models.TorchZip (readTorchZip)
+import Infernix.Types (CpuWeightPrecision (CpuBFloat16, CpuFloat16))
 import System.IO (IOMode (ReadMode), SeekMode (AbsoluteSeek), hFileSize, hSeek, withBinaryFile)
 
 -- | One entry of a checkpoint's tensor table.
@@ -65,7 +67,8 @@ data ArtifactTensor = ArtifactTensor
     -- for a dtype whose element width is fractional.
     artifactTensorBytes :: Integer,
     -- | The tensor's byte offset from the start of the payload region.
-    artifactTensorOffset :: Integer
+    artifactTensorOffset :: Integer,
+    artifactTensorHalfPrecision :: Maybe CpuWeightPrecision
   }
   deriving (Eq, Show)
 
@@ -227,15 +230,17 @@ readTorchArtifactFile path expectedBytes = do
 readTorchArtifactEdges :: Integer -> ByteString -> ByteString -> Either ArtifactHeaderError ArtifactHeader
 readTorchArtifactEdges fileBytes prefix suffix = do
   storages <- either (Left . torchArchiveError) Right (readTorchZip fileBytes prefix suffix)
-  let makeTensor offset (name, size) =
-        (offset + size, ArtifactTensor name [size] size offset)
+  let makeTensor offset (name, storage) =
+        let size = torchStorageBytes storage
+            precision = halfPrecisionFromDtype (torchStorageType storage)
+         in (offset + size, ArtifactTensor name [size] size offset precision)
       (weightBytes, tensors) = mapAccumL makeTensor 0 storages
       metadata = prefix <> suffix
   pure
     ArtifactHeader
       { artifactHeaderTensors = tensors,
         artifactHeaderWeightBytes = weightBytes,
-        artifactHeaderLargestTensorBytes = maximum (map snd storages),
+        artifactHeaderLargestTensorBytes = maximum (map (torchStorageBytes . snd) storages),
         artifactHeaderPrefixBytes = toInteger (ByteString.length metadata),
         artifactHeaderPrefixDigest = prefixDigest metadata,
         artifactHeaderFileBytes = fileBytes
@@ -498,6 +503,15 @@ instance FromJSON SafetensorsEntry where
         <*> fields .: "shape"
         <*> fields .: "data_offsets"
 
+halfPrecisionFromDtype :: Text -> Maybe CpuWeightPrecision
+halfPrecisionFromDtype dtype =
+  case dtype of
+    "F16" -> Just CpuFloat16
+    "BF16" -> Just CpuBFloat16
+    "HalfStorage" -> Just CpuFloat16
+    "BFloat16Storage" -> Just CpuBFloat16
+    _ -> Nothing
+
 parseSafetensorsTable :: ByteString -> Either ArtifactHeaderError [ArtifactTensor]
 parseSafetensorsTable tableBytes =
   case Aeson.decodeStrict tableBytes of
@@ -538,7 +552,8 @@ parseSafetensorsTable tableBytes =
               { artifactTensorName = tensorName,
                 artifactTensorShape = shape,
                 artifactTensorBytes = computedBytes,
-                artifactTensorOffset = start
+                artifactTensorOffset = start,
+                artifactTensorHalfPrecision = halfPrecisionFromDtype (safetensorsEntryDtype entry)
               }
 
     requireNaturalShape tensorName shape
@@ -778,7 +793,8 @@ readGgufTensorInfos prefix start count
                 { artifactTensorName = tensorName,
                   artifactTensorShape = shape,
                   artifactTensorBytes = tensorBytes,
-                  artifactTensorOffset = tensorOffset
+                  artifactTensorOffset = tensorOffset,
+                  artifactTensorHalfPrecision = Nothing
                 }
                 : acc
             )

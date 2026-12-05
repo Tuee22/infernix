@@ -7,6 +7,10 @@
 > multi-user durable-context demo application, including the per-model smoke matrix and the
 > multi-user throughput / fan-in batching / fan-out integration test.
 
+Routed integration assertions contribute evidence to the owner phase of the behavior they exercise.
+The integration receipt records durable conversation, generated configuration, and access control
+separately. Their outcomes remain visible when verifying an earlier phase's closure.
+
 ## TL;DR
 
 - Validation is split into three layers: unit, integration, E2E.

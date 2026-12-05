@@ -49,6 +49,10 @@ module Infernix.Types
     HostResidentResource,
     KnownResource,
     ModelExecutionShape (..),
+    CpuWeightPrecision (..),
+    CpuExecutionParameters (..),
+    CpuExecution (..),
+    CpuFeatures (..),
     ModelGeometry (..),
     ModelLoadStrategy (..),
     ModelMemoryRequirement,
@@ -1360,13 +1364,36 @@ data ModelLoadStrategy
 -- computed once by the compiler and carried to the engine, so the engine runs
 -- the shape the model was admitted against rather than a number that was never
 -- compared against a machine.
+data CpuFeatures = CpuFeatures
+  { supportsFloat16 :: Bool,
+    supportsBFloat16 :: Bool
+  }
+  deriving (Eq, Show)
+
+data CpuExecution = CpuExecution
+  { observedCpuFeatures :: CpuFeatures,
+    observedCpuThreads :: Int
+  }
+  deriving (Eq, Show)
+
+data CpuWeightPrecision = CpuFloat32 | CpuFloat16 | CpuBFloat16
+  deriving (Eq, Ord, Show)
+
+data CpuExecutionParameters = CpuExecutionParameters
+  { cpuWeightPrecision :: CpuWeightPrecision,
+    cpuIntraOpThreads :: Int
+  }
+  deriving (Eq, Show)
+
 data ModelExecutionShape = ModelExecutionShape
   { executionContextLength :: Int,
     executionBatchSize :: Int,
     executionGenerationBound :: Int,
     -- | Bytes per key/value cache element.
     executionCacheElementWidth :: Int,
-    executionLoadStrategy :: ModelLoadStrategy
+    executionLoadStrategy :: ModelLoadStrategy,
+    executionCpuParameters :: Maybe CpuExecutionParameters,
+    executionNativeThreads :: Maybe Int
   }
   deriving (Eq, Show)
 
@@ -1936,6 +1963,8 @@ instance FromJSON ModelDescriptor where
                     )
                       <$> value .: "requiresGpu"
                   )
+              <*> pure Nothing
+              <*> pure Nothing
           )
       <*> pure Nothing
 

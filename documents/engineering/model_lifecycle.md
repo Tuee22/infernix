@@ -6,6 +6,15 @@
 > **Purpose**: Define how model manifests, artifacts, outputs, and derived caches move through the
 > platform.
 
+## CPU Load Precision
+
+The executing engine observes CPU arithmetic features and the available scheduling envelope.
+Linux uses the effective cgroup CPU quota and scheduler affinity. Darwin uses performance-core
+capacity. Transformers keeps a stored half format when the CPU supports its arithmetic. The
+PyTorch audio bindings select FP32 for their signal-processing operations. The weight charge includes the widened bytes and the execution shape accounts for the
+cache element width. The refined shape supplies the same precision and thread limit to the worker
+that the engine used for admission.
+
 ## TL;DR
 
 Model weights, engine software artifacts, and user-visible outputs each move through their own MinIO

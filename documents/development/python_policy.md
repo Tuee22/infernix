@@ -6,6 +6,15 @@
 > **Purpose**: Define when Python is permitted in this repository, how it is managed, and the
 > strict quality gate every adapter build must run.
 
+## CPU Worker Conformance
+
+The Python stdio envelope carries the CPU worker's admitted load precision and positive intra-op
+thread limit. CPU adapters configure the framework before constructing the model and acknowledge
+the observed dtype and thread setting on a successful response. A missing or invalid CPU profile
+refuses execution. A response that differs from the admitted profile fails conformance.
+Transformers checks the loaded model's dtype. LLM adapters report the positions they processed and
+the elapsed time measured inside the worker.
+
 ## When Python Is Allowed
 
 Python is permitted only under `python/adapters/` (python-stdio engine bindings) and

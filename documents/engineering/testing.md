@@ -65,6 +65,13 @@ prerequisite continues, so a failure in later-owned behavior cannot hide an earl
 the run. A zero aggregate exit remains a claim about the whole inventory; a scoped closure is a claim
 about the inventory subset it names.
 
+Verify a completed run with `infernix internal verify-validation-receipt all PATH --through-phase N`,
+where `N` is a phase number from 0 to 9. The receipt retains each check's typed owner, outcome,
+and elapsed nanoseconds. Verification checks owner tags against the inventory and compares each
+in-scope check with its retained artifact. It reports later-owned outcomes without requiring those
+checks to pass. An enclosing setup or cleanup failure invalidates the run. Omitting
+`--through-phase` requires the complete receipt and a successful aggregate outcome.
+
 Report executed successes, expected refusals or breaches, failures, skips, and not-applicable checks separately. Missing required interpreter/device/allocation prerequisites, timeouts, missing required results during the run, and skipped mandatory assertions fail closure even when a process returns zero. An all-refused catalog cannot prove inference support; designated real-output cases must execute successfully.
 
 GPU parser/arithmetic checks are machine-independent. Live GPU observations and CUDA allocation

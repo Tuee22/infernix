@@ -134,6 +134,7 @@ module Infernix.Cluster.Command
     hostMakeClaimWritable,
     hostSetClaimOwner,
     hostHostname,
+    hostAppleCpuProbe,
     curlRegistryApi,
     curlPulsarClusters,
     curlPublication,
@@ -512,6 +513,7 @@ data ClusterCommand
   | HostMakeClaimWritable !FilePath
   | HostSetClaimOwner !Owner !FilePath
   | HostHostnameCommand
+  | HostAppleCpuProbe
   | CurlRegistryApi !Url
   | CurlPulsarClusters !Url
   | CurlPublication !Url
@@ -762,6 +764,9 @@ hostSetClaimOwner = HostSetClaimOwner
 
 hostHostname :: ClusterCommand
 hostHostname = HostHostnameCommand
+
+hostAppleCpuProbe :: ClusterCommand
+hostAppleCpuProbe = HostAppleCpuProbe
 
 curlRegistryApi :: Url -> ClusterCommand
 curlRegistryApi = CurlRegistryApi
@@ -1091,6 +1096,7 @@ clusterCommandOperation = \case
   HostMakeClaimWritable {} -> HostMutationOperation
   HostSetClaimOwner {} -> HostMutationOperation
   HostHostnameCommand -> HostProbeOperation
+  HostAppleCpuProbe -> HostProbeOperation
   CurlRegistryApi {} -> CurlProbeOperation
   CurlPulsarClusters {} -> CurlProbeOperation
   CurlPublication {} -> CurlProbeOperation
@@ -1294,6 +1300,7 @@ validateClusterCommand = \case
   HostSetClaimOwner owner directoryPath -> do
     validateOwner owner
     validatePath "claim directory path" directoryPath
+  HostAppleCpuProbe -> Right ()
   HostHostnameCommand ->
     Right ()
   CurlRegistryApi url ->
@@ -1979,6 +1986,8 @@ renderClusterCommand resolveTool = \case
     commandSpec HostChown ["-R", unOwner owner, directoryPath] ""
   HostHostnameCommand ->
     commandSpec HostHostname [] ""
+  HostAppleCpuProbe ->
+    commandSpec HostSysctl ["-n", "hw.perflevel0.physicalcpu", "hw.optional.arm.FEAT_FP16", "hw.optional.arm.FEAT_BF16"] ""
   CurlRegistryApi url ->
     commandSpec
       HostCurl

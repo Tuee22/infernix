@@ -13,6 +13,7 @@ import resource
 import subprocess
 import sys
 import tempfile
+import time
 import traceback
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -44,6 +45,7 @@ __all__ = [
     "AdapterContext",
     "ArtifactResult",
     "ConversationTurn",
+    "TextResult",
     "DEMO_OBJECTS_BUCKET",
     "download_demo_object",
     "inference_pb2",
@@ -113,6 +115,78 @@ class ConversationTurn:
 
 
 @dataclass(frozen=True)
+class CpuExecution:
+    weight_precision: int
+    intra_op_threads: int
+
+    def torch_dtype(self, torch_module: Any) -> Any:
+        attr = _torch_dtype_names()[self.weight_precision]
+        return getattr(torch_module, attr)
+
+    def configure(self, *, use_default_dtype: bool = False) -> None:
+        import torch
+
+        torch.set_num_threads(self.intra_op_threads)
+        torch.set_num_interop_threads(1)
+        if use_default_dtype:
+            torch.set_default_dtype(self.torch_dtype(torch))
+
+    def acknowledgement(self, observed_dtype: Any) -> Any:
+        import torch
+
+        matching_precisions = [
+            precision
+            for precision, attribute in _torch_dtype_names().items()
+            if getattr(torch, attribute) == observed_dtype
+        ]
+        if len(matching_precisions) != 1:
+            raise RuntimeError("the CPU adapter has an unrecognized weight load dtype")
+        return inference_pb2.WorkerCpuExecution(
+            weight_precision=matching_precisions[0],
+            intra_op_threads=torch.get_num_threads(),
+        )
+
+
+def _torch_dtype_names() -> dict[int, str]:
+    return {
+        inference_pb2.WORKER_WEIGHT_PRECISION_FLOAT32: "float32",
+        inference_pb2.WORKER_WEIGHT_PRECISION_FLOAT16: "float16",
+        inference_pb2.WORKER_WEIGHT_PRECISION_BFLOAT16: "bfloat16",
+    }
+
+
+def _decode_cpu_execution(request: inference_pb2.WorkerRequest) -> CpuExecution | None:
+    required = request.selected_engine in {"Transformers + PyTorch CPU", "PyTorch CPU"}
+    if not request.HasField("cpu_execution"):
+        if required:
+            raise RuntimeError(
+                "CPU worker request requires a weight precision and thread bound"
+            )
+        return None
+    profile = request.cpu_execution
+    if not required:
+        raise RuntimeError("CPU execution profile is only valid for a CPU adapter")
+    if (
+        profile.weight_precision not in _torch_dtype_names()
+        or profile.intra_op_threads <= 0
+    ):
+        raise RuntimeError(
+            "CPU request requires a valid weight precision and positive thread bound"
+        )
+    return CpuExecution(
+        weight_precision=int(profile.weight_precision),
+        intra_op_threads=int(profile.intra_op_threads),
+    )
+
+
+@dataclass(frozen=True)
+class TextResult:
+    text: str
+    positions: int
+    weight_dtype: Any = None
+
+
+@dataclass(frozen=True)
 class AdapterContext:
     adapter_id: str
     runtime_mode: str
@@ -150,6 +224,7 @@ class AdapterContext:
     conversation_prefix: tuple[ConversationTurn, ...]
     conversation_prefix_hash: str
     kv_cache_disposition: str
+    cpu_execution: CpuExecution | None = None
 
     def prompt_turns(self) -> list[ConversationTurn]:
         """The turns to feed the model, newest last.
@@ -296,7 +371,7 @@ def normalized_input_text(value: str) -> str:
     return " ".join(value.split())
 
 
-def run_context_adapter(transform: Callable[[AdapterContext], str]) -> int:
+def run_context_adapter(transform: Callable[[AdapterContext], str | TextResult]) -> int:
     request = _decode_request()
     _isolate_protobuf_stdout()
     # Phase 4 Sprint 4.42: the limit is read back before any weight loads —
@@ -306,8 +381,31 @@ def run_context_adapter(transform: Callable[[AdapterContext], str]) -> int:
     # than establishing one.
     acknowledgement = _ceiling_acknowledgement()
     try:
+        context = load_adapter_context(request)
         _configure_model_cache_from_request(request)
-        output_text = transform(load_adapter_context(request))
+        if context.cpu_execution is not None:
+            context.cpu_execution.configure()
+        started = time.monotonic_ns()
+        result = transform(context)
+        elapsed = time.monotonic_ns() - started
+        output_text = result.text if isinstance(result, TextResult) else result
+        response = inference_pb2.WorkerResponse(
+            output_text=output_text,
+            ceiling_acknowledgement=acknowledgement,
+        )
+        if isinstance(result, TextResult):
+            if result.positions <= 0 or elapsed <= 0:
+                raise RuntimeError(
+                    "engine cost requires positive positions and elapsed time"
+                )
+            response.execution_cost.positions = result.positions
+            response.execution_cost.elapsed_nanoseconds = elapsed
+        if context.cpu_execution is not None:
+            if not isinstance(result, TextResult):
+                raise RuntimeError("CPU text adapter omitted its observed weight dtype")
+            response.applied_cpu_execution.CopyFrom(
+                context.cpu_execution.acknowledgement(result.weight_dtype)
+            )
     except Exception as exc:  # pragma: no cover - surfaced through worker tests
         # Phase 4 Sprint 4.42: the acknowledgement rides every response, not
         # only a successful one. It is a fact about this process -- the limit it
@@ -324,10 +422,6 @@ def run_context_adapter(transform: Callable[[AdapterContext], str]) -> int:
         _write_response(error_response)
         _cleanup_adapter_log()
         return 0
-    response = inference_pb2.WorkerResponse(
-        output_text=output_text,
-        ceiling_acknowledgement=acknowledgement,
-    )
     _write_response(response)
     _cleanup_adapter_log()
     return 0
@@ -359,8 +453,10 @@ def run_artifact_adapter(transform: Callable[[AdapterContext], ArtifactResult]) 
     _isolate_protobuf_stdout()
     acknowledgement = _ceiling_acknowledgement()
     try:
-        _configure_model_cache_from_request(request)
         context = load_adapter_context(request)
+        _configure_model_cache_from_request(request)
+        if context.cpu_execution is not None:
+            context.cpu_execution.configure(use_default_dtype=True)
         artifact = transform(context)
         if not artifact.data:
             raise RuntimeError(
@@ -368,6 +464,16 @@ def run_artifact_adapter(transform: Callable[[AdapterContext], ArtifactResult]) 
                 "non-real (empty) inference artifact"
             )
         object_ref = _upload_demo_object(context, artifact)
+        response = inference_pb2.WorkerResponse(
+            object_ref=object_ref,
+            ceiling_acknowledgement=acknowledgement,
+        )
+        if context.cpu_execution is not None:
+            import torch
+
+            response.applied_cpu_execution.CopyFrom(
+                context.cpu_execution.acknowledgement(torch.get_default_dtype())
+            )
     except Exception as exc:  # pragma: no cover - surfaced through worker tests
         # Phase 4 Sprint 4.42: the acknowledgement rides every response, not
         # only a successful one. It is a fact about this process -- the limit it
@@ -384,10 +490,6 @@ def run_artifact_adapter(transform: Callable[[AdapterContext], ArtifactResult]) 
         _write_response(error_response)
         _cleanup_adapter_log()
         return 0
-    response = inference_pb2.WorkerResponse(
-        object_ref=object_ref,
-        ceiling_acknowledgement=acknowledgement,
-    )
     _write_response(response)
     _cleanup_adapter_log()
     return 0
@@ -1139,6 +1241,7 @@ def load_adapter_context(request: inference_pb2.WorkerRequest) -> AdapterContext
         ),
         conversation_prefix_hash=cast(str, request.conversation_prefix_hash),
         kv_cache_disposition=cast(str, request.kv_cache_disposition),
+        cpu_execution=_decode_cpu_execution(request),
         context_length=int(request.execution_shape.context_length),
         batch_size=int(request.execution_shape.batch_size),
         generation_bound=int(request.execution_shape.generation_bound),

@@ -358,6 +358,15 @@ A host out-of-memory condition remains representable for the reasons enumerated 
 [bounded_host_memory.md](bounded_host_memory.md), including memory outside this repository's
 process groups and resources the kernel does not attribute to a process.
 
+## CPU Weight Residency
+
+The artifact reader retains the floating-point storage type needed to charge CPU weights at the
+admitted load precision. A safetensors tensor and a PyTorch storage are charged at their verified
+extent, with the additional bytes required when the CPU load widens half precision to FP32. The
+engine chooses the precision from the observed arithmetic features before it mints an executable
+placement. The cache term follows the effective element width and the worker acknowledges its
+installed CPU profile alongside the existing ceiling evidence.
+
 ## Validation
 
 A request for an unavailable row publishes a clean per-row `status=failed` carrying typed

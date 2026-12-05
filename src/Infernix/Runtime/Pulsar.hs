@@ -5838,6 +5838,7 @@ publishedResultFromRequest maybeTransport paths runtimeMode executionPlan maybeE
     let runtimePlan = engineExecutionRuntimePlan executionPlan
     domainResult <-
       executeInferenceWithModelBootstrapRetry
+        (view ProtoInferenceFields.requestId protoRequest)
         maybeTransport
         paths
         runtimePlan
@@ -5883,6 +5884,7 @@ publishedResultFromRequest maybeTransport paths runtimeMode executionPlan maybeE
             }
 
 executeInferenceWithModelBootstrapRetry ::
+  Text.Text ->
   Maybe PulsarTransport ->
   Paths ->
   RuntimePlan ->
@@ -5890,7 +5892,7 @@ executeInferenceWithModelBootstrapRetry ::
   Maybe KVCache.KVCacheRequestSeed ->
   InferenceRequest ->
   IO (Either ErrorResponse InferenceResult)
-executeInferenceWithModelBootstrapRetry maybeTransport paths runtimePlan maybeEngineKVCache maybeKVCacheRequest requestValue = do
+executeInferenceWithModelBootstrapRetry requestIdentity maybeTransport paths runtimePlan maybeEngineKVCache maybeKVCacheRequest requestValue = do
   firstResult <- runOnce
   case firstResult of
     Left errorValue
@@ -5932,6 +5934,7 @@ executeInferenceWithModelBootstrapRetry maybeTransport paths runtimePlan maybeEn
                   )
                 hFlush stdout
               executeExecutableInferenceWithKVCache
+                requestIdentity
                 paths
                 maybeEngineKVCache
                 maybeKVCacheRequest

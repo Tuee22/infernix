@@ -44,6 +44,7 @@ import Infernix.BuildMemory
       ( ToolchainBuildAll,
         ToolchainCabalFormat,
         ToolchainDarwinAppleMaterializerTest,
+        ToolchainIntegration,
         ToolchainTest
       ),
     ToolchainSpawnAuthority,
@@ -54,7 +55,6 @@ import Infernix.BuildMemory
         CompileFailSuite,
         ExecutionPlanInternalSuite,
         HaskellStyleSuite,
-        IntegrationSuite,
         UnitSuite
       ),
   )
@@ -273,32 +273,30 @@ dispatch command =
     LintPlanCommand -> Validation.withFocusedValidation Validation.PlanLint runPlanLint
     TestLintCommand -> Validation.withValidation Validation.LintScope (`runLint` Nothing)
     TestUnitCommand -> Validation.withValidation Validation.UnitScope $ \check -> do
-      ensureWebDependencies
       ensurePythonAdapterDependencies Nothing
       runMachineIndependentHaskellTests check Nothing
-      check Validation.WebUnit (runWebNpmCommand Nothing ["--prefix", "web", "run", "test:unit"])
-    TestIntegrationCommand -> Validation.withValidation (Validation.FocusedScope Validation.Integration) $ \check ->
+      check Validation.WebUnit (ensureWebDependencies >> runWebNpmCommand Nothing ["--prefix", "web", "run", "test:unit"])
+    TestIntegrationCommand -> Validation.withIntegrationValidation (Validation.FocusedScope Validation.Integration) $ \_ integration ->
       runClusterOwnedValidation
         Nothing
         ( withTestHarnessConfig
-            ( check Validation.Integration $ withToolchainAuthority $ \authority ->
-                runToolchainCommand authority Nothing (ToolchainTest IntegrationSuite)
+            ( integration $ \report -> withToolchainAuthority $ \authority ->
+                runToolchainCommand authority Nothing (ToolchainIntegration report)
             )
         )
     TestE2ECommand -> Validation.withValidation (Validation.FocusedScope Validation.Browser) $ \check ->
       runClusterOwnedValidation
         Nothing
         (withTestHarnessConfig (check Validation.Browser (runEndToEnd Nothing)))
-    TestAllCommand -> Validation.withValidation Validation.AllScope $ \check -> do
-      ensureWebDependencies
+    TestAllCommand -> Validation.withIntegrationValidation Validation.AllScope $ \check integration -> do
       runLint check Nothing
       ensurePythonAdapterDependencies Nothing
       runMachineIndependentHaskellTests check Nothing
-      check Validation.WebUnit (runWebNpmCommand Nothing ["--prefix", "web", "run", "test:unit"])
+      check Validation.WebUnit (ensureWebDependencies >> runWebNpmCommand Nothing ["--prefix", "web", "run", "test:unit"])
       runClusterOwnedValidation Nothing $
         withTestHarnessConfig $ do
-          check Validation.Integration $ withToolchainAuthority $ \authority ->
-            runToolchainCommand authority Nothing (ToolchainTest IntegrationSuite)
+          integration $ \report -> withToolchainAuthority $ \authority ->
+            runToolchainCommand authority Nothing (ToolchainIntegration report)
           check Validation.Browser (runEndToEnd Nothing)
     InternalDiscoverImagesCommand renderedChartPath ->
       mapM_ putStrLn =<< discoverChartImagesFile renderedChartPath
@@ -368,7 +366,7 @@ dispatch command =
       if os == "linux"
         then LazyChar8.putStr (HostConfig.encodeHostConfig (HostConfig.defaultLinuxOuterContainerHostConfig "/root"))
         else ioError (userError "Linux image host seed requires native Linux execution")
-    InternalVerifyValidationReceiptCommand scope path -> Validation.verifyStoredReceipt scope path
+    InternalVerifyValidationReceiptCommand scope bound path -> Validation.verifyStoredReceipt scope bound path
     InternalValidateNvidiaCommand receiptPath ->
       Validation.withNvidiaValidation receiptPath $ \check ->
         withToolchainAuthority $ \authority ->
@@ -1964,7 +1962,7 @@ runToolchainCommand authority _maybeRuntimeMode invocation = do
                   let label = BuildMemory.toolchainInvocationLabel authority invocation
                       process = ownedToolchainProcessHandle spawned
                   case invocation of
-                    ToolchainTest IntegrationSuite ->
+                    ToolchainIntegration _ ->
                       waitForToolchainProcessWithDeadline
                         integrationProcessWaitDeadline
                         "fixed twelve-hour integration scheduler"

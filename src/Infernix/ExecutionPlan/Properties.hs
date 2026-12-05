@@ -359,6 +359,7 @@ runExecutableLaunchBoundaryProperties paths = do
     "worker request preserves the typed model-cache projection"
   runtimeResult <-
     executeExecutableInferenceWithKVCache
+      "fixture-request"
       propertyPaths
       Nothing
       Nothing
@@ -368,6 +369,7 @@ runExecutableLaunchBoundaryProperties paths = do
   assertRequestModelMismatch "runtime execution boundary" runtimeResult
   workerResult <-
     runExecutableInferenceWorker
+      "fixture-request"
       propertyPaths
       executable
       mismatchedRequest

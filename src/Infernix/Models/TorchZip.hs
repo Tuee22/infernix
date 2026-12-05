@@ -10,11 +10,11 @@ import Data.List (sortOn)
 import Data.Map.Strict qualified as Map
 import Data.Text (Text)
 import Data.Text.Encoding qualified as Text
-import Infernix.Models.TorchPickle (readTorchStorages)
+import Infernix.Models.TorchPickle (TorchStorage (torchStorageBytes), readTorchStorages)
 
 data Entry = Entry {name :: ByteString, size :: Integer, offset :: Integer, flags :: Integer} deriving (Show)
 
-readTorchZip :: Integer -> ByteString -> ByteString -> Either Text [(Text, Integer)]
+readTorchZip :: Integer -> ByteString -> ByteString -> Either Text [(Text, TorchStorage)]
 readTorchZip total prefix suffix = do
   when (total <= 0 || toInteger (BS.length suffix) > total) (Left "invalid ZIP extent")
   let end = BS.length suffix
@@ -79,7 +79,7 @@ readTorchZip total prefix suffix = do
   when (pickleStart + size meta > toInteger (BS.length prefix)) (Left "pickle outside bounded prefix")
   pickle <- slice prefix (fromInteger pickleStart) (fromInteger (size meta))
   storages <- readTorchStorages pickle
-  let expected = Map.fromList [(BS.concat ["archive/data/", Text.encodeUtf8 k], n) | (k, n) <- Map.toList storages]
+  let expected = Map.fromList [(BS.concat ["archive/data/", Text.encodeUtf8 k], torchStorageBytes n) | (k, n) <- Map.toList storages]
       stored = Map.fromList [(name e, size e) | e <- entries, BS.isPrefixOf "archive/data/" (name e)]
   unless (expected == stored && Map.size names == Map.size stored + 2 && Map.member "archive/version" names) (Left "ZIP storage declarations disagree")
   pure (Map.toList storages)

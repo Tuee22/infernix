@@ -26,9 +26,9 @@
 
 | Wave | Phase | Chosen accelerator | Paired lane | Gate | State |
 |------|-------|--------------------|-------------|------|-------|
-| R1 | 1 | `apple-silicon` | `linux-cpu` | Sprint 1.62; `infernix test all` on both lanes, verified against the Phase 1 closure bound | Code-side not started; full suites pending |
-| R4 | 4 | `apple-silicon` | `linux-cpu` | Sprints 4.51–4.53; `infernix test all` on both lanes, verified against the Phase 4 closure bound | Sprint 4.51 code-side implemented; Sprints 4.52–4.53 not started; full suites pending |
-| R6 | 6 | `apple-silicon` | `linux-cpu` | Sprint 6.56; `infernix test all` on both lanes, verified against the Phase 6 closure bound | Code-side not started; full suites pending |
+| R1 | 1 | `apple-silicon` | `linux-cpu` | Sprint 1.62; `infernix test all` on both lanes, verified against the Phase 1 closure bound | Code-side gates passed on native Apple Silicon; full suites pending |
+| R4 | 4 | `apple-silicon` | `linux-cpu` | Sprints 4.51–4.53; `infernix test all` on both lanes, verified against the Phase 4 closure bound | Sprint 4.51 code-side gates and Sprint 4.52 Apple lint and unit gates passed. Native ARM64 calibration on the available M1 is blocked at TinyLlama (139.0 ms per position against 75 ms). Sprint 4.53 and the full suites are pending. |
+| R6 | 6 | `apple-silicon` | `linux-cpu` | Sprint 6.56; `infernix test all` on both lanes, verified against the Phase 6 closure bound | Sprint 6.56 awaits Sprint 4.52 calibration; full suites pending |
 | R7 | 7 | `apple-silicon` | `linux-cpu` | Sprints 7.30–7.34; `infernix test all` on both lanes, verified against the Phase 7 closure bound | Sprints 7.30 and 7.33 code-side gates passed; Sprints 7.31–7.32 outstanding code-side work; Sprint 7.34 not started; full suites pending |
 | R8 | 8 | `apple-silicon` | `linux-cpu` | Sprints 8.15; `infernix test all` on both lanes, verified against the Phase 8 closure bound | Code-side gates passed; full suites pending |
 | R9 | 9 | `apple-silicon` | `linux-cpu` | Sprints 9.12; `infernix test all` on both lanes, verified against the Phase 9 closure bound | Code-side gates passed; full suites pending |

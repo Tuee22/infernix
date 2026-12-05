@@ -16,7 +16,10 @@ module Proto.Infernix.Runtime.Inference (
         ModelMemoryLimitExceeded(), ModelRequirementUnderivable(),
         RequestField(), ResultPayload(), ResultPayload'Output(..),
         _ResultPayload'InlineOutput, _ResultPayload'ObjectRef,
-        _ResultPayload'InferenceError, WorkerRequest(), WorkerResponse()
+        _ResultPayload'InferenceError, WorkerCpuExecution(),
+        WorkerExecutionCost(), WorkerRequest(), WorkerResponse(),
+        WorkerWeightPrecision(..), WorkerWeightPrecision(),
+        WorkerWeightPrecision'UnrecognizedValue
     ) where
 import qualified Data.ProtoLens.Runtime.Control.DeepSeq as Control.DeepSeq
 import qualified Data.ProtoLens.Runtime.Data.ProtoLens.Prism as Data.ProtoLens.Prism
@@ -5543,6 +5546,317 @@ _ResultPayload'InferenceError
               _otherwise -> Prelude.Nothing)
 {- | Fields :
      
+         * 'Proto.Infernix.Runtime.Inference_Fields.weightPrecision' @:: Lens' WorkerCpuExecution WorkerWeightPrecision@
+         * 'Proto.Infernix.Runtime.Inference_Fields.intraOpThreads' @:: Lens' WorkerCpuExecution Data.Word.Word32@ -}
+data WorkerCpuExecution
+  = WorkerCpuExecution'_constructor {_WorkerCpuExecution'weightPrecision :: !WorkerWeightPrecision,
+                                     _WorkerCpuExecution'intraOpThreads :: !Data.Word.Word32,
+                                     _WorkerCpuExecution'_unknownFields :: !Data.ProtoLens.FieldSet}
+  deriving stock (Prelude.Eq, Prelude.Ord)
+instance Prelude.Show WorkerCpuExecution where
+  showsPrec _ __x __s
+    = Prelude.showChar
+        '{'
+        (Prelude.showString
+           (Data.ProtoLens.showMessageShort __x) (Prelude.showChar '}' __s))
+instance Data.ProtoLens.Field.HasField WorkerCpuExecution "weightPrecision" WorkerWeightPrecision where
+  fieldOf _
+    = (Prelude..)
+        (Lens.Family2.Unchecked.lens
+           _WorkerCpuExecution'weightPrecision
+           (\ x__ y__ -> x__ {_WorkerCpuExecution'weightPrecision = y__}))
+        Prelude.id
+instance Data.ProtoLens.Field.HasField WorkerCpuExecution "intraOpThreads" Data.Word.Word32 where
+  fieldOf _
+    = (Prelude..)
+        (Lens.Family2.Unchecked.lens
+           _WorkerCpuExecution'intraOpThreads
+           (\ x__ y__ -> x__ {_WorkerCpuExecution'intraOpThreads = y__}))
+        Prelude.id
+instance Data.ProtoLens.Message WorkerCpuExecution where
+  messageName _
+    = Data.Text.pack "infernix.runtime.WorkerCpuExecution"
+  packedMessageDescriptor _
+    = "\n\
+      \\DC2WorkerCpuExecution\DC2R\n\
+      \\DLEweight_precision\CAN\SOH \SOH(\SO2'.infernix.runtime.WorkerWeightPrecisionR\SIweightPrecision\DC2(\n\
+      \\DLEintra_op_threads\CAN\STX \SOH(\rR\SOintraOpThreads"
+  packedFileDescriptor _ = packedFileDescriptor
+  fieldsByTag
+    = let
+        weightPrecision__field_descriptor
+          = Data.ProtoLens.FieldDescriptor
+              "weight_precision"
+              (Data.ProtoLens.ScalarField Data.ProtoLens.EnumField ::
+                 Data.ProtoLens.FieldTypeDescriptor WorkerWeightPrecision)
+              (Data.ProtoLens.PlainField
+                 Data.ProtoLens.Optional
+                 (Data.ProtoLens.Field.field @"weightPrecision")) ::
+              Data.ProtoLens.FieldDescriptor WorkerCpuExecution
+        intraOpThreads__field_descriptor
+          = Data.ProtoLens.FieldDescriptor
+              "intra_op_threads"
+              (Data.ProtoLens.ScalarField Data.ProtoLens.UInt32Field ::
+                 Data.ProtoLens.FieldTypeDescriptor Data.Word.Word32)
+              (Data.ProtoLens.PlainField
+                 Data.ProtoLens.Optional
+                 (Data.ProtoLens.Field.field @"intraOpThreads")) ::
+              Data.ProtoLens.FieldDescriptor WorkerCpuExecution
+      in
+        Data.Map.fromList
+          [(Data.ProtoLens.Tag 1, weightPrecision__field_descriptor),
+           (Data.ProtoLens.Tag 2, intraOpThreads__field_descriptor)]
+  unknownFields
+    = Lens.Family2.Unchecked.lens
+        _WorkerCpuExecution'_unknownFields
+        (\ x__ y__ -> x__ {_WorkerCpuExecution'_unknownFields = y__})
+  defMessage
+    = WorkerCpuExecution'_constructor
+        {_WorkerCpuExecution'weightPrecision = Data.ProtoLens.fieldDefault,
+         _WorkerCpuExecution'intraOpThreads = Data.ProtoLens.fieldDefault,
+         _WorkerCpuExecution'_unknownFields = []}
+  parseMessage
+    = let
+        loop ::
+          WorkerCpuExecution
+          -> Data.ProtoLens.Encoding.Bytes.Parser WorkerCpuExecution
+        loop x
+          = do end <- Data.ProtoLens.Encoding.Bytes.atEnd
+               if end then
+                   do (let missing = []
+                       in
+                         if Prelude.null missing then
+                             Prelude.return ()
+                         else
+                             Prelude.fail
+                               ((Prelude.++)
+                                  "Missing required fields: "
+                                  (Prelude.show (missing :: [Prelude.String]))))
+                      Prelude.return
+                        (Lens.Family2.over
+                           Data.ProtoLens.unknownFields (\ !t -> Prelude.reverse t) x)
+               else
+                   do tag <- Data.ProtoLens.Encoding.Bytes.getVarInt
+                      case tag of
+                        8 -> do y <- (Data.ProtoLens.Encoding.Bytes.<?>)
+                                       (Prelude.fmap
+                                          Prelude.toEnum
+                                          (Prelude.fmap
+                                             Prelude.fromIntegral
+                                             Data.ProtoLens.Encoding.Bytes.getVarInt))
+                                       "weight_precision"
+                                loop
+                                  (Lens.Family2.set
+                                     (Data.ProtoLens.Field.field @"weightPrecision") y x)
+                        16
+                          -> do y <- (Data.ProtoLens.Encoding.Bytes.<?>)
+                                       (Prelude.fmap
+                                          Prelude.fromIntegral
+                                          Data.ProtoLens.Encoding.Bytes.getVarInt)
+                                       "intra_op_threads"
+                                loop
+                                  (Lens.Family2.set
+                                     (Data.ProtoLens.Field.field @"intraOpThreads") y x)
+                        wire
+                          -> do !y <- Data.ProtoLens.Encoding.Wire.parseTaggedValueFromWire
+                                        wire
+                                loop
+                                  (Lens.Family2.over
+                                     Data.ProtoLens.unknownFields (\ !t -> (:) y t) x)
+      in
+        (Data.ProtoLens.Encoding.Bytes.<?>)
+          (do loop Data.ProtoLens.defMessage) "WorkerCpuExecution"
+  buildMessage
+    = \ _x
+        -> (Data.Monoid.<>)
+             (let
+                _v
+                  = Lens.Family2.view
+                      (Data.ProtoLens.Field.field @"weightPrecision") _x
+              in
+                if (Prelude.==) _v Data.ProtoLens.fieldDefault then
+                    Data.Monoid.mempty
+                else
+                    (Data.Monoid.<>)
+                      (Data.ProtoLens.Encoding.Bytes.putVarInt 8)
+                      ((Prelude..)
+                         ((Prelude..)
+                            Data.ProtoLens.Encoding.Bytes.putVarInt Prelude.fromIntegral)
+                         Prelude.fromEnum _v))
+             ((Data.Monoid.<>)
+                (let
+                   _v
+                     = Lens.Family2.view
+                         (Data.ProtoLens.Field.field @"intraOpThreads") _x
+                 in
+                   if (Prelude.==) _v Data.ProtoLens.fieldDefault then
+                       Data.Monoid.mempty
+                   else
+                       (Data.Monoid.<>)
+                         (Data.ProtoLens.Encoding.Bytes.putVarInt 16)
+                         ((Prelude..)
+                            Data.ProtoLens.Encoding.Bytes.putVarInt Prelude.fromIntegral _v))
+                (Data.ProtoLens.Encoding.Wire.buildFieldSet
+                   (Lens.Family2.view Data.ProtoLens.unknownFields _x)))
+instance Control.DeepSeq.NFData WorkerCpuExecution where
+  rnf
+    = \ x__
+        -> Control.DeepSeq.deepseq
+             (_WorkerCpuExecution'_unknownFields x__)
+             (Control.DeepSeq.deepseq
+                (_WorkerCpuExecution'weightPrecision x__)
+                (Control.DeepSeq.deepseq
+                   (_WorkerCpuExecution'intraOpThreads x__) ()))
+{- | Fields :
+     
+         * 'Proto.Infernix.Runtime.Inference_Fields.positions' @:: Lens' WorkerExecutionCost Data.Word.Word64@
+         * 'Proto.Infernix.Runtime.Inference_Fields.elapsedNanoseconds' @:: Lens' WorkerExecutionCost Data.Word.Word64@ -}
+data WorkerExecutionCost
+  = WorkerExecutionCost'_constructor {_WorkerExecutionCost'positions :: !Data.Word.Word64,
+                                      _WorkerExecutionCost'elapsedNanoseconds :: !Data.Word.Word64,
+                                      _WorkerExecutionCost'_unknownFields :: !Data.ProtoLens.FieldSet}
+  deriving stock (Prelude.Eq, Prelude.Ord)
+instance Prelude.Show WorkerExecutionCost where
+  showsPrec _ __x __s
+    = Prelude.showChar
+        '{'
+        (Prelude.showString
+           (Data.ProtoLens.showMessageShort __x) (Prelude.showChar '}' __s))
+instance Data.ProtoLens.Field.HasField WorkerExecutionCost "positions" Data.Word.Word64 where
+  fieldOf _
+    = (Prelude..)
+        (Lens.Family2.Unchecked.lens
+           _WorkerExecutionCost'positions
+           (\ x__ y__ -> x__ {_WorkerExecutionCost'positions = y__}))
+        Prelude.id
+instance Data.ProtoLens.Field.HasField WorkerExecutionCost "elapsedNanoseconds" Data.Word.Word64 where
+  fieldOf _
+    = (Prelude..)
+        (Lens.Family2.Unchecked.lens
+           _WorkerExecutionCost'elapsedNanoseconds
+           (\ x__ y__ -> x__ {_WorkerExecutionCost'elapsedNanoseconds = y__}))
+        Prelude.id
+instance Data.ProtoLens.Message WorkerExecutionCost where
+  messageName _
+    = Data.Text.pack "infernix.runtime.WorkerExecutionCost"
+  packedMessageDescriptor _
+    = "\n\
+      \\DC3WorkerExecutionCost\DC2\FS\n\
+      \\tpositions\CAN\SOH \SOH(\EOTR\tpositions\DC2/\n\
+      \\DC3elapsed_nanoseconds\CAN\STX \SOH(\EOTR\DC2elapsedNanoseconds"
+  packedFileDescriptor _ = packedFileDescriptor
+  fieldsByTag
+    = let
+        positions__field_descriptor
+          = Data.ProtoLens.FieldDescriptor
+              "positions"
+              (Data.ProtoLens.ScalarField Data.ProtoLens.UInt64Field ::
+                 Data.ProtoLens.FieldTypeDescriptor Data.Word.Word64)
+              (Data.ProtoLens.PlainField
+                 Data.ProtoLens.Optional
+                 (Data.ProtoLens.Field.field @"positions")) ::
+              Data.ProtoLens.FieldDescriptor WorkerExecutionCost
+        elapsedNanoseconds__field_descriptor
+          = Data.ProtoLens.FieldDescriptor
+              "elapsed_nanoseconds"
+              (Data.ProtoLens.ScalarField Data.ProtoLens.UInt64Field ::
+                 Data.ProtoLens.FieldTypeDescriptor Data.Word.Word64)
+              (Data.ProtoLens.PlainField
+                 Data.ProtoLens.Optional
+                 (Data.ProtoLens.Field.field @"elapsedNanoseconds")) ::
+              Data.ProtoLens.FieldDescriptor WorkerExecutionCost
+      in
+        Data.Map.fromList
+          [(Data.ProtoLens.Tag 1, positions__field_descriptor),
+           (Data.ProtoLens.Tag 2, elapsedNanoseconds__field_descriptor)]
+  unknownFields
+    = Lens.Family2.Unchecked.lens
+        _WorkerExecutionCost'_unknownFields
+        (\ x__ y__ -> x__ {_WorkerExecutionCost'_unknownFields = y__})
+  defMessage
+    = WorkerExecutionCost'_constructor
+        {_WorkerExecutionCost'positions = Data.ProtoLens.fieldDefault,
+         _WorkerExecutionCost'elapsedNanoseconds = Data.ProtoLens.fieldDefault,
+         _WorkerExecutionCost'_unknownFields = []}
+  parseMessage
+    = let
+        loop ::
+          WorkerExecutionCost
+          -> Data.ProtoLens.Encoding.Bytes.Parser WorkerExecutionCost
+        loop x
+          = do end <- Data.ProtoLens.Encoding.Bytes.atEnd
+               if end then
+                   do (let missing = []
+                       in
+                         if Prelude.null missing then
+                             Prelude.return ()
+                         else
+                             Prelude.fail
+                               ((Prelude.++)
+                                  "Missing required fields: "
+                                  (Prelude.show (missing :: [Prelude.String]))))
+                      Prelude.return
+                        (Lens.Family2.over
+                           Data.ProtoLens.unknownFields (\ !t -> Prelude.reverse t) x)
+               else
+                   do tag <- Data.ProtoLens.Encoding.Bytes.getVarInt
+                      case tag of
+                        8 -> do y <- (Data.ProtoLens.Encoding.Bytes.<?>)
+                                       Data.ProtoLens.Encoding.Bytes.getVarInt "positions"
+                                loop
+                                  (Lens.Family2.set (Data.ProtoLens.Field.field @"positions") y x)
+                        16
+                          -> do y <- (Data.ProtoLens.Encoding.Bytes.<?>)
+                                       Data.ProtoLens.Encoding.Bytes.getVarInt "elapsed_nanoseconds"
+                                loop
+                                  (Lens.Family2.set
+                                     (Data.ProtoLens.Field.field @"elapsedNanoseconds") y x)
+                        wire
+                          -> do !y <- Data.ProtoLens.Encoding.Wire.parseTaggedValueFromWire
+                                        wire
+                                loop
+                                  (Lens.Family2.over
+                                     Data.ProtoLens.unknownFields (\ !t -> (:) y t) x)
+      in
+        (Data.ProtoLens.Encoding.Bytes.<?>)
+          (do loop Data.ProtoLens.defMessage) "WorkerExecutionCost"
+  buildMessage
+    = \ _x
+        -> (Data.Monoid.<>)
+             (let
+                _v = Lens.Family2.view (Data.ProtoLens.Field.field @"positions") _x
+              in
+                if (Prelude.==) _v Data.ProtoLens.fieldDefault then
+                    Data.Monoid.mempty
+                else
+                    (Data.Monoid.<>)
+                      (Data.ProtoLens.Encoding.Bytes.putVarInt 8)
+                      (Data.ProtoLens.Encoding.Bytes.putVarInt _v))
+             ((Data.Monoid.<>)
+                (let
+                   _v
+                     = Lens.Family2.view
+                         (Data.ProtoLens.Field.field @"elapsedNanoseconds") _x
+                 in
+                   if (Prelude.==) _v Data.ProtoLens.fieldDefault then
+                       Data.Monoid.mempty
+                   else
+                       (Data.Monoid.<>)
+                         (Data.ProtoLens.Encoding.Bytes.putVarInt 16)
+                         (Data.ProtoLens.Encoding.Bytes.putVarInt _v))
+                (Data.ProtoLens.Encoding.Wire.buildFieldSet
+                   (Lens.Family2.view Data.ProtoLens.unknownFields _x)))
+instance Control.DeepSeq.NFData WorkerExecutionCost where
+  rnf
+    = \ x__
+        -> Control.DeepSeq.deepseq
+             (_WorkerExecutionCost'_unknownFields x__)
+             (Control.DeepSeq.deepseq
+                (_WorkerExecutionCost'positions x__)
+                (Control.DeepSeq.deepseq
+                   (_WorkerExecutionCost'elapsedNanoseconds x__) ()))
+{- | Fields :
+     
          * 'Proto.Infernix.Runtime.Inference_Fields.requestModelId' @:: Lens' WorkerRequest Data.Text.Text@
          * 'Proto.Infernix.Runtime.Inference_Fields.inputText' @:: Lens' WorkerRequest Data.Text.Text@
          * 'Proto.Infernix.Runtime.Inference_Fields.runtimeMode' @:: Lens' WorkerRequest Data.Text.Text@
@@ -5570,7 +5884,9 @@ _ResultPayload'InferenceError
          * 'Proto.Infernix.Runtime.Inference_Fields.conversationPrefix' @:: Lens' WorkerRequest [ConversationTurn]@
          * 'Proto.Infernix.Runtime.Inference_Fields.vec'conversationPrefix' @:: Lens' WorkerRequest (Data.Vector.Vector ConversationTurn)@
          * 'Proto.Infernix.Runtime.Inference_Fields.conversationPrefixHash' @:: Lens' WorkerRequest Data.Text.Text@
-         * 'Proto.Infernix.Runtime.Inference_Fields.kvCacheDisposition' @:: Lens' WorkerRequest Data.Text.Text@ -}
+         * 'Proto.Infernix.Runtime.Inference_Fields.kvCacheDisposition' @:: Lens' WorkerRequest Data.Text.Text@
+         * 'Proto.Infernix.Runtime.Inference_Fields.cpuExecution' @:: Lens' WorkerRequest WorkerCpuExecution@
+         * 'Proto.Infernix.Runtime.Inference_Fields.maybe'cpuExecution' @:: Lens' WorkerRequest (Prelude.Maybe WorkerCpuExecution)@ -}
 data WorkerRequest
   = WorkerRequest'_constructor {_WorkerRequest'requestModelId :: !Data.Text.Text,
                                 _WorkerRequest'inputText :: !Data.Text.Text,
@@ -5597,6 +5913,7 @@ data WorkerRequest
                                 _WorkerRequest'conversationPrefix :: !(Data.Vector.Vector ConversationTurn),
                                 _WorkerRequest'conversationPrefixHash :: !Data.Text.Text,
                                 _WorkerRequest'kvCacheDisposition :: !Data.Text.Text,
+                                _WorkerRequest'cpuExecution :: !(Prelude.Maybe WorkerCpuExecution),
                                 _WorkerRequest'_unknownFields :: !Data.ProtoLens.FieldSet}
   deriving stock (Prelude.Eq, Prelude.Ord)
 instance Prelude.Show WorkerRequest where
@@ -5804,6 +6121,20 @@ instance Data.ProtoLens.Field.HasField WorkerRequest "kvCacheDisposition" Data.T
            _WorkerRequest'kvCacheDisposition
            (\ x__ y__ -> x__ {_WorkerRequest'kvCacheDisposition = y__}))
         Prelude.id
+instance Data.ProtoLens.Field.HasField WorkerRequest "cpuExecution" WorkerCpuExecution where
+  fieldOf _
+    = (Prelude..)
+        (Lens.Family2.Unchecked.lens
+           _WorkerRequest'cpuExecution
+           (\ x__ y__ -> x__ {_WorkerRequest'cpuExecution = y__}))
+        (Data.ProtoLens.maybeLens Data.ProtoLens.defMessage)
+instance Data.ProtoLens.Field.HasField WorkerRequest "maybe'cpuExecution" (Prelude.Maybe WorkerCpuExecution) where
+  fieldOf _
+    = (Prelude..)
+        (Lens.Family2.Unchecked.lens
+           _WorkerRequest'cpuExecution
+           (\ x__ y__ -> x__ {_WorkerRequest'cpuExecution = y__}))
+        Prelude.id
 instance Data.ProtoLens.Message WorkerRequest where
   messageName _ = Data.Text.pack "infernix.runtime.WorkerRequest"
   packedMessageDescriptor _
@@ -5836,7 +6167,8 @@ instance Data.ProtoLens.Message WorkerRequest where
       \\SIexecution_shape\CAN\SYN \SOH(\v2%.infernix.runtime.ModelExecutionShapeR\SOexecutionShape\DC2S\n\
       \\DC3conversation_prefix\CAN\ETB \ETX(\v2\".infernix.runtime.ConversationTurnR\DC2conversationPrefix\DC28\n\
       \\CANconversation_prefix_hash\CAN\CAN \SOH(\tR\SYNconversationPrefixHash\DC20\n\
-      \\DC4kv_cache_disposition\CAN\EM \SOH(\tR\DC2kvCacheDisposition"
+      \\DC4kv_cache_disposition\CAN\EM \SOH(\tR\DC2kvCacheDisposition\DC2I\n\
+      \\rcpu_execution\CAN\SUB \SOH(\v2$.infernix.runtime.WorkerCpuExecutionR\fcpuExecution"
   packedFileDescriptor _ = packedFileDescriptor
   fieldsByTag
     = let
@@ -6062,6 +6394,14 @@ instance Data.ProtoLens.Message WorkerRequest where
                  Data.ProtoLens.Optional
                  (Data.ProtoLens.Field.field @"kvCacheDisposition")) ::
               Data.ProtoLens.FieldDescriptor WorkerRequest
+        cpuExecution__field_descriptor
+          = Data.ProtoLens.FieldDescriptor
+              "cpu_execution"
+              (Data.ProtoLens.MessageField Data.ProtoLens.MessageType ::
+                 Data.ProtoLens.FieldTypeDescriptor WorkerCpuExecution)
+              (Data.ProtoLens.OptionalField
+                 (Data.ProtoLens.Field.field @"maybe'cpuExecution")) ::
+              Data.ProtoLens.FieldDescriptor WorkerRequest
       in
         Data.Map.fromList
           [(Data.ProtoLens.Tag 1, requestModelId__field_descriptor),
@@ -6090,7 +6430,8 @@ instance Data.ProtoLens.Message WorkerRequest where
            (Data.ProtoLens.Tag 22, executionShape__field_descriptor),
            (Data.ProtoLens.Tag 23, conversationPrefix__field_descriptor),
            (Data.ProtoLens.Tag 24, conversationPrefixHash__field_descriptor),
-           (Data.ProtoLens.Tag 25, kvCacheDisposition__field_descriptor)]
+           (Data.ProtoLens.Tag 25, kvCacheDisposition__field_descriptor),
+           (Data.ProtoLens.Tag 26, cpuExecution__field_descriptor)]
   unknownFields
     = Lens.Family2.Unchecked.lens
         _WorkerRequest'_unknownFields
@@ -6122,6 +6463,7 @@ instance Data.ProtoLens.Message WorkerRequest where
          _WorkerRequest'conversationPrefix = Data.Vector.Generic.empty,
          _WorkerRequest'conversationPrefixHash = Data.ProtoLens.fieldDefault,
          _WorkerRequest'kvCacheDisposition = Data.ProtoLens.fieldDefault,
+         _WorkerRequest'cpuExecution = Prelude.Nothing,
          _WorkerRequest'_unknownFields = []}
   parseMessage
     = let
@@ -6395,6 +6737,16 @@ instance Data.ProtoLens.Message WorkerRequest where
                                 loop
                                   (Lens.Family2.set
                                      (Data.ProtoLens.Field.field @"kvCacheDisposition") y x)
+                                  mutable'conversationPrefix
+                        210
+                          -> do y <- (Data.ProtoLens.Encoding.Bytes.<?>)
+                                       (do len <- Data.ProtoLens.Encoding.Bytes.getVarInt
+                                           Data.ProtoLens.Encoding.Bytes.isolate
+                                             (Prelude.fromIntegral len) Data.ProtoLens.parseMessage)
+                                       "cpu_execution"
+                                loop
+                                  (Lens.Family2.set
+                                     (Data.ProtoLens.Field.field @"cpuExecution") y x)
                                   mutable'conversationPrefix
                         wire
                           -> do !y <- Data.ProtoLens.Encoding.Wire.parseTaggedValueFromWire
@@ -6962,10 +7314,34 @@ instance Data.ProtoLens.Message WorkerRequest where
                                                                                                             bs))
                                                                                                  Data.Text.Encoding.encodeUtf8
                                                                                                  _v))
-                                                                                     (Data.ProtoLens.Encoding.Wire.buildFieldSet
-                                                                                        (Lens.Family2.view
-                                                                                           Data.ProtoLens.unknownFields
-                                                                                           _x))))))))))))))))))))))))))
+                                                                                     ((Data.Monoid.<>)
+                                                                                        (case
+                                                                                             Lens.Family2.view
+                                                                                               (Data.ProtoLens.Field.field
+                                                                                                  @"maybe'cpuExecution")
+                                                                                               _x
+                                                                                         of
+                                                                                           Prelude.Nothing
+                                                                                             -> Data.Monoid.mempty
+                                                                                           (Prelude.Just _v)
+                                                                                             -> (Data.Monoid.<>)
+                                                                                                  (Data.ProtoLens.Encoding.Bytes.putVarInt
+                                                                                                     210)
+                                                                                                  ((Prelude..)
+                                                                                                     (\ bs
+                                                                                                        -> (Data.Monoid.<>)
+                                                                                                             (Data.ProtoLens.Encoding.Bytes.putVarInt
+                                                                                                                (Prelude.fromIntegral
+                                                                                                                   (Data.ByteString.length
+                                                                                                                      bs)))
+                                                                                                             (Data.ProtoLens.Encoding.Bytes.putBytes
+                                                                                                                bs))
+                                                                                                     Data.ProtoLens.encodeMessage
+                                                                                                     _v))
+                                                                                        (Data.ProtoLens.Encoding.Wire.buildFieldSet
+                                                                                           (Lens.Family2.view
+                                                                                              Data.ProtoLens.unknownFields
+                                                                                              _x)))))))))))))))))))))))))))
 instance Control.DeepSeq.NFData WorkerRequest where
   rnf
     = \ x__
@@ -7030,7 +7406,10 @@ instance Control.DeepSeq.NFData WorkerRequest where
                                                                                      (Control.DeepSeq.deepseq
                                                                                         (_WorkerRequest'kvCacheDisposition
                                                                                            x__)
-                                                                                        ())))))))))))))))))))))))))
+                                                                                        (Control.DeepSeq.deepseq
+                                                                                           (_WorkerRequest'cpuExecution
+                                                                                              x__)
+                                                                                           ()))))))))))))))))))))))))))
 {- | Fields :
      
          * 'Proto.Infernix.Runtime.Inference_Fields.outputText' @:: Lens' WorkerResponse Data.Text.Text@
@@ -7038,13 +7417,19 @@ instance Control.DeepSeq.NFData WorkerRequest where
          * 'Proto.Infernix.Runtime.Inference_Fields.errorMessage' @:: Lens' WorkerResponse Data.Text.Text@
          * 'Proto.Infernix.Runtime.Inference_Fields.objectRef' @:: Lens' WorkerResponse Data.Text.Text@
          * 'Proto.Infernix.Runtime.Inference_Fields.ceilingAcknowledgement' @:: Lens' WorkerResponse CeilingAcknowledgement@
-         * 'Proto.Infernix.Runtime.Inference_Fields.maybe'ceilingAcknowledgement' @:: Lens' WorkerResponse (Prelude.Maybe CeilingAcknowledgement)@ -}
+         * 'Proto.Infernix.Runtime.Inference_Fields.maybe'ceilingAcknowledgement' @:: Lens' WorkerResponse (Prelude.Maybe CeilingAcknowledgement)@
+         * 'Proto.Infernix.Runtime.Inference_Fields.appliedCpuExecution' @:: Lens' WorkerResponse WorkerCpuExecution@
+         * 'Proto.Infernix.Runtime.Inference_Fields.maybe'appliedCpuExecution' @:: Lens' WorkerResponse (Prelude.Maybe WorkerCpuExecution)@
+         * 'Proto.Infernix.Runtime.Inference_Fields.executionCost' @:: Lens' WorkerResponse WorkerExecutionCost@
+         * 'Proto.Infernix.Runtime.Inference_Fields.maybe'executionCost' @:: Lens' WorkerResponse (Prelude.Maybe WorkerExecutionCost)@ -}
 data WorkerResponse
   = WorkerResponse'_constructor {_WorkerResponse'outputText :: !Data.Text.Text,
                                  _WorkerResponse'errorCode :: !Data.Text.Text,
                                  _WorkerResponse'errorMessage :: !Data.Text.Text,
                                  _WorkerResponse'objectRef :: !Data.Text.Text,
                                  _WorkerResponse'ceilingAcknowledgement :: !(Prelude.Maybe CeilingAcknowledgement),
+                                 _WorkerResponse'appliedCpuExecution :: !(Prelude.Maybe WorkerCpuExecution),
+                                 _WorkerResponse'executionCost :: !(Prelude.Maybe WorkerExecutionCost),
                                  _WorkerResponse'_unknownFields :: !Data.ProtoLens.FieldSet}
   deriving stock (Prelude.Eq, Prelude.Ord)
 instance Prelude.Show WorkerResponse where
@@ -7095,6 +7480,34 @@ instance Data.ProtoLens.Field.HasField WorkerResponse "maybe'ceilingAcknowledgem
            _WorkerResponse'ceilingAcknowledgement
            (\ x__ y__ -> x__ {_WorkerResponse'ceilingAcknowledgement = y__}))
         Prelude.id
+instance Data.ProtoLens.Field.HasField WorkerResponse "appliedCpuExecution" WorkerCpuExecution where
+  fieldOf _
+    = (Prelude..)
+        (Lens.Family2.Unchecked.lens
+           _WorkerResponse'appliedCpuExecution
+           (\ x__ y__ -> x__ {_WorkerResponse'appliedCpuExecution = y__}))
+        (Data.ProtoLens.maybeLens Data.ProtoLens.defMessage)
+instance Data.ProtoLens.Field.HasField WorkerResponse "maybe'appliedCpuExecution" (Prelude.Maybe WorkerCpuExecution) where
+  fieldOf _
+    = (Prelude..)
+        (Lens.Family2.Unchecked.lens
+           _WorkerResponse'appliedCpuExecution
+           (\ x__ y__ -> x__ {_WorkerResponse'appliedCpuExecution = y__}))
+        Prelude.id
+instance Data.ProtoLens.Field.HasField WorkerResponse "executionCost" WorkerExecutionCost where
+  fieldOf _
+    = (Prelude..)
+        (Lens.Family2.Unchecked.lens
+           _WorkerResponse'executionCost
+           (\ x__ y__ -> x__ {_WorkerResponse'executionCost = y__}))
+        (Data.ProtoLens.maybeLens Data.ProtoLens.defMessage)
+instance Data.ProtoLens.Field.HasField WorkerResponse "maybe'executionCost" (Prelude.Maybe WorkerExecutionCost) where
+  fieldOf _
+    = (Prelude..)
+        (Lens.Family2.Unchecked.lens
+           _WorkerResponse'executionCost
+           (\ x__ y__ -> x__ {_WorkerResponse'executionCost = y__}))
+        Prelude.id
 instance Data.ProtoLens.Message WorkerResponse where
   messageName _ = Data.Text.pack "infernix.runtime.WorkerResponse"
   packedMessageDescriptor _
@@ -7107,7 +7520,9 @@ instance Data.ProtoLens.Message WorkerResponse where
       \\rerror_message\CAN\ETX \SOH(\tR\ferrorMessage\DC2\GS\n\
       \\n\
       \object_ref\CAN\EOT \SOH(\tR\tobjectRef\DC2a\n\
-      \\ETBceiling_acknowledgement\CAN\ENQ \SOH(\v2(.infernix.runtime.CeilingAcknowledgementR\SYNceilingAcknowledgement"
+      \\ETBceiling_acknowledgement\CAN\ENQ \SOH(\v2(.infernix.runtime.CeilingAcknowledgementR\SYNceilingAcknowledgement\DC2X\n\
+      \\NAKapplied_cpu_execution\CAN\ACK \SOH(\v2$.infernix.runtime.WorkerCpuExecutionR\DC3appliedCpuExecution\DC2L\n\
+      \\SOexecution_cost\CAN\a \SOH(\v2%.infernix.runtime.WorkerExecutionCostR\rexecutionCost"
   packedFileDescriptor _ = packedFileDescriptor
   fieldsByTag
     = let
@@ -7155,13 +7570,31 @@ instance Data.ProtoLens.Message WorkerResponse where
               (Data.ProtoLens.OptionalField
                  (Data.ProtoLens.Field.field @"maybe'ceilingAcknowledgement")) ::
               Data.ProtoLens.FieldDescriptor WorkerResponse
+        appliedCpuExecution__field_descriptor
+          = Data.ProtoLens.FieldDescriptor
+              "applied_cpu_execution"
+              (Data.ProtoLens.MessageField Data.ProtoLens.MessageType ::
+                 Data.ProtoLens.FieldTypeDescriptor WorkerCpuExecution)
+              (Data.ProtoLens.OptionalField
+                 (Data.ProtoLens.Field.field @"maybe'appliedCpuExecution")) ::
+              Data.ProtoLens.FieldDescriptor WorkerResponse
+        executionCost__field_descriptor
+          = Data.ProtoLens.FieldDescriptor
+              "execution_cost"
+              (Data.ProtoLens.MessageField Data.ProtoLens.MessageType ::
+                 Data.ProtoLens.FieldTypeDescriptor WorkerExecutionCost)
+              (Data.ProtoLens.OptionalField
+                 (Data.ProtoLens.Field.field @"maybe'executionCost")) ::
+              Data.ProtoLens.FieldDescriptor WorkerResponse
       in
         Data.Map.fromList
           [(Data.ProtoLens.Tag 1, outputText__field_descriptor),
            (Data.ProtoLens.Tag 2, errorCode__field_descriptor),
            (Data.ProtoLens.Tag 3, errorMessage__field_descriptor),
            (Data.ProtoLens.Tag 4, objectRef__field_descriptor),
-           (Data.ProtoLens.Tag 5, ceilingAcknowledgement__field_descriptor)]
+           (Data.ProtoLens.Tag 5, ceilingAcknowledgement__field_descriptor),
+           (Data.ProtoLens.Tag 6, appliedCpuExecution__field_descriptor),
+           (Data.ProtoLens.Tag 7, executionCost__field_descriptor)]
   unknownFields
     = Lens.Family2.Unchecked.lens
         _WorkerResponse'_unknownFields
@@ -7173,6 +7606,8 @@ instance Data.ProtoLens.Message WorkerResponse where
          _WorkerResponse'errorMessage = Data.ProtoLens.fieldDefault,
          _WorkerResponse'objectRef = Data.ProtoLens.fieldDefault,
          _WorkerResponse'ceilingAcknowledgement = Prelude.Nothing,
+         _WorkerResponse'appliedCpuExecution = Prelude.Nothing,
+         _WorkerResponse'executionCost = Prelude.Nothing,
          _WorkerResponse'_unknownFields = []}
   parseMessage
     = let
@@ -7239,6 +7674,24 @@ instance Data.ProtoLens.Message WorkerResponse where
                                 loop
                                   (Lens.Family2.set
                                      (Data.ProtoLens.Field.field @"ceilingAcknowledgement") y x)
+                        50
+                          -> do y <- (Data.ProtoLens.Encoding.Bytes.<?>)
+                                       (do len <- Data.ProtoLens.Encoding.Bytes.getVarInt
+                                           Data.ProtoLens.Encoding.Bytes.isolate
+                                             (Prelude.fromIntegral len) Data.ProtoLens.parseMessage)
+                                       "applied_cpu_execution"
+                                loop
+                                  (Lens.Family2.set
+                                     (Data.ProtoLens.Field.field @"appliedCpuExecution") y x)
+                        58
+                          -> do y <- (Data.ProtoLens.Encoding.Bytes.<?>)
+                                       (do len <- Data.ProtoLens.Encoding.Bytes.getVarInt
+                                           Data.ProtoLens.Encoding.Bytes.isolate
+                                             (Prelude.fromIntegral len) Data.ProtoLens.parseMessage)
+                                       "execution_cost"
+                                loop
+                                  (Lens.Family2.set
+                                     (Data.ProtoLens.Field.field @"executionCost") y x)
                         wire
                           -> do !y <- Data.ProtoLens.Encoding.Wire.parseTaggedValueFromWire
                                         wire
@@ -7332,8 +7785,42 @@ instance Data.ProtoLens.Message WorkerResponse where
                                                  (Prelude.fromIntegral (Data.ByteString.length bs)))
                                               (Data.ProtoLens.Encoding.Bytes.putBytes bs))
                                       Data.ProtoLens.encodeMessage _v))
-                         (Data.ProtoLens.Encoding.Wire.buildFieldSet
-                            (Lens.Family2.view Data.ProtoLens.unknownFields _x))))))
+                         ((Data.Monoid.<>)
+                            (case
+                                 Lens.Family2.view
+                                   (Data.ProtoLens.Field.field @"maybe'appliedCpuExecution") _x
+                             of
+                               Prelude.Nothing -> Data.Monoid.mempty
+                               (Prelude.Just _v)
+                                 -> (Data.Monoid.<>)
+                                      (Data.ProtoLens.Encoding.Bytes.putVarInt 50)
+                                      ((Prelude..)
+                                         (\ bs
+                                            -> (Data.Monoid.<>)
+                                                 (Data.ProtoLens.Encoding.Bytes.putVarInt
+                                                    (Prelude.fromIntegral
+                                                       (Data.ByteString.length bs)))
+                                                 (Data.ProtoLens.Encoding.Bytes.putBytes bs))
+                                         Data.ProtoLens.encodeMessage _v))
+                            ((Data.Monoid.<>)
+                               (case
+                                    Lens.Family2.view
+                                      (Data.ProtoLens.Field.field @"maybe'executionCost") _x
+                                of
+                                  Prelude.Nothing -> Data.Monoid.mempty
+                                  (Prelude.Just _v)
+                                    -> (Data.Monoid.<>)
+                                         (Data.ProtoLens.Encoding.Bytes.putVarInt 58)
+                                         ((Prelude..)
+                                            (\ bs
+                                               -> (Data.Monoid.<>)
+                                                    (Data.ProtoLens.Encoding.Bytes.putVarInt
+                                                       (Prelude.fromIntegral
+                                                          (Data.ByteString.length bs)))
+                                                    (Data.ProtoLens.Encoding.Bytes.putBytes bs))
+                                            Data.ProtoLens.encodeMessage _v))
+                               (Data.ProtoLens.Encoding.Wire.buildFieldSet
+                                  (Lens.Family2.view Data.ProtoLens.unknownFields _x))))))))
 instance Control.DeepSeq.NFData WorkerResponse where
   rnf
     = \ x__
@@ -7348,7 +7835,102 @@ instance Control.DeepSeq.NFData WorkerResponse where
                       (Control.DeepSeq.deepseq
                          (_WorkerResponse'objectRef x__)
                          (Control.DeepSeq.deepseq
-                            (_WorkerResponse'ceilingAcknowledgement x__) ())))))
+                            (_WorkerResponse'ceilingAcknowledgement x__)
+                            (Control.DeepSeq.deepseq
+                               (_WorkerResponse'appliedCpuExecution x__)
+                               (Control.DeepSeq.deepseq
+                                  (_WorkerResponse'executionCost x__) ())))))))
+newtype WorkerWeightPrecision'UnrecognizedValue
+  = WorkerWeightPrecision'UnrecognizedValue Data.Int.Int32
+  deriving stock (Prelude.Eq, Prelude.Ord, Prelude.Show)
+data WorkerWeightPrecision
+  = WORKER_WEIGHT_PRECISION_UNSPECIFIED |
+    WORKER_WEIGHT_PRECISION_FLOAT32 |
+    WORKER_WEIGHT_PRECISION_FLOAT16 |
+    WORKER_WEIGHT_PRECISION_BFLOAT16 |
+    WorkerWeightPrecision'Unrecognized !WorkerWeightPrecision'UnrecognizedValue
+  deriving stock (Prelude.Show, Prelude.Eq, Prelude.Ord)
+instance Data.ProtoLens.MessageEnum WorkerWeightPrecision where
+  maybeToEnum 0 = Prelude.Just WORKER_WEIGHT_PRECISION_UNSPECIFIED
+  maybeToEnum 1 = Prelude.Just WORKER_WEIGHT_PRECISION_FLOAT32
+  maybeToEnum 2 = Prelude.Just WORKER_WEIGHT_PRECISION_FLOAT16
+  maybeToEnum 3 = Prelude.Just WORKER_WEIGHT_PRECISION_BFLOAT16
+  maybeToEnum k
+    = Prelude.Just
+        (WorkerWeightPrecision'Unrecognized
+           (WorkerWeightPrecision'UnrecognizedValue (Prelude.fromIntegral k)))
+  showEnum WORKER_WEIGHT_PRECISION_UNSPECIFIED
+    = "WORKER_WEIGHT_PRECISION_UNSPECIFIED"
+  showEnum WORKER_WEIGHT_PRECISION_FLOAT32
+    = "WORKER_WEIGHT_PRECISION_FLOAT32"
+  showEnum WORKER_WEIGHT_PRECISION_FLOAT16
+    = "WORKER_WEIGHT_PRECISION_FLOAT16"
+  showEnum WORKER_WEIGHT_PRECISION_BFLOAT16
+    = "WORKER_WEIGHT_PRECISION_BFLOAT16"
+  showEnum
+    (WorkerWeightPrecision'Unrecognized (WorkerWeightPrecision'UnrecognizedValue k))
+    = Prelude.show k
+  readEnum k
+    | (Prelude.==) k "WORKER_WEIGHT_PRECISION_UNSPECIFIED"
+    = Prelude.Just WORKER_WEIGHT_PRECISION_UNSPECIFIED
+    | (Prelude.==) k "WORKER_WEIGHT_PRECISION_FLOAT32"
+    = Prelude.Just WORKER_WEIGHT_PRECISION_FLOAT32
+    | (Prelude.==) k "WORKER_WEIGHT_PRECISION_FLOAT16"
+    = Prelude.Just WORKER_WEIGHT_PRECISION_FLOAT16
+    | (Prelude.==) k "WORKER_WEIGHT_PRECISION_BFLOAT16"
+    = Prelude.Just WORKER_WEIGHT_PRECISION_BFLOAT16
+    | Prelude.otherwise
+    = (Prelude.>>=) (Text.Read.readMaybe k) Data.ProtoLens.maybeToEnum
+instance Prelude.Bounded WorkerWeightPrecision where
+  minBound = WORKER_WEIGHT_PRECISION_UNSPECIFIED
+  maxBound = WORKER_WEIGHT_PRECISION_BFLOAT16
+instance Prelude.Enum WorkerWeightPrecision where
+  toEnum k__
+    = Prelude.maybe
+        (Prelude.error
+           ((Prelude.++)
+              "toEnum: unknown value for enum WorkerWeightPrecision: "
+              (Prelude.show k__)))
+        Prelude.id (Data.ProtoLens.maybeToEnum k__)
+  fromEnum WORKER_WEIGHT_PRECISION_UNSPECIFIED = 0
+  fromEnum WORKER_WEIGHT_PRECISION_FLOAT32 = 1
+  fromEnum WORKER_WEIGHT_PRECISION_FLOAT16 = 2
+  fromEnum WORKER_WEIGHT_PRECISION_BFLOAT16 = 3
+  fromEnum
+    (WorkerWeightPrecision'Unrecognized (WorkerWeightPrecision'UnrecognizedValue k))
+    = Prelude.fromIntegral k
+  succ WORKER_WEIGHT_PRECISION_BFLOAT16
+    = Prelude.error
+        "WorkerWeightPrecision.succ: bad argument WORKER_WEIGHT_PRECISION_BFLOAT16. This value would be out of bounds."
+  succ WORKER_WEIGHT_PRECISION_UNSPECIFIED
+    = WORKER_WEIGHT_PRECISION_FLOAT32
+  succ WORKER_WEIGHT_PRECISION_FLOAT32
+    = WORKER_WEIGHT_PRECISION_FLOAT16
+  succ WORKER_WEIGHT_PRECISION_FLOAT16
+    = WORKER_WEIGHT_PRECISION_BFLOAT16
+  succ (WorkerWeightPrecision'Unrecognized _)
+    = Prelude.error
+        "WorkerWeightPrecision.succ: bad argument: unrecognized value"
+  pred WORKER_WEIGHT_PRECISION_UNSPECIFIED
+    = Prelude.error
+        "WorkerWeightPrecision.pred: bad argument WORKER_WEIGHT_PRECISION_UNSPECIFIED. This value would be out of bounds."
+  pred WORKER_WEIGHT_PRECISION_FLOAT32
+    = WORKER_WEIGHT_PRECISION_UNSPECIFIED
+  pred WORKER_WEIGHT_PRECISION_FLOAT16
+    = WORKER_WEIGHT_PRECISION_FLOAT32
+  pred WORKER_WEIGHT_PRECISION_BFLOAT16
+    = WORKER_WEIGHT_PRECISION_FLOAT16
+  pred (WorkerWeightPrecision'Unrecognized _)
+    = Prelude.error
+        "WorkerWeightPrecision.pred: bad argument: unrecognized value"
+  enumFrom = Data.ProtoLens.Message.Enum.messageEnumFrom
+  enumFromTo = Data.ProtoLens.Message.Enum.messageEnumFromTo
+  enumFromThen = Data.ProtoLens.Message.Enum.messageEnumFromThen
+  enumFromThenTo = Data.ProtoLens.Message.Enum.messageEnumFromThenTo
+instance Data.ProtoLens.FieldDefault WorkerWeightPrecision where
+  fieldDefault = WORKER_WEIGHT_PRECISION_UNSPECIFIED
+instance Control.DeepSeq.NFData WorkerWeightPrecision where
+  rnf x__ = Prelude.seq x__ ()
 packedFileDescriptor :: Data.ByteString.ByteString
 packedFileDescriptor
   = "\n\
@@ -7411,7 +7993,7 @@ packedFileDescriptor
     \prefixHash\DC2\GS\n\
     \\n\
     \causal_ref\CAN\v \SOH(\tR\tcausalRef\DC2(\n\
-    \\DLEinput_object_ref\CAN\f \SOH(\tR\SOinputObjectRef\"\178\t\n\
+    \\DLEinput_object_ref\CAN\f \SOH(\tR\SOinputObjectRef\"\253\t\n\
     \\rWorkerRequest\DC2(\n\
     \\DLErequest_model_id\CAN\SOH \SOH(\tR\SOrequestModelId\DC2\GS\n\
     \\n\
@@ -7440,7 +8022,8 @@ packedFileDescriptor
     \\SIexecution_shape\CAN\SYN \SOH(\v2%.infernix.runtime.ModelExecutionShapeR\SOexecutionShape\DC2S\n\
     \\DC3conversation_prefix\CAN\ETB \ETX(\v2\".infernix.runtime.ConversationTurnR\DC2conversationPrefix\DC28\n\
     \\CANconversation_prefix_hash\CAN\CAN \SOH(\tR\SYNconversationPrefixHash\DC20\n\
-    \\DC4kv_cache_disposition\CAN\EM \SOH(\tR\DC2kvCacheDisposition\":\n\
+    \\DC4kv_cache_disposition\CAN\EM \SOH(\tR\DC2kvCacheDisposition\DC2I\n\
+    \\rcpu_execution\CAN\SUB \SOH(\v2$.infernix.runtime.WorkerCpuExecutionR\fcpuExecution\":\n\
     \\DLEConversationTurn\DC2\DC2\n\
     \\EOTrole\CAN\SOH \SOH(\tR\EOTrole\DC2\DC2\n\
     \\EOTtext\CAN\STX \SOH(\tR\EOTtext\"\188\SOH\n\
@@ -7460,7 +8043,13 @@ packedFileDescriptor
     \batch_size\CAN\STX \SOH(\ETXR\tbatchSize\DC2)\n\
     \\DLEgeneration_bound\CAN\ETX \SOH(\ETXR\SIgenerationBound\DC2.\n\
     \\DC3cache_element_width\CAN\EOT \SOH(\ETXR\DC1cacheElementWidth\DC27\n\
-    \\CANstream_weights_to_device\CAN\ENQ \SOH(\bR\NAKstreamWeightsToDevice\"\247\SOH\n\
+    \\CANstream_weights_to_device\CAN\ENQ \SOH(\bR\NAKstreamWeightsToDevice\"\146\SOH\n\
+    \\DC2WorkerCpuExecution\DC2R\n\
+    \\DLEweight_precision\CAN\SOH \SOH(\SO2'.infernix.runtime.WorkerWeightPrecisionR\SIweightPrecision\DC2(\n\
+    \\DLEintra_op_threads\CAN\STX \SOH(\rR\SOintraOpThreads\"d\n\
+    \\DC3WorkerExecutionCost\DC2\FS\n\
+    \\tpositions\CAN\SOH \SOH(\EOTR\tpositions\DC2/\n\
+    \\DC3elapsed_nanoseconds\CAN\STX \SOH(\EOTR\DC2elapsedNanoseconds\"\159\ETX\n\
     \\SOWorkerResponse\DC2\US\n\
     \\voutput_text\CAN\SOH \SOH(\tR\n\
     \outputText\DC2\GS\n\
@@ -7469,7 +8058,9 @@ packedFileDescriptor
     \\rerror_message\CAN\ETX \SOH(\tR\ferrorMessage\DC2\GS\n\
     \\n\
     \object_ref\CAN\EOT \SOH(\tR\tobjectRef\DC2a\n\
-    \\ETBceiling_acknowledgement\CAN\ENQ \SOH(\v2(.infernix.runtime.CeilingAcknowledgementR\SYNceilingAcknowledgement\"V\n\
+    \\ETBceiling_acknowledgement\CAN\ENQ \SOH(\v2(.infernix.runtime.CeilingAcknowledgementR\SYNceilingAcknowledgement\DC2X\n\
+    \\NAKapplied_cpu_execution\CAN\ACK \SOH(\v2$.infernix.runtime.WorkerCpuExecutionR\DC3appliedCpuExecution\DC2L\n\
+    \\SOexecution_cost\CAN\a \SOH(\v2%.infernix.runtime.WorkerExecutionCostR\rexecutionCost\"V\n\
     \\SYNCeilingAcknowledgement\DC2\GS\n\
     \\n\
     \soft_bytes\CAN\SOH \SOH(\ETXR\tsoftBytes\DC2\GS\n\
@@ -7515,8 +8106,13 @@ packedFileDescriptor
     \\rErrorResponse\DC2\GS\n\
     \\n\
     \error_code\CAN\SOH \SOH(\tR\terrorCode\DC2\CAN\n\
-    \\amessage\CAN\STX \SOH(\tR\amessageJ\251i\n\
-    \\a\DC2\ENQ\NUL\NUL\152\STX\SOH\n\
+    \\amessage\CAN\STX \SOH(\tR\amessage*\176\SOH\n\
+    \\NAKWorkerWeightPrecision\DC2'\n\
+    \#WORKER_WEIGHT_PRECISION_UNSPECIFIED\DLE\NUL\DC2#\n\
+    \\USWORKER_WEIGHT_PRECISION_FLOAT32\DLE\SOH\DC2#\n\
+    \\USWORKER_WEIGHT_PRECISION_FLOAT16\DLE\STX\DC2$\n\
+    \ WORKER_WEIGHT_PRECISION_BFLOAT16\DLE\ETXJ\249p\n\
+    \\a\DC2\ENQ\NUL\NUL\175\STX\SOH\n\
     \\b\n\
     \\SOH\f\DC2\ETX\NUL\NUL\DC2\n\
     \\b\n\
@@ -7938,7 +8534,7 @@ packedFileDescriptor
     \\f\n\
     \\ENQ\EOT\EOT\STX\v\ETX\DC2\ETXH\FS\RS\n\
     \\v\n\
-    \\STX\EOT\ENQ\DC2\ENQK\NUL\137\SOH\SOH\n\
+    \\STX\EOT\ENQ\DC2\ENQK\NUL\139\SOH\SOH\n\
     \\n\
     \\n\
     \\ETX\EOT\ENQ\SOH\DC2\ETXK\b\NAK\n\
@@ -8185,189 +8781,268 @@ packedFileDescriptor
     \\ENQ\EOT\ENQ\STX\CAN\SOH\DC2\EOT\136\SOH\t\GS\n\
     \\r\n\
     \\ENQ\EOT\ENQ\STX\CAN\ETX\DC2\EOT\136\SOH \"\n\
+    \Y\n\
+    \\EOT\EOT\ENQ\STX\EM\DC2\EOT\138\SOH\STX(\SUBK Present for CPU adapters, after the executing machine resolves admission.\n\
+    \\n\
+    \\r\n\
+    \\ENQ\EOT\ENQ\STX\EM\ACK\DC2\EOT\138\SOH\STX\DC4\n\
+    \\r\n\
+    \\ENQ\EOT\ENQ\STX\EM\SOH\DC2\EOT\138\SOH\NAK\"\n\
+    \\r\n\
+    \\ENQ\EOT\ENQ\STX\EM\ETX\DC2\EOT\138\SOH%'\n\
     \W\n\
-    \\STX\EOT\ACK\DC2\ACK\140\SOH\NUL\145\SOH\SOH\SUBI Phase 7 Sprint 7.31: one turn of the reconstructed conversation prefix.\n\
+    \\STX\EOT\ACK\DC2\ACK\142\SOH\NUL\147\SOH\SOH\SUBI Phase 7 Sprint 7.31: one turn of the reconstructed conversation prefix.\n\
     \\n\
     \\v\n\
-    \\ETX\EOT\ACK\SOH\DC2\EOT\140\SOH\b\CAN\n\
+    \\ETX\EOT\ACK\SOH\DC2\EOT\142\SOH\b\CAN\n\
     \\135\SOH\n\
-    \\EOT\EOT\ACK\STX\NUL\DC2\EOT\143\SOH\STX\DC2\SUBy \"user\" or \"assistant\". The daemon assigns this from the durable event\n\
+    \\EOT\EOT\ACK\STX\NUL\DC2\EOT\145\SOH\STX\DC2\SUBy \"user\" or \"assistant\". The daemon assigns this from the durable event\n\
     \ type; an adapter does not infer it from content.\n\
     \\n\
     \\r\n\
-    \\ENQ\EOT\ACK\STX\NUL\ENQ\DC2\EOT\143\SOH\STX\b\n\
+    \\ENQ\EOT\ACK\STX\NUL\ENQ\DC2\EOT\145\SOH\STX\b\n\
     \\r\n\
-    \\ENQ\EOT\ACK\STX\NUL\SOH\DC2\EOT\143\SOH\t\r\n\
+    \\ENQ\EOT\ACK\STX\NUL\SOH\DC2\EOT\145\SOH\t\r\n\
     \\r\n\
-    \\ENQ\EOT\ACK\STX\NUL\ETX\DC2\EOT\143\SOH\DLE\DC1\n\
+    \\ENQ\EOT\ACK\STX\NUL\ETX\DC2\EOT\145\SOH\DLE\DC1\n\
     \\f\n\
-    \\EOT\EOT\ACK\STX\SOH\DC2\EOT\144\SOH\STX\DC2\n\
+    \\EOT\EOT\ACK\STX\SOH\DC2\EOT\146\SOH\STX\DC2\n\
     \\r\n\
-    \\ENQ\EOT\ACK\STX\SOH\ENQ\DC2\EOT\144\SOH\STX\b\n\
+    \\ENQ\EOT\ACK\STX\SOH\ENQ\DC2\EOT\146\SOH\STX\b\n\
     \\r\n\
-    \\ENQ\EOT\ACK\STX\SOH\SOH\DC2\EOT\144\SOH\t\r\n\
+    \\ENQ\EOT\ACK\STX\SOH\SOH\DC2\EOT\146\SOH\t\r\n\
     \\r\n\
-    \\ENQ\EOT\ACK\STX\SOH\ETX\DC2\EOT\144\SOH\DLE\DC1\n\
+    \\ENQ\EOT\ACK\STX\SOH\ETX\DC2\EOT\146\SOH\DLE\DC1\n\
     \\167\STX\n\
-    \\STX\EOT\a\DC2\ACK\152\SOH\NUL\157\SOH\SOH\SUB\152\STX Phase 4 Sprint 4.42: exactly one device route is populated, never both.\n\
+    \\STX\EOT\a\DC2\ACK\154\SOH\NUL\159\SOH\SOH\SUB\152\STX Phase 4 Sprint 4.42: exactly one device route is populated, never both.\n\
     \\n\
     \ A discriminated alternative makes the choice the sender already made visible\n\
     \ to the receiver. Two independent optional fields would let a caller populate\n\
     \ both and let a decoder guess which one meant it.\n\
     \\n\
     \\v\n\
-    \\ETX\EOT\a\SOH\DC2\EOT\152\SOH\b\GS\n\
+    \\ETX\EOT\a\SOH\DC2\EOT\154\SOH\b\GS\n\
     \\SO\n\
-    \\EOT\EOT\a\b\NUL\DC2\ACK\153\SOH\STX\156\SOH\ETX\n\
+    \\EOT\EOT\a\b\NUL\DC2\ACK\155\SOH\STX\158\SOH\ETX\n\
     \\r\n\
-    \\ENQ\EOT\a\b\NUL\SOH\DC2\EOT\153\SOH\b\r\n\
+    \\ENQ\EOT\a\b\NUL\SOH\DC2\EOT\155\SOH\b\r\n\
     \\f\n\
-    \\EOT\EOT\a\STX\NUL\DC2\EOT\154\SOH\EOT(\n\
+    \\EOT\EOT\a\STX\NUL\DC2\EOT\156\SOH\EOT(\n\
     \\r\n\
-    \\ENQ\EOT\a\STX\NUL\ACK\DC2\EOT\154\SOH\EOT\NAK\n\
+    \\ENQ\EOT\a\STX\NUL\ACK\DC2\EOT\156\SOH\EOT\NAK\n\
     \\r\n\
-    \\ENQ\EOT\a\STX\NUL\SOH\DC2\EOT\154\SOH\SYN#\n\
+    \\ENQ\EOT\a\STX\NUL\SOH\DC2\EOT\156\SOH\SYN#\n\
     \\r\n\
-    \\ENQ\EOT\a\STX\NUL\ETX\DC2\EOT\154\SOH&'\n\
+    \\ENQ\EOT\a\STX\NUL\ETX\DC2\EOT\156\SOH&'\n\
     \\f\n\
-    \\EOT\EOT\a\STX\SOH\DC2\EOT\155\SOH\EOT+\n\
+    \\EOT\EOT\a\STX\SOH\DC2\EOT\157\SOH\EOT+\n\
     \\r\n\
-    \\ENQ\EOT\a\STX\SOH\ACK\DC2\EOT\155\SOH\EOT\SYN\n\
+    \\ENQ\EOT\a\STX\SOH\ACK\DC2\EOT\157\SOH\EOT\SYN\n\
     \\r\n\
-    \\ENQ\EOT\a\STX\SOH\SOH\DC2\EOT\155\SOH\ETB&\n\
+    \\ENQ\EOT\a\STX\SOH\SOH\DC2\EOT\157\SOH\ETB&\n\
     \\r\n\
-    \\ENQ\EOT\a\STX\SOH\ETX\DC2\EOT\155\SOH)*\n\
+    \\ENQ\EOT\a\STX\SOH\ETX\DC2\EOT\157\SOH)*\n\
     \\f\n\
-    \\STX\EOT\b\DC2\ACK\159\SOH\NUL\161\SOH\SOH\n\
+    \\STX\EOT\b\DC2\ACK\161\SOH\NUL\163\SOH\SOH\n\
     \\v\n\
-    \\ETX\EOT\b\SOH\DC2\EOT\159\SOH\b\EM\n\
+    \\ETX\EOT\b\SOH\DC2\EOT\161\SOH\b\EM\n\
     \\f\n\
-    \\EOT\EOT\b\STX\NUL\DC2\EOT\160\SOH\STX\NAK\n\
+    \\EOT\EOT\b\STX\NUL\DC2\EOT\162\SOH\STX\NAK\n\
     \\r\n\
-    \\ENQ\EOT\b\STX\NUL\ENQ\DC2\EOT\160\SOH\STX\a\n\
+    \\ENQ\EOT\b\STX\NUL\ENQ\DC2\EOT\162\SOH\STX\a\n\
     \\r\n\
-    \\ENQ\EOT\b\STX\NUL\SOH\DC2\EOT\160\SOH\b\DLE\n\
+    \\ENQ\EOT\b\STX\NUL\SOH\DC2\EOT\162\SOH\b\DLE\n\
     \\r\n\
-    \\ENQ\EOT\b\STX\NUL\ETX\DC2\EOT\160\SOH\DC3\DC4\n\
+    \\ENQ\EOT\b\STX\NUL\ETX\DC2\EOT\162\SOH\DC3\DC4\n\
     \\f\n\
-    \\STX\EOT\t\DC2\ACK\163\SOH\NUL\166\SOH\SOH\n\
+    \\STX\EOT\t\DC2\ACK\165\SOH\NUL\168\SOH\SOH\n\
     \\v\n\
-    \\ETX\EOT\t\SOH\DC2\EOT\163\SOH\b\SUB\n\
+    \\ETX\EOT\t\SOH\DC2\EOT\165\SOH\b\SUB\n\
     \\f\n\
-    \\EOT\EOT\t\STX\NUL\DC2\EOT\164\SOH\STX\NAK\n\
+    \\EOT\EOT\t\STX\NUL\DC2\EOT\166\SOH\STX\NAK\n\
     \\r\n\
-    \\ENQ\EOT\t\STX\NUL\ENQ\DC2\EOT\164\SOH\STX\a\n\
+    \\ENQ\EOT\t\STX\NUL\ENQ\DC2\EOT\166\SOH\STX\a\n\
     \\r\n\
-    \\ENQ\EOT\t\STX\NUL\SOH\DC2\EOT\164\SOH\b\DLE\n\
+    \\ENQ\EOT\t\STX\NUL\SOH\DC2\EOT\166\SOH\b\DLE\n\
     \\r\n\
-    \\ENQ\EOT\t\STX\NUL\ETX\DC2\EOT\164\SOH\DC3\DC4\n\
+    \\ENQ\EOT\t\STX\NUL\ETX\DC2\EOT\166\SOH\DC3\DC4\n\
     \\f\n\
-    \\EOT\EOT\t\STX\SOH\DC2\EOT\165\SOH\STX\ETB\n\
+    \\EOT\EOT\t\STX\SOH\DC2\EOT\167\SOH\STX\ETB\n\
     \\r\n\
-    \\ENQ\EOT\t\STX\SOH\ENQ\DC2\EOT\165\SOH\STX\a\n\
+    \\ENQ\EOT\t\STX\SOH\ENQ\DC2\EOT\167\SOH\STX\a\n\
     \\r\n\
-    \\ENQ\EOT\t\STX\SOH\SOH\DC2\EOT\165\SOH\b\DC2\n\
+    \\ENQ\EOT\t\STX\SOH\SOH\DC2\EOT\167\SOH\b\DC2\n\
     \\r\n\
-    \\ENQ\EOT\t\STX\SOH\ETX\DC2\EOT\165\SOH\NAK\SYN\n\
+    \\ENQ\EOT\t\STX\SOH\ETX\DC2\EOT\167\SOH\NAK\SYN\n\
     \\204\SOH\n\
     \\STX\EOT\n\
-    \\DC2\ACK\171\SOH\NUL\177\SOH\SOH\SUB\189\SOH The shape the cache term was computed from, carried to the engine so it runs\n\
+    \\DC2\ACK\173\SOH\NUL\179\SOH\SOH\SUB\189\SOH The shape the cache term was computed from, carried to the engine so it runs\n\
     \ the execution the model was admitted against rather than a number that was\n\
     \ never compared against a machine.\n\
     \\n\
     \\v\n\
     \\ETX\EOT\n\
-    \\SOH\DC2\EOT\171\SOH\b\ESC\n\
+    \\SOH\DC2\EOT\173\SOH\b\ESC\n\
     \\f\n\
     \\EOT\EOT\n\
-    \\STX\NUL\DC2\EOT\172\SOH\STX\ESC\n\
+    \\STX\NUL\DC2\EOT\174\SOH\STX\ESC\n\
     \\r\n\
     \\ENQ\EOT\n\
-    \\STX\NUL\ENQ\DC2\EOT\172\SOH\STX\a\n\
+    \\STX\NUL\ENQ\DC2\EOT\174\SOH\STX\a\n\
     \\r\n\
     \\ENQ\EOT\n\
-    \\STX\NUL\SOH\DC2\EOT\172\SOH\b\SYN\n\
+    \\STX\NUL\SOH\DC2\EOT\174\SOH\b\SYN\n\
     \\r\n\
     \\ENQ\EOT\n\
-    \\STX\NUL\ETX\DC2\EOT\172\SOH\EM\SUB\n\
+    \\STX\NUL\ETX\DC2\EOT\174\SOH\EM\SUB\n\
     \\f\n\
     \\EOT\EOT\n\
-    \\STX\SOH\DC2\EOT\173\SOH\STX\ETB\n\
+    \\STX\SOH\DC2\EOT\175\SOH\STX\ETB\n\
     \\r\n\
     \\ENQ\EOT\n\
-    \\STX\SOH\ENQ\DC2\EOT\173\SOH\STX\a\n\
+    \\STX\SOH\ENQ\DC2\EOT\175\SOH\STX\a\n\
     \\r\n\
     \\ENQ\EOT\n\
-    \\STX\SOH\SOH\DC2\EOT\173\SOH\b\DC2\n\
+    \\STX\SOH\SOH\DC2\EOT\175\SOH\b\DC2\n\
     \\r\n\
     \\ENQ\EOT\n\
-    \\STX\SOH\ETX\DC2\EOT\173\SOH\NAK\SYN\n\
+    \\STX\SOH\ETX\DC2\EOT\175\SOH\NAK\SYN\n\
     \\f\n\
     \\EOT\EOT\n\
-    \\STX\STX\DC2\EOT\174\SOH\STX\GS\n\
+    \\STX\STX\DC2\EOT\176\SOH\STX\GS\n\
     \\r\n\
     \\ENQ\EOT\n\
-    \\STX\STX\ENQ\DC2\EOT\174\SOH\STX\a\n\
+    \\STX\STX\ENQ\DC2\EOT\176\SOH\STX\a\n\
     \\r\n\
     \\ENQ\EOT\n\
-    \\STX\STX\SOH\DC2\EOT\174\SOH\b\CAN\n\
+    \\STX\STX\SOH\DC2\EOT\176\SOH\b\CAN\n\
     \\r\n\
     \\ENQ\EOT\n\
-    \\STX\STX\ETX\DC2\EOT\174\SOH\ESC\FS\n\
+    \\STX\STX\ETX\DC2\EOT\176\SOH\ESC\FS\n\
     \\f\n\
     \\EOT\EOT\n\
-    \\STX\ETX\DC2\EOT\175\SOH\STX \n\
+    \\STX\ETX\DC2\EOT\177\SOH\STX \n\
     \\r\n\
     \\ENQ\EOT\n\
-    \\STX\ETX\ENQ\DC2\EOT\175\SOH\STX\a\n\
+    \\STX\ETX\ENQ\DC2\EOT\177\SOH\STX\a\n\
     \\r\n\
     \\ENQ\EOT\n\
-    \\STX\ETX\SOH\DC2\EOT\175\SOH\b\ESC\n\
+    \\STX\ETX\SOH\DC2\EOT\177\SOH\b\ESC\n\
     \\r\n\
     \\ENQ\EOT\n\
-    \\STX\ETX\ETX\DC2\EOT\175\SOH\RS\US\n\
+    \\STX\ETX\ETX\DC2\EOT\177\SOH\RS\US\n\
     \\f\n\
     \\EOT\EOT\n\
-    \\STX\EOT\DC2\EOT\176\SOH\STX$\n\
+    \\STX\EOT\DC2\EOT\178\SOH\STX$\n\
     \\r\n\
     \\ENQ\EOT\n\
-    \\STX\EOT\ENQ\DC2\EOT\176\SOH\STX\ACK\n\
+    \\STX\EOT\ENQ\DC2\EOT\178\SOH\STX\ACK\n\
     \\r\n\
     \\ENQ\EOT\n\
-    \\STX\EOT\SOH\DC2\EOT\176\SOH\a\US\n\
+    \\STX\EOT\SOH\DC2\EOT\178\SOH\a\US\n\
     \\r\n\
     \\ENQ\EOT\n\
-    \\STX\EOT\ETX\DC2\EOT\176\SOH\"#\n\
+    \\STX\EOT\ETX\DC2\EOT\178\SOH\"#\n\
     \\f\n\
-    \\STX\EOT\v\DC2\ACK\179\SOH\NUL\200\SOH\SOH\n\
+    \\STX\ENQ\NUL\DC2\ACK\181\SOH\NUL\186\SOH\SOH\n\
     \\v\n\
-    \\ETX\EOT\v\SOH\DC2\EOT\179\SOH\b\SYN\n\
+    \\ETX\ENQ\NUL\SOH\DC2\EOT\181\SOH\ENQ\SUB\n\
     \\f\n\
-    \\EOT\EOT\v\STX\NUL\DC2\EOT\180\SOH\STX\EM\n\
+    \\EOT\ENQ\NUL\STX\NUL\DC2\EOT\182\SOH\STX*\n\
     \\r\n\
-    \\ENQ\EOT\v\STX\NUL\ENQ\DC2\EOT\180\SOH\STX\b\n\
+    \\ENQ\ENQ\NUL\STX\NUL\SOH\DC2\EOT\182\SOH\STX%\n\
     \\r\n\
-    \\ENQ\EOT\v\STX\NUL\SOH\DC2\EOT\180\SOH\t\DC4\n\
-    \\r\n\
-    \\ENQ\EOT\v\STX\NUL\ETX\DC2\EOT\180\SOH\ETB\CAN\n\
+    \\ENQ\ENQ\NUL\STX\NUL\STX\DC2\EOT\182\SOH()\n\
     \\f\n\
-    \\EOT\EOT\v\STX\SOH\DC2\EOT\181\SOH\STX\CAN\n\
+    \\EOT\ENQ\NUL\STX\SOH\DC2\EOT\183\SOH\STX&\n\
     \\r\n\
-    \\ENQ\EOT\v\STX\SOH\ENQ\DC2\EOT\181\SOH\STX\b\n\
+    \\ENQ\ENQ\NUL\STX\SOH\SOH\DC2\EOT\183\SOH\STX!\n\
     \\r\n\
-    \\ENQ\EOT\v\STX\SOH\SOH\DC2\EOT\181\SOH\t\DC3\n\
-    \\r\n\
-    \\ENQ\EOT\v\STX\SOH\ETX\DC2\EOT\181\SOH\SYN\ETB\n\
+    \\ENQ\ENQ\NUL\STX\SOH\STX\DC2\EOT\183\SOH$%\n\
     \\f\n\
-    \\EOT\EOT\v\STX\STX\DC2\EOT\182\SOH\STX\ESC\n\
+    \\EOT\ENQ\NUL\STX\STX\DC2\EOT\184\SOH\STX&\n\
     \\r\n\
-    \\ENQ\EOT\v\STX\STX\ENQ\DC2\EOT\182\SOH\STX\b\n\
+    \\ENQ\ENQ\NUL\STX\STX\SOH\DC2\EOT\184\SOH\STX!\n\
     \\r\n\
-    \\ENQ\EOT\v\STX\STX\SOH\DC2\EOT\182\SOH\t\SYN\n\
+    \\ENQ\ENQ\NUL\STX\STX\STX\DC2\EOT\184\SOH$%\n\
+    \\f\n\
+    \\EOT\ENQ\NUL\STX\ETX\DC2\EOT\185\SOH\STX'\n\
     \\r\n\
-    \\ENQ\EOT\v\STX\STX\ETX\DC2\EOT\182\SOH\EM\SUB\n\
+    \\ENQ\ENQ\NUL\STX\ETX\SOH\DC2\EOT\185\SOH\STX\"\n\
+    \\r\n\
+    \\ENQ\ENQ\NUL\STX\ETX\STX\DC2\EOT\185\SOH%&\n\
+    \\f\n\
+    \\STX\EOT\v\DC2\ACK\188\SOH\NUL\191\SOH\SOH\n\
+    \\v\n\
+    \\ETX\EOT\v\SOH\DC2\EOT\188\SOH\b\SUB\n\
+    \\f\n\
+    \\EOT\EOT\v\STX\NUL\DC2\EOT\189\SOH\STX-\n\
+    \\r\n\
+    \\ENQ\EOT\v\STX\NUL\ACK\DC2\EOT\189\SOH\STX\ETB\n\
+    \\r\n\
+    \\ENQ\EOT\v\STX\NUL\SOH\DC2\EOT\189\SOH\CAN(\n\
+    \\r\n\
+    \\ENQ\EOT\v\STX\NUL\ETX\DC2\EOT\189\SOH+,\n\
+    \\f\n\
+    \\EOT\EOT\v\STX\SOH\DC2\EOT\190\SOH\STX\RS\n\
+    \\r\n\
+    \\ENQ\EOT\v\STX\SOH\ENQ\DC2\EOT\190\SOH\STX\b\n\
+    \\r\n\
+    \\ENQ\EOT\v\STX\SOH\SOH\DC2\EOT\190\SOH\t\EM\n\
+    \\r\n\
+    \\ENQ\EOT\v\STX\SOH\ETX\DC2\EOT\190\SOH\FS\GS\n\
+    \\158\SOH\n\
+    \\STX\EOT\f\DC2\ACK\195\SOH\NUL\198\SOH\SOH\SUB\143\SOH Measurements use a monotonic clock in the executing engine and count model\n\
+    \ positions, including the verified replay prefix fed to the model.\n\
+    \\n\
+    \\v\n\
+    \\ETX\EOT\f\SOH\DC2\EOT\195\SOH\b\ESC\n\
+    \\f\n\
+    \\EOT\EOT\f\STX\NUL\DC2\EOT\196\SOH\STX\ETB\n\
+    \\r\n\
+    \\ENQ\EOT\f\STX\NUL\ENQ\DC2\EOT\196\SOH\STX\b\n\
+    \\r\n\
+    \\ENQ\EOT\f\STX\NUL\SOH\DC2\EOT\196\SOH\t\DC2\n\
+    \\r\n\
+    \\ENQ\EOT\f\STX\NUL\ETX\DC2\EOT\196\SOH\NAK\SYN\n\
+    \\f\n\
+    \\EOT\EOT\f\STX\SOH\DC2\EOT\197\SOH\STX!\n\
+    \\r\n\
+    \\ENQ\EOT\f\STX\SOH\ENQ\DC2\EOT\197\SOH\STX\b\n\
+    \\r\n\
+    \\ENQ\EOT\f\STX\SOH\SOH\DC2\EOT\197\SOH\t\FS\n\
+    \\r\n\
+    \\ENQ\EOT\f\STX\SOH\ETX\DC2\EOT\197\SOH\US \n\
+    \\f\n\
+    \\STX\EOT\r\DC2\ACK\200\SOH\NUL\223\SOH\SOH\n\
+    \\v\n\
+    \\ETX\EOT\r\SOH\DC2\EOT\200\SOH\b\SYN\n\
+    \\f\n\
+    \\EOT\EOT\r\STX\NUL\DC2\EOT\201\SOH\STX\EM\n\
+    \\r\n\
+    \\ENQ\EOT\r\STX\NUL\ENQ\DC2\EOT\201\SOH\STX\b\n\
+    \\r\n\
+    \\ENQ\EOT\r\STX\NUL\SOH\DC2\EOT\201\SOH\t\DC4\n\
+    \\r\n\
+    \\ENQ\EOT\r\STX\NUL\ETX\DC2\EOT\201\SOH\ETB\CAN\n\
+    \\f\n\
+    \\EOT\EOT\r\STX\SOH\DC2\EOT\202\SOH\STX\CAN\n\
+    \\r\n\
+    \\ENQ\EOT\r\STX\SOH\ENQ\DC2\EOT\202\SOH\STX\b\n\
+    \\r\n\
+    \\ENQ\EOT\r\STX\SOH\SOH\DC2\EOT\202\SOH\t\DC3\n\
+    \\r\n\
+    \\ENQ\EOT\r\STX\SOH\ETX\DC2\EOT\202\SOH\SYN\ETB\n\
+    \\f\n\
+    \\EOT\EOT\r\STX\STX\DC2\EOT\203\SOH\STX\ESC\n\
+    \\r\n\
+    \\ENQ\EOT\r\STX\STX\ENQ\DC2\EOT\203\SOH\STX\b\n\
+    \\r\n\
+    \\ENQ\EOT\r\STX\STX\SOH\DC2\EOT\203\SOH\t\SYN\n\
+    \\r\n\
+    \\ENQ\EOT\r\STX\STX\ETX\DC2\EOT\203\SOH\EM\SUB\n\
     \\224\STX\n\
-    \\EOT\EOT\v\STX\ETX\DC2\EOT\189\SOH\STX\CAN\SUB\209\STX Phase 4 Sprint 4.15: artifact families (source separation,\n\
+    \\EOT\EOT\r\STX\ETX\DC2\EOT\210\SOH\STX\CAN\SUB\209\STX Phase 4 Sprint 4.15: artifact families (source separation,\n\
     \ audio-to-MIDI, music transcription, image, video, audio generation,\n\
     \ OMR) write their generated bytes to the infernix-demo-objects MinIO\n\
     \ bucket and return the object reference (bucket/key) here. Text\n\
@@ -8375,13 +9050,13 @@ packedFileDescriptor
     \ output_text.\n\
     \\n\
     \\r\n\
-    \\ENQ\EOT\v\STX\ETX\ENQ\DC2\EOT\189\SOH\STX\b\n\
+    \\ENQ\EOT\r\STX\ETX\ENQ\DC2\EOT\210\SOH\STX\b\n\
     \\r\n\
-    \\ENQ\EOT\v\STX\ETX\SOH\DC2\EOT\189\SOH\t\DC3\n\
+    \\ENQ\EOT\r\STX\ETX\SOH\DC2\EOT\210\SOH\t\DC3\n\
     \\r\n\
-    \\ENQ\EOT\v\STX\ETX\ETX\DC2\EOT\189\SOH\SYN\ETB\n\
+    \\ENQ\EOT\r\STX\ETX\ETX\DC2\EOT\210\SOH\SYN\ETB\n\
     \\154\EOT\n\
-    \\EOT\EOT\v\STX\EOT\DC2\EOT\199\SOH\STX5\SUB\139\EOT Phase 4 Sprint 4.42: the conformance acknowledgement.\n\
+    \\EOT\EOT\r\STX\EOT\DC2\EOT\220\SOH\STX5\SUB\139\EOT Phase 4 Sprint 4.42: the conformance acknowledgement.\n\
     \\n\
     \ A limit that was set and a limit the running image fits under are different\n\
     \ claims, and only the second is evidence that this execution is bounded. The\n\
@@ -8392,13 +9067,29 @@ packedFileDescriptor
     \ classify.\n\
     \\n\
     \\r\n\
-    \\ENQ\EOT\v\STX\EOT\ACK\DC2\EOT\199\SOH\STX\CAN\n\
+    \\ENQ\EOT\r\STX\EOT\ACK\DC2\EOT\220\SOH\STX\CAN\n\
     \\r\n\
-    \\ENQ\EOT\v\STX\EOT\SOH\DC2\EOT\199\SOH\EM0\n\
+    \\ENQ\EOT\r\STX\EOT\SOH\DC2\EOT\220\SOH\EM0\n\
     \\r\n\
-    \\ENQ\EOT\v\STX\EOT\ETX\DC2\EOT\199\SOH34\n\
+    \\ENQ\EOT\r\STX\EOT\ETX\DC2\EOT\220\SOH34\n\
+    \\f\n\
+    \\EOT\EOT\r\STX\ENQ\DC2\EOT\221\SOH\STX/\n\
+    \\r\n\
+    \\ENQ\EOT\r\STX\ENQ\ACK\DC2\EOT\221\SOH\STX\DC4\n\
+    \\r\n\
+    \\ENQ\EOT\r\STX\ENQ\SOH\DC2\EOT\221\SOH\NAK*\n\
+    \\r\n\
+    \\ENQ\EOT\r\STX\ENQ\ETX\DC2\EOT\221\SOH-.\n\
+    \\f\n\
+    \\EOT\EOT\r\STX\ACK\DC2\EOT\222\SOH\STX)\n\
+    \\r\n\
+    \\ENQ\EOT\r\STX\ACK\ACK\DC2\EOT\222\SOH\STX\NAK\n\
+    \\r\n\
+    \\ENQ\EOT\r\STX\ACK\SOH\DC2\EOT\222\SOH\SYN$\n\
+    \\r\n\
+    \\ENQ\EOT\r\STX\ACK\ETX\DC2\EOT\222\SOH'(\n\
     \\241\ETX\n\
-    \\STX\EOT\f\DC2\ACK\210\SOH\NUL\213\SOH\SOH\SUB\226\ETX Phase 4 Sprint 4.42: the two values the engine read back from inside the\n\
+    \\STX\EOT\SO\DC2\ACK\233\SOH\NUL\236\SOH\SOH\SUB\226\ETX Phase 4 Sprint 4.42: the two values the engine read back from inside the\n\
     \ process the limit binds, and deliberately nothing else.\n\
     \\n\
     \ The resource is not carried. The only consumer is the worker, which already\n\
@@ -8408,244 +9099,244 @@ packedFileDescriptor
     \ two-enumerations defect Sprint 4.38 deleted.\n\
     \\n\
     \\v\n\
-    \\ETX\EOT\f\SOH\DC2\EOT\210\SOH\b\RS\n\
+    \\ETX\EOT\SO\SOH\DC2\EOT\233\SOH\b\RS\n\
     \\f\n\
-    \\EOT\EOT\f\STX\NUL\DC2\EOT\211\SOH\STX\ETB\n\
+    \\EOT\EOT\SO\STX\NUL\DC2\EOT\234\SOH\STX\ETB\n\
     \\r\n\
-    \\ENQ\EOT\f\STX\NUL\ENQ\DC2\EOT\211\SOH\STX\a\n\
+    \\ENQ\EOT\SO\STX\NUL\ENQ\DC2\EOT\234\SOH\STX\a\n\
     \\r\n\
-    \\ENQ\EOT\f\STX\NUL\SOH\DC2\EOT\211\SOH\b\DC2\n\
+    \\ENQ\EOT\SO\STX\NUL\SOH\DC2\EOT\234\SOH\b\DC2\n\
     \\r\n\
-    \\ENQ\EOT\f\STX\NUL\ETX\DC2\EOT\211\SOH\NAK\SYN\n\
+    \\ENQ\EOT\SO\STX\NUL\ETX\DC2\EOT\234\SOH\NAK\SYN\n\
     \\f\n\
-    \\EOT\EOT\f\STX\SOH\DC2\EOT\212\SOH\STX\ETB\n\
+    \\EOT\EOT\SO\STX\SOH\DC2\EOT\235\SOH\STX\ETB\n\
     \\r\n\
-    \\ENQ\EOT\f\STX\SOH\ENQ\DC2\EOT\212\SOH\STX\a\n\
+    \\ENQ\EOT\SO\STX\SOH\ENQ\DC2\EOT\235\SOH\STX\a\n\
     \\r\n\
-    \\ENQ\EOT\f\STX\SOH\SOH\DC2\EOT\212\SOH\b\DC2\n\
+    \\ENQ\EOT\SO\STX\SOH\SOH\DC2\EOT\235\SOH\b\DC2\n\
     \\r\n\
-    \\ENQ\EOT\f\STX\SOH\ETX\DC2\EOT\212\SOH\NAK\SYN\n\
+    \\ENQ\EOT\SO\STX\SOH\ETX\DC2\EOT\235\SOH\NAK\SYN\n\
     \\f\n\
-    \\STX\EOT\r\DC2\ACK\215\SOH\NUL\221\SOH\SOH\n\
+    \\STX\EOT\SI\DC2\ACK\238\SOH\NUL\244\SOH\SOH\n\
     \\v\n\
-    \\ETX\EOT\r\SOH\DC2\EOT\215\SOH\b\NAK\n\
+    \\ETX\EOT\SI\SOH\DC2\EOT\238\SOH\b\NAK\n\
     \\SO\n\
-    \\EOT\EOT\r\b\NUL\DC2\ACK\216\SOH\STX\220\SOH\ETX\n\
+    \\EOT\EOT\SI\b\NUL\DC2\ACK\239\SOH\STX\243\SOH\ETX\n\
     \\r\n\
-    \\ENQ\EOT\r\b\NUL\SOH\DC2\EOT\216\SOH\b\SO\n\
+    \\ENQ\EOT\SI\b\NUL\SOH\DC2\EOT\239\SOH\b\SO\n\
     \\f\n\
-    \\EOT\EOT\r\STX\NUL\DC2\EOT\217\SOH\EOT\GS\n\
+    \\EOT\EOT\SI\STX\NUL\DC2\EOT\240\SOH\EOT\GS\n\
     \\r\n\
-    \\ENQ\EOT\r\STX\NUL\ENQ\DC2\EOT\217\SOH\EOT\n\
+    \\ENQ\EOT\SI\STX\NUL\ENQ\DC2\EOT\240\SOH\EOT\n\
     \\n\
     \\r\n\
-    \\ENQ\EOT\r\STX\NUL\SOH\DC2\EOT\217\SOH\v\CAN\n\
+    \\ENQ\EOT\SI\STX\NUL\SOH\DC2\EOT\240\SOH\v\CAN\n\
     \\r\n\
-    \\ENQ\EOT\r\STX\NUL\ETX\DC2\EOT\217\SOH\ESC\FS\n\
+    \\ENQ\EOT\SI\STX\NUL\ETX\DC2\EOT\240\SOH\ESC\FS\n\
     \\f\n\
-    \\EOT\EOT\r\STX\SOH\DC2\EOT\218\SOH\EOT\SUB\n\
+    \\EOT\EOT\SI\STX\SOH\DC2\EOT\241\SOH\EOT\SUB\n\
     \\r\n\
-    \\ENQ\EOT\r\STX\SOH\ENQ\DC2\EOT\218\SOH\EOT\n\
+    \\ENQ\EOT\SI\STX\SOH\ENQ\DC2\EOT\241\SOH\EOT\n\
     \\n\
     \\r\n\
-    \\ENQ\EOT\r\STX\SOH\SOH\DC2\EOT\218\SOH\v\NAK\n\
+    \\ENQ\EOT\SI\STX\SOH\SOH\DC2\EOT\241\SOH\v\NAK\n\
     \\r\n\
-    \\ENQ\EOT\r\STX\SOH\ETX\DC2\EOT\218\SOH\CAN\EM\n\
+    \\ENQ\EOT\SI\STX\SOH\ETX\DC2\EOT\241\SOH\CAN\EM\n\
     \\f\n\
-    \\EOT\EOT\r\STX\STX\DC2\EOT\219\SOH\EOT'\n\
+    \\EOT\EOT\SI\STX\STX\DC2\EOT\242\SOH\EOT'\n\
     \\r\n\
-    \\ENQ\EOT\r\STX\STX\ACK\DC2\EOT\219\SOH\EOT\DC2\n\
+    \\ENQ\EOT\SI\STX\STX\ACK\DC2\EOT\242\SOH\EOT\DC2\n\
     \\r\n\
-    \\ENQ\EOT\r\STX\STX\SOH\DC2\EOT\219\SOH\DC3\"\n\
+    \\ENQ\EOT\SI\STX\STX\SOH\DC2\EOT\242\SOH\DC3\"\n\
     \\r\n\
-    \\ENQ\EOT\r\STX\STX\ETX\DC2\EOT\219\SOH%&\n\
+    \\ENQ\EOT\SI\STX\STX\ETX\DC2\EOT\242\SOH%&\n\
     \\f\n\
-    \\STX\EOT\SO\DC2\ACK\223\SOH\NUL\232\SOH\SOH\n\
+    \\STX\EOT\DLE\DC2\ACK\246\SOH\NUL\255\SOH\SOH\n\
     \\v\n\
-    \\ETX\EOT\SO\SOH\DC2\EOT\223\SOH\b\SYN\n\
+    \\ETX\EOT\DLE\SOH\DC2\EOT\246\SOH\b\SYN\n\
     \\SO\n\
-    \\EOT\EOT\SO\b\NUL\DC2\ACK\224\SOH\STX\231\SOH\ETX\n\
+    \\EOT\EOT\DLE\b\NUL\DC2\ACK\247\SOH\STX\254\SOH\ETX\n\
     \\r\n\
-    \\ENQ\EOT\SO\b\NUL\SOH\DC2\EOT\224\SOH\b\r\n\
+    \\ENQ\EOT\DLE\b\NUL\SOH\DC2\EOT\247\SOH\b\r\n\
     \\f\n\
-    \\EOT\EOT\SO\STX\NUL\DC2\EOT\225\SOH\EOT=\n\
+    \\EOT\EOT\DLE\STX\NUL\DC2\EOT\248\SOH\EOT=\n\
     \\r\n\
-    \\ENQ\EOT\SO\STX\NUL\ACK\DC2\EOT\225\SOH\EOT\FS\n\
+    \\ENQ\EOT\DLE\STX\NUL\ACK\DC2\EOT\248\SOH\EOT\FS\n\
     \\r\n\
-    \\ENQ\EOT\SO\STX\NUL\SOH\DC2\EOT\225\SOH\GS8\n\
+    \\ENQ\EOT\DLE\STX\NUL\SOH\DC2\EOT\248\SOH\GS8\n\
     \\r\n\
-    \\ENQ\EOT\SO\STX\NUL\ETX\DC2\EOT\225\SOH;<\n\
+    \\ENQ\EOT\DLE\STX\NUL\ETX\DC2\EOT\248\SOH;<\n\
     \\151\STX\n\
-    \\EOT\EOT\SO\STX\SOH\DC2\EOT\230\SOH\EOTB\SUB\136\STX Phase 4 Sprint 4.39: a model whose memory requirement could not be\n\
+    \\EOT\EOT\DLE\STX\SOH\DC2\EOT\253\SOH\EOTB\SUB\136\STX Phase 4 Sprint 4.39: a model whose memory requirement could not be\n\
     \ derived from its own artifact is a distinct terminal outcome from one\n\
     \ whose requirement exceeded a limit. It carries no quantity, because the\n\
     \ quantity is exactly what could not be established.\n\
     \\n\
     \\r\n\
-    \\ENQ\EOT\SO\STX\SOH\ACK\DC2\EOT\230\SOH\EOT\US\n\
+    \\ENQ\EOT\DLE\STX\SOH\ACK\DC2\EOT\253\SOH\EOT\US\n\
     \\r\n\
-    \\ENQ\EOT\SO\STX\SOH\SOH\DC2\EOT\230\SOH =\n\
+    \\ENQ\EOT\DLE\STX\SOH\SOH\DC2\EOT\253\SOH =\n\
     \\r\n\
-    \\ENQ\EOT\SO\STX\SOH\ETX\DC2\EOT\230\SOH@A\n\
+    \\ENQ\EOT\DLE\STX\SOH\ETX\DC2\EOT\253\SOH@A\n\
     \\f\n\
-    \\STX\EOT\SI\DC2\ACK\234\SOH\NUL\238\SOH\SOH\n\
+    \\STX\EOT\DC1\DC2\ACK\129\STX\NUL\133\STX\SOH\n\
     \\v\n\
-    \\ETX\EOT\SI\SOH\DC2\EOT\234\SOH\b#\n\
+    \\ETX\EOT\DC1\SOH\DC2\EOT\129\STX\b#\n\
     \\f\n\
-    \\EOT\EOT\SI\STX\NUL\DC2\EOT\235\SOH\STX\SYN\n\
+    \\EOT\EOT\DC1\STX\NUL\DC2\EOT\130\STX\STX\SYN\n\
     \\r\n\
-    \\ENQ\EOT\SI\STX\NUL\ENQ\DC2\EOT\235\SOH\STX\b\n\
+    \\ENQ\EOT\DC1\STX\NUL\ENQ\DC2\EOT\130\STX\STX\b\n\
     \\r\n\
-    \\ENQ\EOT\SI\STX\NUL\SOH\DC2\EOT\235\SOH\t\DC1\n\
+    \\ENQ\EOT\DC1\STX\NUL\SOH\DC2\EOT\130\STX\t\DC1\n\
     \\r\n\
-    \\ENQ\EOT\SI\STX\NUL\ETX\DC2\EOT\235\SOH\DC4\NAK\n\
+    \\ENQ\EOT\DC1\STX\NUL\ETX\DC2\EOT\130\STX\DC4\NAK\n\
     \\f\n\
-    \\EOT\EOT\SI\STX\SOH\DC2\EOT\236\SOH\STX\ESC\n\
+    \\EOT\EOT\DC1\STX\SOH\DC2\EOT\131\STX\STX\ESC\n\
     \\r\n\
-    \\ENQ\EOT\SI\STX\SOH\ENQ\DC2\EOT\236\SOH\STX\b\n\
+    \\ENQ\EOT\DC1\STX\SOH\ENQ\DC2\EOT\131\STX\STX\b\n\
     \\r\n\
-    \\ENQ\EOT\SI\STX\SOH\SOH\DC2\EOT\236\SOH\t\SYN\n\
+    \\ENQ\EOT\DC1\STX\SOH\SOH\DC2\EOT\131\STX\t\SYN\n\
     \\r\n\
-    \\ENQ\EOT\SI\STX\SOH\ETX\DC2\EOT\236\SOH\EM\SUB\n\
+    \\ENQ\EOT\DC1\STX\SOH\ETX\DC2\EOT\131\STX\EM\SUB\n\
     \\f\n\
-    \\EOT\EOT\SI\STX\STX\DC2\EOT\237\SOH\STX\DC4\n\
+    \\EOT\EOT\DC1\STX\STX\DC2\EOT\132\STX\STX\DC4\n\
     \\r\n\
-    \\ENQ\EOT\SI\STX\STX\ENQ\DC2\EOT\237\SOH\STX\b\n\
+    \\ENQ\EOT\DC1\STX\STX\ENQ\DC2\EOT\132\STX\STX\b\n\
     \\r\n\
-    \\ENQ\EOT\SI\STX\STX\SOH\DC2\EOT\237\SOH\t\SI\n\
+    \\ENQ\EOT\DC1\STX\STX\SOH\DC2\EOT\132\STX\t\SI\n\
     \\r\n\
-    \\ENQ\EOT\SI\STX\STX\ETX\DC2\EOT\237\SOH\DC2\DC3\n\
+    \\ENQ\EOT\DC1\STX\STX\ETX\DC2\EOT\132\STX\DC2\DC3\n\
     \\f\n\
-    \\STX\EOT\DLE\DC2\ACK\240\SOH\NUL\246\SOH\SOH\n\
+    \\STX\EOT\DC2\DC2\ACK\135\STX\NUL\141\STX\SOH\n\
     \\v\n\
-    \\ETX\EOT\DLE\SOH\DC2\EOT\240\SOH\b \n\
+    \\ETX\EOT\DC2\SOH\DC2\EOT\135\STX\b \n\
     \\f\n\
-    \\EOT\EOT\DLE\STX\NUL\DC2\EOT\241\SOH\STX\SYN\n\
+    \\EOT\EOT\DC2\STX\NUL\DC2\EOT\136\STX\STX\SYN\n\
     \\r\n\
-    \\ENQ\EOT\DLE\STX\NUL\ENQ\DC2\EOT\241\SOH\STX\b\n\
+    \\ENQ\EOT\DC2\STX\NUL\ENQ\DC2\EOT\136\STX\STX\b\n\
     \\r\n\
-    \\ENQ\EOT\DLE\STX\NUL\SOH\DC2\EOT\241\SOH\t\DC1\n\
+    \\ENQ\EOT\DC2\STX\NUL\SOH\DC2\EOT\136\STX\t\DC1\n\
     \\r\n\
-    \\ENQ\EOT\DLE\STX\NUL\ETX\DC2\EOT\241\SOH\DC4\NAK\n\
+    \\ENQ\EOT\DC2\STX\NUL\ETX\DC2\EOT\136\STX\DC4\NAK\n\
     \\f\n\
-    \\EOT\EOT\DLE\STX\SOH\DC2\EOT\242\SOH\STX\EM\n\
+    \\EOT\EOT\DC2\STX\SOH\DC2\EOT\137\STX\STX\EM\n\
     \\r\n\
-    \\ENQ\EOT\DLE\STX\SOH\ENQ\DC2\EOT\242\SOH\STX\a\n\
+    \\ENQ\EOT\DC2\STX\SOH\ENQ\DC2\EOT\137\STX\STX\a\n\
     \\r\n\
-    \\ENQ\EOT\DLE\STX\SOH\SOH\DC2\EOT\242\SOH\b\DC4\n\
+    \\ENQ\EOT\DC2\STX\SOH\SOH\DC2\EOT\137\STX\b\DC4\n\
     \\r\n\
-    \\ENQ\EOT\DLE\STX\SOH\ETX\DC2\EOT\242\SOH\ETB\CAN\n\
+    \\ENQ\EOT\DC2\STX\SOH\ETX\DC2\EOT\137\STX\ETB\CAN\n\
     \\f\n\
-    \\EOT\EOT\DLE\STX\STX\DC2\EOT\243\SOH\STX\SUB\n\
+    \\EOT\EOT\DC2\STX\STX\DC2\EOT\138\STX\STX\SUB\n\
     \\r\n\
-    \\ENQ\EOT\DLE\STX\STX\ENQ\DC2\EOT\243\SOH\STX\a\n\
+    \\ENQ\EOT\DC2\STX\STX\ENQ\DC2\EOT\138\STX\STX\a\n\
     \\r\n\
-    \\ENQ\EOT\DLE\STX\STX\SOH\DC2\EOT\243\SOH\b\NAK\n\
+    \\ENQ\EOT\DC2\STX\STX\SOH\DC2\EOT\138\STX\b\NAK\n\
     \\r\n\
-    \\ENQ\EOT\DLE\STX\STX\ETX\DC2\EOT\243\SOH\CAN\EM\n\
+    \\ENQ\EOT\DC2\STX\STX\ETX\DC2\EOT\138\STX\CAN\EM\n\
     \\f\n\
-    \\EOT\EOT\DLE\STX\ETX\DC2\EOT\244\SOH\STX\SYN\n\
+    \\EOT\EOT\DC2\STX\ETX\DC2\EOT\139\STX\STX\SYN\n\
     \\r\n\
-    \\ENQ\EOT\DLE\STX\ETX\ENQ\DC2\EOT\244\SOH\STX\b\n\
+    \\ENQ\EOT\DC2\STX\ETX\ENQ\DC2\EOT\139\STX\STX\b\n\
     \\r\n\
-    \\ENQ\EOT\DLE\STX\ETX\SOH\DC2\EOT\244\SOH\t\DC1\n\
+    \\ENQ\EOT\DC2\STX\ETX\SOH\DC2\EOT\139\STX\t\DC1\n\
     \\r\n\
-    \\ENQ\EOT\DLE\STX\ETX\ETX\DC2\EOT\244\SOH\DC4\NAK\n\
+    \\ENQ\EOT\DC2\STX\ETX\ETX\DC2\EOT\139\STX\DC4\NAK\n\
     \\f\n\
-    \\EOT\EOT\DLE\STX\EOT\DC2\EOT\245\SOH\STX\DC4\n\
+    \\EOT\EOT\DC2\STX\EOT\DC2\EOT\140\STX\STX\DC4\n\
     \\r\n\
-    \\ENQ\EOT\DLE\STX\EOT\ENQ\DC2\EOT\245\SOH\STX\b\n\
+    \\ENQ\EOT\DC2\STX\EOT\ENQ\DC2\EOT\140\STX\STX\b\n\
     \\r\n\
-    \\ENQ\EOT\DLE\STX\EOT\SOH\DC2\EOT\245\SOH\t\SI\n\
+    \\ENQ\EOT\DC2\STX\EOT\SOH\DC2\EOT\140\STX\t\SI\n\
     \\r\n\
-    \\ENQ\EOT\DLE\STX\EOT\ETX\DC2\EOT\245\SOH\DC2\DC3\n\
+    \\ENQ\EOT\DC2\STX\EOT\ETX\DC2\EOT\140\STX\DC2\DC3\n\
     \\f\n\
-    \\STX\EOT\DC1\DC2\ACK\248\SOH\NUL\147\STX\SOH\n\
+    \\STX\EOT\DC3\DC2\ACK\143\STX\NUL\170\STX\SOH\n\
     \\v\n\
-    \\ETX\EOT\DC1\SOH\DC2\EOT\248\SOH\b\ETB\n\
+    \\ETX\EOT\DC3\SOH\DC2\EOT\143\STX\b\ETB\n\
     \\f\n\
-    \\EOT\EOT\DC1\STX\NUL\DC2\EOT\249\SOH\STX\CAN\n\
+    \\EOT\EOT\DC3\STX\NUL\DC2\EOT\144\STX\STX\CAN\n\
     \\r\n\
-    \\ENQ\EOT\DC1\STX\NUL\ENQ\DC2\EOT\249\SOH\STX\b\n\
+    \\ENQ\EOT\DC3\STX\NUL\ENQ\DC2\EOT\144\STX\STX\b\n\
     \\r\n\
-    \\ENQ\EOT\DC1\STX\NUL\SOH\DC2\EOT\249\SOH\t\DC3\n\
+    \\ENQ\EOT\DC3\STX\NUL\SOH\DC2\EOT\144\STX\t\DC3\n\
     \\r\n\
-    \\ENQ\EOT\DC1\STX\NUL\ETX\DC2\EOT\249\SOH\SYN\ETB\n\
+    \\ENQ\EOT\DC3\STX\NUL\ETX\DC2\EOT\144\STX\SYN\ETB\n\
     \\f\n\
-    \\EOT\EOT\DC1\STX\SOH\DC2\EOT\250\SOH\STX\GS\n\
+    \\EOT\EOT\DC3\STX\SOH\DC2\EOT\145\STX\STX\GS\n\
     \\r\n\
-    \\ENQ\EOT\DC1\STX\SOH\ENQ\DC2\EOT\250\SOH\STX\b\n\
+    \\ENQ\EOT\DC3\STX\SOH\ENQ\DC2\EOT\145\STX\STX\b\n\
     \\r\n\
-    \\ENQ\EOT\DC1\STX\SOH\SOH\DC2\EOT\250\SOH\t\CAN\n\
+    \\ENQ\EOT\DC3\STX\SOH\SOH\DC2\EOT\145\STX\t\CAN\n\
     \\r\n\
-    \\ENQ\EOT\DC1\STX\SOH\ETX\DC2\EOT\250\SOH\ESC\FS\n\
+    \\ENQ\EOT\DC3\STX\SOH\ETX\DC2\EOT\145\STX\ESC\FS\n\
     \\f\n\
-    \\EOT\EOT\DC1\STX\STX\DC2\EOT\251\SOH\STX\ESC\n\
+    \\EOT\EOT\DC3\STX\STX\DC2\EOT\146\STX\STX\ESC\n\
     \\r\n\
-    \\ENQ\EOT\DC1\STX\STX\ENQ\DC2\EOT\251\SOH\STX\b\n\
+    \\ENQ\EOT\DC3\STX\STX\ENQ\DC2\EOT\146\STX\STX\b\n\
     \\r\n\
-    \\ENQ\EOT\DC1\STX\STX\SOH\DC2\EOT\251\SOH\t\SYN\n\
+    \\ENQ\EOT\DC3\STX\STX\SOH\DC2\EOT\146\STX\t\SYN\n\
     \\r\n\
-    \\ENQ\EOT\DC1\STX\STX\ETX\DC2\EOT\251\SOH\EM\SUB\n\
+    \\ENQ\EOT\DC3\STX\STX\ETX\DC2\EOT\146\STX\EM\SUB\n\
     \\f\n\
-    \\EOT\EOT\DC1\STX\ETX\DC2\EOT\252\SOH\STX\SUB\n\
+    \\EOT\EOT\DC3\STX\ETX\DC2\EOT\147\STX\STX\SUB\n\
     \\r\n\
-    \\ENQ\EOT\DC1\STX\ETX\ENQ\DC2\EOT\252\SOH\STX\b\n\
+    \\ENQ\EOT\DC3\STX\ETX\ENQ\DC2\EOT\147\STX\STX\b\n\
     \\r\n\
-    \\ENQ\EOT\DC1\STX\ETX\SOH\DC2\EOT\252\SOH\t\NAK\n\
+    \\ENQ\EOT\DC3\STX\ETX\SOH\DC2\EOT\147\STX\t\NAK\n\
     \\r\n\
-    \\ENQ\EOT\DC1\STX\ETX\ETX\DC2\EOT\252\SOH\CAN\EM\n\
+    \\ENQ\EOT\DC3\STX\ETX\ETX\DC2\EOT\147\STX\CAN\EM\n\
     \\f\n\
-    \\EOT\EOT\DC1\STX\EOT\DC2\EOT\253\SOH\STX\GS\n\
+    \\EOT\EOT\DC3\STX\EOT\DC2\EOT\148\STX\STX\GS\n\
     \\r\n\
-    \\ENQ\EOT\DC1\STX\EOT\ENQ\DC2\EOT\253\SOH\STX\b\n\
+    \\ENQ\EOT\DC3\STX\EOT\ENQ\DC2\EOT\148\STX\STX\b\n\
     \\r\n\
-    \\ENQ\EOT\DC1\STX\EOT\SOH\DC2\EOT\253\SOH\t\CAN\n\
+    \\ENQ\EOT\DC3\STX\EOT\SOH\DC2\EOT\148\STX\t\CAN\n\
     \\r\n\
-    \\ENQ\EOT\DC1\STX\EOT\ETX\DC2\EOT\253\SOH\ESC\FS\n\
+    \\ENQ\EOT\DC3\STX\EOT\ETX\DC2\EOT\148\STX\ESC\FS\n\
     \\246\SOH\n\
-    \\EOT\EOT\DC1\STX\ENQ\DC2\EOT\130\STX\STX\DC4\SUB\231\SOH Supported status values: \"Completed\", \"Failed\", \"Cancelled\" (Phase 7\n\
+    \\EOT\EOT\DC3\STX\ENQ\DC2\EOT\153\STX\STX\DC4\SUB\231\SOH Supported status values: \"Completed\", \"Failed\", \"Cancelled\" (Phase 7\n\
     \ Sprint 7.8 adds Cancelled). Engine emits Cancelled when the bridge\n\
     \ observes a ConversationCancelEvent in the conversation log before the\n\
     \ inference completes.\n\
     \\n\
     \\r\n\
-    \\ENQ\EOT\DC1\STX\ENQ\ENQ\DC2\EOT\130\STX\STX\b\n\
+    \\ENQ\EOT\DC3\STX\ENQ\ENQ\DC2\EOT\153\STX\STX\b\n\
     \\r\n\
-    \\ENQ\EOT\DC1\STX\ENQ\SOH\DC2\EOT\130\STX\t\SI\n\
+    \\ENQ\EOT\DC3\STX\ENQ\SOH\DC2\EOT\153\STX\t\SI\n\
     \\r\n\
-    \\ENQ\EOT\DC1\STX\ENQ\ETX\DC2\EOT\130\STX\DC2\DC3\n\
+    \\ENQ\EOT\DC3\STX\ENQ\ETX\DC2\EOT\153\STX\DC2\DC3\n\
     \\f\n\
-    \\EOT\EOT\DC1\STX\ACK\DC2\EOT\131\STX\STX\FS\n\
+    \\EOT\EOT\DC3\STX\ACK\DC2\EOT\154\STX\STX\FS\n\
     \\r\n\
-    \\ENQ\EOT\DC1\STX\ACK\ACK\DC2\EOT\131\STX\STX\SI\n\
+    \\ENQ\EOT\DC3\STX\ACK\ACK\DC2\EOT\154\STX\STX\SI\n\
     \\r\n\
-    \\ENQ\EOT\DC1\STX\ACK\SOH\DC2\EOT\131\STX\DLE\ETB\n\
+    \\ENQ\EOT\DC3\STX\ACK\SOH\DC2\EOT\154\STX\DLE\ETB\n\
     \\r\n\
-    \\ENQ\EOT\DC1\STX\ACK\ETX\DC2\EOT\131\STX\SUB\ESC\n\
+    \\ENQ\EOT\DC3\STX\ACK\ETX\DC2\EOT\154\STX\SUB\ESC\n\
     \\f\n\
-    \\EOT\EOT\DC1\STX\a\DC2\EOT\132\STX\STX\CAN\n\
+    \\EOT\EOT\DC3\STX\a\DC2\EOT\155\STX\STX\CAN\n\
     \\r\n\
-    \\ENQ\EOT\DC1\STX\a\ENQ\DC2\EOT\132\STX\STX\b\n\
+    \\ENQ\EOT\DC3\STX\a\ENQ\DC2\EOT\155\STX\STX\b\n\
     \\r\n\
-    \\ENQ\EOT\DC1\STX\a\SOH\DC2\EOT\132\STX\t\DC3\n\
+    \\ENQ\EOT\DC3\STX\a\SOH\DC2\EOT\155\STX\t\DC3\n\
     \\r\n\
-    \\ENQ\EOT\DC1\STX\a\ETX\DC2\EOT\132\STX\SYN\ETB\n\
+    \\ENQ\EOT\DC3\STX\a\ETX\DC2\EOT\155\STX\SYN\ETB\n\
     \\186\STX\n\
-    \\EOT\EOT\DC1\STX\b\DC2\EOT\138\STX\STX\CAN\SUB\171\STX Phase 7 Sprint 7.8: causal reference back to the user prompt message id\n\
+    \\EOT\EOT\DC3\STX\b\DC2\EOT\161\STX\STX\CAN\SUB\171\STX Phase 7 Sprint 7.8: causal reference back to the user prompt message id\n\
     \ that this result resolves. Used by the result-bridge to write a\n\
     \ ConversationInferenceResultEvent back to the per-context conversation\n\
     \ topic; producer-side dedup on the inference.result.<mode> topic is keyed\n\
     \ by this value.\n\
     \\n\
     \\r\n\
-    \\ENQ\EOT\DC1\STX\b\ENQ\DC2\EOT\138\STX\STX\b\n\
+    \\ENQ\EOT\DC3\STX\b\ENQ\DC2\EOT\161\STX\STX\b\n\
     \\r\n\
-    \\ENQ\EOT\DC1\STX\b\SOH\DC2\EOT\138\STX\t\DC3\n\
+    \\ENQ\EOT\DC3\STX\b\SOH\DC2\EOT\161\STX\t\DC3\n\
     \\r\n\
-    \\ENQ\EOT\DC1\STX\b\ETX\DC2\EOT\138\STX\SYN\ETB\n\
+    \\ENQ\EOT\DC3\STX\b\ETX\DC2\EOT\161\STX\SYN\ETB\n\
     \\252\STX\n\
-    \\EOT\EOT\DC1\STX\t\DC2\EOT\145\STX\STX\SYN\SUB\237\STX Phase 7 Sprint 7.8: per-context routing for the result-bridge. The\n\
+    \\EOT\EOT\DC3\STX\t\DC2\EOT\168\STX\STX\SYN\SUB\237\STX Phase 7 Sprint 7.8: per-context routing for the result-bridge. The\n\
     \ bridge consumes inference.result.<mode> with a Failover subscription\n\
     \ and writes a ConversationInferenceResultEvent to the per-context\n\
     \ conversation topic; user_id + context_id are the fields the bridge\n\
@@ -8653,40 +9344,40 @@ packedFileDescriptor
     \ separate request-id cache.\n\
     \\n\
     \\r\n\
-    \\ENQ\EOT\DC1\STX\t\ENQ\DC2\EOT\145\STX\STX\b\n\
+    \\ENQ\EOT\DC3\STX\t\ENQ\DC2\EOT\168\STX\STX\b\n\
     \\r\n\
-    \\ENQ\EOT\DC1\STX\t\SOH\DC2\EOT\145\STX\t\DLE\n\
+    \\ENQ\EOT\DC3\STX\t\SOH\DC2\EOT\168\STX\t\DLE\n\
     \\r\n\
-    \\ENQ\EOT\DC1\STX\t\ETX\DC2\EOT\145\STX\DC3\NAK\n\
+    \\ENQ\EOT\DC3\STX\t\ETX\DC2\EOT\168\STX\DC3\NAK\n\
     \\f\n\
-    \\EOT\EOT\DC1\STX\n\
-    \\DC2\EOT\146\STX\STX\EM\n\
+    \\EOT\EOT\DC3\STX\n\
+    \\DC2\EOT\169\STX\STX\EM\n\
     \\r\n\
-    \\ENQ\EOT\DC1\STX\n\
-    \\ENQ\DC2\EOT\146\STX\STX\b\n\
+    \\ENQ\EOT\DC3\STX\n\
+    \\ENQ\DC2\EOT\169\STX\STX\b\n\
     \\r\n\
-    \\ENQ\EOT\DC1\STX\n\
-    \\SOH\DC2\EOT\146\STX\t\DC3\n\
+    \\ENQ\EOT\DC3\STX\n\
+    \\SOH\DC2\EOT\169\STX\t\DC3\n\
     \\r\n\
-    \\ENQ\EOT\DC1\STX\n\
-    \\ETX\DC2\EOT\146\STX\SYN\CAN\n\
+    \\ENQ\EOT\DC3\STX\n\
+    \\ETX\DC2\EOT\169\STX\SYN\CAN\n\
     \\f\n\
-    \\STX\EOT\DC2\DC2\ACK\149\STX\NUL\152\STX\SOH\n\
+    \\STX\EOT\DC4\DC2\ACK\172\STX\NUL\175\STX\SOH\n\
     \\v\n\
-    \\ETX\EOT\DC2\SOH\DC2\EOT\149\STX\b\NAK\n\
+    \\ETX\EOT\DC4\SOH\DC2\EOT\172\STX\b\NAK\n\
     \\f\n\
-    \\EOT\EOT\DC2\STX\NUL\DC2\EOT\150\STX\STX\CAN\n\
+    \\EOT\EOT\DC4\STX\NUL\DC2\EOT\173\STX\STX\CAN\n\
     \\r\n\
-    \\ENQ\EOT\DC2\STX\NUL\ENQ\DC2\EOT\150\STX\STX\b\n\
+    \\ENQ\EOT\DC4\STX\NUL\ENQ\DC2\EOT\173\STX\STX\b\n\
     \\r\n\
-    \\ENQ\EOT\DC2\STX\NUL\SOH\DC2\EOT\150\STX\t\DC3\n\
+    \\ENQ\EOT\DC4\STX\NUL\SOH\DC2\EOT\173\STX\t\DC3\n\
     \\r\n\
-    \\ENQ\EOT\DC2\STX\NUL\ETX\DC2\EOT\150\STX\SYN\ETB\n\
+    \\ENQ\EOT\DC4\STX\NUL\ETX\DC2\EOT\173\STX\SYN\ETB\n\
     \\f\n\
-    \\EOT\EOT\DC2\STX\SOH\DC2\EOT\151\STX\STX\NAK\n\
+    \\EOT\EOT\DC4\STX\SOH\DC2\EOT\174\STX\STX\NAK\n\
     \\r\n\
-    \\ENQ\EOT\DC2\STX\SOH\ENQ\DC2\EOT\151\STX\STX\b\n\
+    \\ENQ\EOT\DC4\STX\SOH\ENQ\DC2\EOT\174\STX\STX\b\n\
     \\r\n\
-    \\ENQ\EOT\DC2\STX\SOH\SOH\DC2\EOT\151\STX\t\DLE\n\
+    \\ENQ\EOT\DC4\STX\SOH\SOH\DC2\EOT\174\STX\t\DLE\n\
     \\r\n\
-    \\ENQ\EOT\DC2\STX\SOH\ETX\DC2\EOT\151\STX\DC3\DC4b\ACKproto3"
+    \\ENQ\EOT\DC4\STX\SOH\ETX\DC2\EOT\174\STX\DC3\DC4b\ACKproto3"

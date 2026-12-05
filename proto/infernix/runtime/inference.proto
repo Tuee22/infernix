@@ -135,6 +135,8 @@ message WorkerRequest {
   // with no reusable KV state always receives "replay"; it never receives a
   // reuse it cannot honour.
   string kv_cache_disposition = 25;
+  // Present for CPU adapters, after the executing machine resolves admission.
+  WorkerCpuExecution cpu_execution = 26;
 }
 
 // Phase 7 Sprint 7.31: one turn of the reconstructed conversation prefix.
@@ -177,6 +179,25 @@ message ModelExecutionShape {
   bool stream_weights_to_device = 5;
 }
 
+enum WorkerWeightPrecision {
+  WORKER_WEIGHT_PRECISION_UNSPECIFIED = 0;
+  WORKER_WEIGHT_PRECISION_FLOAT32 = 1;
+  WORKER_WEIGHT_PRECISION_FLOAT16 = 2;
+  WORKER_WEIGHT_PRECISION_BFLOAT16 = 3;
+}
+
+message WorkerCpuExecution {
+  WorkerWeightPrecision weight_precision = 1;
+  uint32 intra_op_threads = 2;
+}
+
+// Measurements use a monotonic clock in the executing engine and count model
+// positions, including the verified replay prefix fed to the model.
+message WorkerExecutionCost {
+  uint64 positions = 1;
+  uint64 elapsed_nanoseconds = 2;
+}
+
 message WorkerResponse {
   string output_text = 1;
   string error_code = 2;
@@ -198,6 +219,8 @@ message WorkerResponse {
   // machine, a second deadline, and a partial-exchange state neither side can
   // classify.
   CeilingAcknowledgement ceiling_acknowledgement = 5;
+  WorkerCpuExecution applied_cpu_execution = 6;
+  WorkerExecutionCost execution_cost = 7;
 }
 
 // Phase 4 Sprint 4.42: the two values the engine read back from inside the

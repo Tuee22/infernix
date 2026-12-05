@@ -3,7 +3,7 @@
 -- Non-executing, bounded reader for the protocol-2 checkpoint metadata. This
 -- module describes persistent tensor storages; it never imports or calls a
 -- pickle GLOBAL or REDUCE target.
-module Infernix.Models.TorchPickle (readTorchStorages) where
+module Infernix.Models.TorchPickle (TorchStorage (..), readTorchStorages) where
 
 import Control.Monad (unless, when)
 import Data.Bits (shiftL)
@@ -21,11 +21,14 @@ import Data.Word (Word8)
 data Value = Marker | Unknown | StringValue !Text | NumberValue !Integer | GlobalValue !Text !Text | TupleValue ![Value]
   deriving (Eq, Show)
 
+data TorchStorage = TorchStorage {torchStorageType :: Text, torchStorageBytes :: Integer}
+  deriving (Eq, Show)
+
 data Scan = Scan
   { scanOffset :: !Int,
     scanStack :: ![Value],
     scanMemo :: !(Map Int Value),
-    scanStorages :: !(Map Text Integer),
+    scanStorages :: !(Map Text TorchStorage),
     scanSteps :: !Int
   }
 
@@ -33,7 +36,7 @@ data Scan = Scan
 -- memo, string and storage limits prevent compact opcodes from expanding that
 -- budget into an unbounded in-memory interpreter state. Each opcode pushes at
 -- most one stack value, so the step limit also bounds stack depth.
-readTorchStorages :: ByteString -> Either Text (Map Text Integer)
+readTorchStorages :: ByteString -> Either Text (Map Text TorchStorage)
 readTorchStorages bytes
   | BS.length bytes > 1048576 = Left "pickle metadata exceeds the bounded checkpoint metadata budget"
   | BS.take 2 bytes /= BS.pack [0x80, 2] = Left "checkpoint pickle is not protocol 2"
@@ -184,11 +187,12 @@ persistentId state = case scanStack state of
     unless (not (Text.null key) && Text.all isDigit key && count >= 0) $
       Left "invalid checkpoint storage identity"
     let size = count * width
+        storage = TorchStorage storageType size
     when (size > 18446744073709551615 || Map.size (scanStorages state) >= 65535) $
       Left "checkpoint storage exceeds its bound"
     case Map.lookup key (scanStorages state) of
-      Just previous | previous /= size -> Left "conflicting checkpoint storage declaration"
-      _ -> pure state {scanStack = Unknown : rest, scanStorages = Map.insert key size (scanStorages state)}
+      Just previous | previous /= storage -> Left "conflicting checkpoint storage declaration"
+      _ -> pure state {scanStack = Unknown : rest, scanStorages = Map.insert key storage (scanStorages state)}
   _ -> Left "unsupported checkpoint pickle persistent identity"
 
 allowedGlobals :: [(Text, Text)]
@@ -205,4 +209,4 @@ allowedReductions =
   ]
 
 storageWidths :: Map Text Integer
-storageWidths = Map.fromList [("HalfStorage", 2), ("FloatStorage", 4), ("DoubleStorage", 8), ("LongStorage", 8), ("IntStorage", 4), ("ShortStorage", 2), ("CharStorage", 1), ("ByteStorage", 1), ("BoolStorage", 1)]
+storageWidths = Map.fromList [("HalfStorage", 2), ("BFloat16Storage", 2), ("FloatStorage", 4), ("DoubleStorage", 8), ("LongStorage", 8), ("IntStorage", 4), ("ShortStorage", 2), ("CharStorage", 1), ("ByteStorage", 1), ("BoolStorage", 1)]

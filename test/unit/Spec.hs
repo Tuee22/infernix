@@ -290,7 +290,9 @@ import Infernix.Models.Artifact
     readArtifactHeader,
     readTorchArtifactEdges,
   )
+import Infernix.Models.Artifact qualified as CpuArtifact
 import Infernix.Models.Requirement (keyValueCacheBytes, modelRequirementBytesToMib)
+import Infernix.Models.Requirement qualified as Requirement
 import Infernix.Models.TorchPickle (readTorchStorages)
 import Infernix.Objects.Layout qualified as ObjLayout
 import Infernix.Objects.Presigned qualified as ObjPresigned
@@ -329,6 +331,7 @@ import Infernix.Runtime.Daemon
   ( runProductionDaemon,
   )
 import Infernix.Runtime.Enforcer qualified as Enforcer
+import Infernix.Runtime.Enforcer.Internal qualified as Cpu
 import Infernix.Runtime.Enforcer.Internal qualified as EnforcerInternal
 import Infernix.Runtime.Enforcer.Properties qualified as EnforcerProperties
 import Infernix.Runtime.KVCache qualified as KVCache
@@ -385,6 +388,7 @@ import Infernix.Runtime.Worker
     cgroupObservationWorkerFailure,
     ensureContainedCacheDirectories,
     ensureNativeRunnerContractCacheReady,
+    llamaExecutionCost,
     loadWorkerModelCacheConfig,
     nativeArtifactMarkerPathsForTest,
     nativeModelCacheObjectKeys,
@@ -3691,6 +3695,59 @@ runInitializationContextAssertions = do
       (isLeft (ProjectInit.initializationHostConfig platform root marker))
       "initialization refuses an unsupported host or missing Linux workspace handoff"
 
+runCpuExecutionAssertions :: IO ()
+runCpuExecutionAssertions = do
+  let nativeHalf = CpuFeatures True False
+      nativeBrain = CpuFeatures False True
+      software = CpuFeatures False False
+  assert
+    (Cpu.parseLinuxCpuFeatures "Features: asimdhp bf16\nFeatures: asimdhp\n" == Right nativeHalf)
+    "only arithmetic present on every observed Linux processor is retained"
+  assert
+    (Cpu.parseLinuxCpuFeatures "flags: f16c avx512_bf16" == Right nativeBrain)
+    "conversion-only FP16 instructions do not establish native FP16 arithmetic"
+  assert
+    (Cpu.parseDarwinCpuExecution "4\n1\n0\n" == Right (CpuExecution nativeHalf 4))
+    "Darwin binds CPU execution to its observed performance cores and precision support"
+  assert (Cpu.parseCpuSetSize "0-3,8" == Right 5) "Linux counts disjoint CPU affinity ranges"
+  assert (isLeft (Cpu.parseCpuSetSize "0-3,3-5")) "overlapping CPU ranges are refused"
+  forM_ [("200000 100000", 2), ("125000 100000", 2), ("max 100000", 8)] $ \(input, expectedThreads) ->
+    assert ((Cpu.parseCpuQuota input >>= Cpu.cpuThreadsForQuota 8) == Right expectedThreads) "the observed quota supplies the rounded-up CPU thread limit"
+  assert (isLeft (Cpu.parseCpuQuota "100000 0")) "a zero cgroup period refuses CPU admission"
+  model <- maybe (fail "CPU inference model is missing") pure (findModel LinuxCpu "llm-smollm2-safetensors")
+  let tensorBytes = 1048576
+      projection target features = do
+        let tensor = CpuArtifact.ArtifactTensor "model.weight" [tensorBytes `div` 2] tensorBytes 0 (Just target)
+            header = CpuArtifact.ArtifactHeader [tensor] tensorBytes tensorBytes 40 "fixture" tensorBytes
+        either (fail . Text.unpack) pure (Requirement.deriveModelRequirementFromHeaderWithCpu (Just (CpuExecution features 2)) (model {modelGeometry = Nothing}) header)
+      checkProjection stored features precision multiplier = do
+        observation <- projection stored features
+        assert
+          (executionCpuParameters (Requirement.derivedExecutionShape observation) == Just (CpuExecutionParameters precision 2))
+          "the admitted descriptor records the selected precision and thread limit"
+        assert (Requirement.derivedWeightBytes observation == multiplier * tensorBytes) "the weight memory claim follows the load precision"
+  checkProjection CpuFloat16 nativeHalf CpuFloat16 1
+  checkProjection CpuBFloat16 nativeBrain CpuBFloat16 1
+  checkProjection CpuBFloat16 nativeHalf CpuFloat32 2
+  checkProjection CpuFloat16 software CpuFloat32 2
+  assert
+    (Validation.deriveEngineCalibration (Validation.EngineCostSample 10 150) (Validation.EngineCostSample 20 200) == Right (Validation.EngineCalibration 100 5))
+    "engine-side positions and timings derive fixed and per-position costs"
+  assert
+    (isLeft (Validation.deriveEngineCalibration (Validation.EngineCostSample 10 150) (Validation.EngineCostSample 10 200)))
+    "equal position counts cannot calibrate engine cost"
+  let timingLine source = source <> ":       total time =   123.45 ms /    80 tokens\n"
+      completedTiming = timingLine "common_perf_print"
+  forM_ [completedTiming, "0.10.298.918 I " <> completedTiming, "I " <> completedTiming, timingLine "llama_perf_context_print"] $ \output -> do
+    evidence <- maybe (fail "llama.cpp omitted a concrete timing sample") pure (llamaExecutionCost output)
+    assert
+      (Lens.view (field @"positions") evidence == 80 && Lens.view (field @"elapsedNanoseconds") evidence == 123450000)
+      "the runner's timing line reports the actual position count and duration"
+  assert (isNothing (llamaExecutionCost (completedTiming <> completedTiming))) "multiple runner timings cannot identify one execution"
+  assert (isNothing (llamaExecutionCost ("unrelated I " <> completedTiming))) "a malformed log timestamp cannot attest an engine execution"
+  assert (isNothing (llamaExecutionCost (timingLine "another_command"))) "unrelated timing labels cannot attest an engine execution"
+  assert (isNothing (llamaExecutionCost "common_perf_print: total time = 123.45 ms / -1 tokens")) "negative position counts cannot attest engine cost"
+
 runValidationEvidenceAssertions :: FilePath -> IO ()
 runValidationEvidenceAssertions unitRoot = do
   completed <- IORef.newIORef ([] :: [Validation.CheckOutcome])
@@ -3739,7 +3796,10 @@ runValidationEvidenceAssertions unitRoot = do
       receipt = root </> "receipt"
       scope = Validation.UnitScope
       checks = Validation.requiredChecks scope
+      inventory = [(check, Validation.checkOwner check) | check <- checks]
       outcomes = [(check, Validation.ExecutedPass) | check <- checks]
+      execution (check, outcome) = Validation.CheckExecution check (Validation.checkOwner check) outcome 1
+      executions = map execution outcomes
       verification = Validation.VerificationContext (replicate 64 'b') (Just ("sha256:" <> replicate 64 'a')) (replicate 40 'c') "/fixture-checkout" "x86_64" "linux" "linux-cpu" []
   removeTestPathIfPresent root
   createDirectoryIfMissing True (source </> "src")
@@ -3791,16 +3851,17 @@ runValidationEvidenceAssertions unitRoot = do
       writeFile (receipt </> show check </> name) "fixture output"
       pure (name, Text.unpack (TextEncoding.decodeUtf8 (Base16.encode (SHA256.hash "fixture output"))))
     let name = show check <> ".json"
-        payload = Aeson.encode (Aeson.object ["check" Aeson..= check, "outcome" Aeson..= Validation.ExecutedPass, "configuration" Aeson..= ([] :: [(String, String)]), "logs" Aeson..= logs, "childReceiptDigest" Aeson..= (Nothing :: Maybe String)])
+        payload = Aeson.encode (Aeson.object ["execution" Aeson..= execution (check, Validation.ExecutedPass), "configuration" Aeson..= ([] :: [(String, String)]), "logs" Aeson..= logs, "childReceiptDigest" Aeson..= (Nothing :: Maybe String)])
     LazyChar8.writeFile (receipt </> name) payload
     pure (name, Text.unpack (TextEncoding.decodeUtf8 (Base16.encode (SHA256.hashlazy payload))))
   let writeReceipt = writeReceiptWithTerminal Validation.ExecutedPass True
-      writeReceiptWithTerminal terminal passed sourceIdentity inventory recordedOutcomes =
+      writeReceiptWithTerminal = writeReceiptWithSettlement True
+      writeReceiptWithSettlement settled terminal passed sourceIdentity recordedInventory recordedOutcomes =
         LazyChar8.writeFile
           (receipt </> "receipt.json")
           ( Aeson.encode
               ( Aeson.object
-                  [ "version" Aeson..= (1 :: Int),
+                  [ "version" Aeson..= (2 :: Int),
                     "scope" Aeson..= scope,
                     "sourceInventory" Aeson..= sourceIdentity,
                     "sourceDigest" Aeson..= Validation.sourceInventoryDigest sourceIdentity,
@@ -3814,9 +3875,10 @@ runValidationEvidenceAssertions unitRoot = do
                     "operatingSystem" Aeson..= ("linux" :: String),
                     "lane" Aeson..= ("linux-cpu" :: String),
                     "actionOutcome" Aeson..= terminal,
+                    "settled" Aeson..= settled,
                     "passed" Aeson..= passed,
                     "sourceStable" Aeson..= True,
-                    "requiredChecks" Aeson..= inventory,
+                    "requiredChecks" Aeson..= recordedInventory,
                     "outcomes" Aeson..= recordedOutcomes,
                     "artifacts" Aeson..= artifacts,
                     "configuration" Aeson..= ([] :: [(String, String)])
@@ -3826,14 +3888,14 @@ runValidationEvidenceAssertions unitRoot = do
       refuses operation message = do
         result <- try @IOException operation
         assert (isLeft result) message
-  writeReceipt expected checks outcomes
+  writeReceipt expected inventory executions
   Validation.verifyValidationReceipt scope verification expected receipt
   refuses
     (Validation.verifyValidationReceipt scope verification untracked receipt)
     "a receipt cannot change the independently expected source handoff"
-  writeReceipt expected (drop 1 checks) outcomes
+  writeReceipt expected (drop 1 inventory) executions
   refuses (Validation.verifyValidationReceipt scope verification expected receipt) "an altered receipt inventory refuses"
-  writeReceipt expected checks outcomes
+  writeReceipt expected inventory executions
   forM_
     [ verification {Validation.verificationBinary = replicate 64 'd'},
       verification {Validation.verificationImage = Nothing},
@@ -3845,11 +3907,66 @@ runValidationEvidenceAssertions unitRoot = do
       verification {Validation.verificationConfiguration = [("unexpected", "digest")]}
     ]
     (\changed -> refuses (Validation.verifyValidationReceipt scope changed expected receipt) "changed execution identity or configuration refuses independently")
-  writeReceiptWithTerminal (Validation.ExecutedFailure "failure after the final check") True expected checks outcomes
+  writeReceiptWithTerminal (Validation.ExecutedFailure "failure after the final check") True expected inventory executions
   refuses (Validation.verifyValidationReceipt scope verification expected receipt) "successful checks cannot conceal a failed enclosing execution"
-  writeReceiptWithTerminal Validation.ExecutedPass False expected checks outcomes
+  writeReceiptWithSettlement False Validation.ExecutedPass False expected inventory executions
   refuses (Validation.verifyValidationReceipt scope verification expected receipt) "a provisional receipt is not a completed execution"
-  writeReceipt expected checks outcomes
+  let verifyThrough phase = Validation.verifyPhaseReceipt phase scope verification expected receipt
+      withOutcome check outcome =
+        map (\entry -> if Validation.executionCheck entry == check then execution (check, outcome) else entry) executions
+      checkFailure = Validation.ExecutedFailure "controlled check failure"
+      scopedReceipt = writeReceiptWithTerminal Validation.ExecutedPass False expected inventory
+  scopedReceipt (withOutcome Validation.WebUnit checkFailure)
+  later <- verifyThrough Validation.Phase1
+  assert (execution (Validation.WebUnit, checkFailure) `elem` later) "later failures are reported without affecting earlier closure"
+  refuses (verifyThrough Validation.Phase5) "a check failure refuses closure at its owner's phase"
+  scopedReceipt (withOutcome Validation.CompileFail checkFailure)
+  refuses (verifyThrough Validation.Phase1) "an in-scope failure refuses the same phase"
+  refuses (verifyThrough Validation.Phase9) "an in-scope failure refuses every later phase"
+  forM_
+    [ drop 1 executions,
+      executions <> take 1 executions,
+      withOutcome Validation.CompileFail (Validation.Skipped "prerequisite failure"),
+      withOutcome Validation.CompileFail (Validation.NotApplicable "wrong context"),
+      map (\entry -> if Validation.executionCheck entry == Validation.WebUnit then entry {Validation.executionOwner = Validation.Phase9} else entry) executions
+    ]
+    (\changed -> scopedReceipt changed >> refuses (verifyThrough Validation.Phase1) "scoped verification rejects missing, duplicated, skipped, inapplicable, and incorrectly owned evidence")
+  writeReceipt expected (map (\(check, owner) -> (check, if check == Validation.WebUnit then Validation.Phase9 else owner)) inventory) executions
+  refuses (verifyThrough Validation.Phase1) "a changed owner tag in the retained inventory refuses"
+  writeReceipt expected inventory executions
+  let laterArtifact = receipt </> "WebUnit" </> "stdout.log"
+  removeFile laterArtifact
+  _ <- verifyThrough Validation.Phase1
+  refuses (verifyThrough Validation.Phase5) "a missing artifact at the closure bound refuses"
+  writeFile laterArtifact "fixture output"
+
+  let groupChecks = [minBound .. maxBound] :: [Validation.IntegrationGroup]
+      prerequisite group
+        | group == Validation.IntegrationRuntime = [Validation.IntegrationStorage]
+        | otherwise = []
+      runGroups failure = do
+        trace <- IORef.newIORef []
+        entries <-
+          Validation.runIntegrationGroups
+            [ (group, prerequisite group, IORef.modifyIORef' trace (<> [group]) >> when (failure == Just group) (fail "controlled group failure"))
+            | group <- reverse groupChecks
+            ]
+        observed <- IORef.readIORef trace
+        pure (observed, entries)
+  (positiveOrder, positiveGroups) <- runGroups Nothing
+  assert
+    (positiveOrder == groupChecks && all ((== Validation.ExecutedPass) . Validation.executionOutcome) positiveGroups)
+    "the positive integration groups run in ascending owner order"
+  (failureOrder, failedGroups) <- runGroups (Just Validation.IntegrationStorage)
+  let outcomesByGroup = [(Validation.executionCheck entry, Validation.executionOutcome entry) | entry <- failedGroups]
+      executed group = lookup (Validation.IntegrationCheck group) outcomesByGroup
+  assert (Validation.IntegrationRuntime `notElem` failureOrder) "the failed prerequisite prevents the dependent action from running"
+  assert
+    (case executed Validation.IntegrationRuntime of Just (Validation.Skipped _) -> True; _ -> False)
+    "the dependent group reports an explicit skip"
+  assert (executed Validation.IntegrationPlatform == Just Validation.ExecutedPass) "an independent group executes after a failure"
+
+  writeReceipt expected inventory executions
   let artifact = receipt </> "WebUnit.json"
   original <- LazyChar8.readFile artifact
   _ <- evaluate (LazyChar8.length original)
@@ -5374,6 +5491,7 @@ main = do
   runBinaryOwnedConfigurationAssertions unitTestRoot
   runCacheRequestScopeAssertions
   runValidationEvidenceAssertions unitTestRoot
+  runCpuExecutionAssertions
   runDescriptorSpaceAssertions
   runNativeArtifactMarkerAssertions
   runAppleRuntimeEnvironmentAssertions
@@ -7833,17 +7951,23 @@ main = do
       -- compiler puts the derived bound on the request and that the adapter
       -- applies the bound it received. A value that is passed can be checked
       -- where it is passed.
+      let barkSource =
+            unlines
+              . takeWhile (not . ("def " `isPrefixOf`))
+              . drop 1
+              . dropWhile (not . ("def _generate_bark(" `isPrefixOf`))
+              $ lines pytorchAdapter
       assert
-        ( "dtype = torch.float16 if device in {\"cuda\", \"mps\"} else torch.float32" `isInfixOf` pytorchAdapter
-            && "torch_dtype=dtype" `isInfixOf` pytorchAdapter
-            && "model.eval()" `isInfixOf` pytorchAdapter
-            && "with torch.inference_mode():" `isInfixOf` pytorchAdapter
-            && "semantic_max_new_tokens=context.generation_bound" `isInfixOf` pytorchAdapter
-            && "audio.to(device=\"cpu\", dtype=torch.float32).numpy().squeeze()" `isInfixOf` pytorchAdapter
+        ( "context.cpu_execution.torch_dtype(torch)" `isInfixOf` barkSource
+            && "else torch.float16" `isInfixOf` barkSource
+            && "torch_dtype=dtype" `isInfixOf` barkSource
+            && "model.eval()" `isInfixOf` barkSource
+            && "with torch.inference_mode():" `isInfixOf` barkSource
+            && "semantic_max_new_tokens=context.generation_bound" `isInfixOf` barkSource
+            && "audio.to(device=\"cpu\", dtype=torch.float32).numpy().squeeze()" `isInfixOf` barkSource
         )
-        ( "Sprint 4.42: Bark applies the generation bound it received rather "
-            <> "than a literal, loads accelerator weights in fp16 under "
-            <> "inference mode, and converts output to fp32 for WAV encoding"
+        ( "Bark applies the admitted generation bound and CPU load precision, keeps FP16 accelerator weights, "
+            <> "runs inference mode, and converts output to FP32 for WAV encoding"
         )
       assert
         ( not ("MAX_NEW_TOKENS" `isInfixOf` transformersAdapter)
@@ -25339,7 +25463,9 @@ runEngineProjectionAssertions = do
             executionBatchSize = 1,
             executionGenerationBound = 96,
             executionCacheElementWidth = 2,
-            executionLoadStrategy = LoadResidentHost
+            executionLoadStrategy = LoadResidentHost,
+            executionCpuParameters = Nothing,
+            executionNativeThreads = Nothing
           }
       execution =
         Projection.LlamaNativeExecution

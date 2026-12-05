@@ -57,7 +57,7 @@ data Command
   | InternalDhallSchemaCommand DhallSchema
   | InternalLinuxHostSeedCommand
   | InternalValidateNvidiaCommand FilePath
-  | InternalVerifyValidationReceiptCommand Validation.ValidationScope FilePath
+  | InternalVerifyValidationReceiptCommand Validation.ValidationScope (Maybe Validation.OwnerPhase) FilePath
   | InternalGeneratePursContractsCommand FilePath
   | InternalValidateDarwinBuildMemoryCommand
   | InternalValidateDarwinAudiverisCancellationCommand
@@ -465,11 +465,13 @@ internalCommandFamily =
             InternalValidateNvidiaCommand
             ["internal", "validate-nvidia"],
           CommandSpec
-            { commandUsageSuffix = "internal verify-validation-receipt SCOPE PATH",
+            { commandUsageSuffix = "internal verify-validation-receipt SCOPE PATH [--through-phase PHASE]",
               commandDescription = "verifies a retained receipt against the execution context, configuration, and required check scope",
               commandParse = \case
                 ["internal", "verify-validation-receipt", scope, path] ->
-                  InternalVerifyValidationReceiptCommand <$> Validation.parseValidationScope scope <*> pure path
+                  InternalVerifyValidationReceiptCommand <$> Validation.parseValidationScope scope <*> pure Nothing <*> pure path
+                ["internal", "verify-validation-receipt", scope, path, "--through-phase", phase] ->
+                  InternalVerifyValidationReceiptCommand <$> Validation.parseValidationScope scope <*> (Just <$> Validation.parseOwnerPhase phase) <*> pure path
                 _ -> Nothing
             },
           pulsarRoundTripCommand,

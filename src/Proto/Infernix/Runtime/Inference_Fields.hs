@@ -45,6 +45,13 @@ adapterType ::
    Data.ProtoLens.Field.HasField s "adapterType" a) =>
   Lens.Family2.LensLike' f s a
 adapterType = Data.ProtoLens.Field.field @"adapterType"
+appliedCpuExecution ::
+  forall f s a.
+  (Prelude.Functor f,
+   Data.ProtoLens.Field.HasField s "appliedCpuExecution" a) =>
+  Lens.Family2.LensLike' f s a
+appliedCpuExecution
+  = Data.ProtoLens.Field.field @"appliedCpuExecution"
 artifactType ::
   forall f s a.
   (Prelude.Functor f,
@@ -128,6 +135,12 @@ conversationPrefixHash ::
   Lens.Family2.LensLike' f s a
 conversationPrefixHash
   = Data.ProtoLens.Field.field @"conversationPrefixHash"
+cpuExecution ::
+  forall f s a.
+  (Prelude.Functor f,
+   Data.ProtoLens.Field.HasField s "cpuExecution" a) =>
+  Lens.Family2.LensLike' f s a
+cpuExecution = Data.ProtoLens.Field.field @"cpuExecution"
 createdAt ::
   forall f s a.
   (Prelude.Functor f,
@@ -169,6 +182,13 @@ edgePort ::
    Data.ProtoLens.Field.HasField s "edgePort" a) =>
   Lens.Family2.LensLike' f s a
 edgePort = Data.ProtoLens.Field.field @"edgePort"
+elapsedNanoseconds ::
+  forall f s a.
+  (Prelude.Functor f,
+   Data.ProtoLens.Field.HasField s "elapsedNanoseconds" a) =>
+  Lens.Family2.LensLike' f s a
+elapsedNanoseconds
+  = Data.ProtoLens.Field.field @"elapsedNanoseconds"
 engine ::
   forall f s a.
   (Prelude.Functor f, Data.ProtoLens.Field.HasField s "engine" a) =>
@@ -197,6 +217,12 @@ errorMessage ::
    Data.ProtoLens.Field.HasField s "errorMessage" a) =>
   Lens.Family2.LensLike' f s a
 errorMessage = Data.ProtoLens.Field.field @"errorMessage"
+executionCost ::
+  forall f s a.
+  (Prelude.Functor f,
+   Data.ProtoLens.Field.HasField s "executionCost" a) =>
+  Lens.Family2.LensLike' f s a
+executionCost = Data.ProtoLens.Field.field @"executionCost"
 executionShape ::
   forall f s a.
   (Prelude.Functor f,
@@ -280,6 +306,12 @@ inputText ::
    Data.ProtoLens.Field.HasField s "inputText" a) =>
   Lens.Family2.LensLike' f s a
 inputText = Data.ProtoLens.Field.field @"inputText"
+intraOpThreads ::
+  forall f s a.
+  (Prelude.Functor f,
+   Data.ProtoLens.Field.HasField s "intraOpThreads" a) =>
+  Lens.Family2.LensLike' f s a
+intraOpThreads = Data.ProtoLens.Field.field @"intraOpThreads"
 kvCacheDisposition ::
   forall f s a.
   (Prelude.Functor f,
@@ -298,6 +330,13 @@ matrixRowId ::
    Data.ProtoLens.Field.HasField s "matrixRowId" a) =>
   Lens.Family2.LensLike' f s a
 matrixRowId = Data.ProtoLens.Field.field @"matrixRowId"
+maybe'appliedCpuExecution ::
+  forall f s a.
+  (Prelude.Functor f,
+   Data.ProtoLens.Field.HasField s "maybe'appliedCpuExecution" a) =>
+  Lens.Family2.LensLike' f s a
+maybe'appliedCpuExecution
+  = Data.ProtoLens.Field.field @"maybe'appliedCpuExecution"
 maybe'ceilingAcknowledgement ::
   forall f s a.
   (Prelude.Functor f,
@@ -311,12 +350,26 @@ maybe'claim ::
    Data.ProtoLens.Field.HasField s "maybe'claim" a) =>
   Lens.Family2.LensLike' f s a
 maybe'claim = Data.ProtoLens.Field.field @"maybe'claim"
+maybe'cpuExecution ::
+  forall f s a.
+  (Prelude.Functor f,
+   Data.ProtoLens.Field.HasField s "maybe'cpuExecution" a) =>
+  Lens.Family2.LensLike' f s a
+maybe'cpuExecution
+  = Data.ProtoLens.Field.field @"maybe'cpuExecution"
 maybe'error ::
   forall f s a.
   (Prelude.Functor f,
    Data.ProtoLens.Field.HasField s "maybe'error" a) =>
   Lens.Family2.LensLike' f s a
 maybe'error = Data.ProtoLens.Field.field @"maybe'error"
+maybe'executionCost ::
+  forall f s a.
+  (Prelude.Functor f,
+   Data.ProtoLens.Field.HasField s "maybe'executionCost" a) =>
+  Lens.Family2.LensLike' f s a
+maybe'executionCost
+  = Data.ProtoLens.Field.field @"maybe'executionCost"
 maybe'executionShape ::
   forall f s a.
   (Prelude.Functor f,
@@ -509,6 +562,12 @@ payload ::
   (Prelude.Functor f, Data.ProtoLens.Field.HasField s "payload" a) =>
   Lens.Family2.LensLike' f s a
 payload = Data.ProtoLens.Field.field @"payload"
+positions ::
+  forall f s a.
+  (Prelude.Functor f,
+   Data.ProtoLens.Field.HasField s "positions" a) =>
+  Lens.Family2.LensLike' f s a
+positions = Data.ProtoLens.Field.field @"positions"
 prefixHash ::
   forall f s a.
   (Prelude.Functor f,
@@ -680,3 +739,9 @@ vec'requestTopics ::
    Data.ProtoLens.Field.HasField s "vec'requestTopics" a) =>
   Lens.Family2.LensLike' f s a
 vec'requestTopics = Data.ProtoLens.Field.field @"vec'requestTopics"
+weightPrecision ::
+  forall f s a.
+  (Prelude.Functor f,
+   Data.ProtoLens.Field.HasField s "weightPrecision" a) =>
+  Lens.Family2.LensLike' f s a
+weightPrecision = Data.ProtoLens.Field.field @"weightPrecision"

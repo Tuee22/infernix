@@ -11,7 +11,9 @@
 -- module regenerates the demo catalog for @infernix init@, the test harness,
 -- and @cluster up@ publication.
 module Infernix.Models
-  ( allMatrixRowIds,
+  ( usesCpuWorkerExecution,
+    usesNativeCpuThreads,
+    allMatrixRowIds,
     catalogForMode,
     clusterDemoApiUpstream,
     engineNameForAdapterId,
@@ -665,6 +667,14 @@ descriptorForMode runtimeMode row = do
         modelGeometry = rowGeometry row
       }
 
+usesCpuWorkerExecution :: ModelDescriptor -> Bool
+usesCpuWorkerExecution model =
+  selectedEngine model `elem` ["Transformers + PyTorch CPU", "PyTorch CPU"]
+
+usesNativeCpuThreads :: ModelDescriptor -> Bool
+usesNativeCpuThreads model =
+  selectedEngine model `elem` ["llama.cpp", "llama.cpp (Metal)", "whisper.cpp", "whisper.cpp (Metal)"]
+
 -- | Phase 4 Sprint 4.39 — the execution shape a catalog row runs under.
 --
 -- This is the second input to the derived requirement's cache term, and the
@@ -685,7 +695,9 @@ executionShapeForRow row binding =
       executionLoadStrategy =
         if bindingRequiresGpu binding
           then StreamWeightsToDevice
-          else LoadResidentHost
+          else LoadResidentHost,
+      executionCpuParameters = Nothing,
+      executionNativeThreads = Nothing
     }
 
 -- | The context window one serialized inference runs under.

@@ -1,6 +1,6 @@
 # Phase 1: Repository and Control-Plane Foundation
 
-**Status**: Active — Sprint 1.62 is `Planned`; Sprints 1.1–1.61 retain their closed scope, validated by the [Phase 1 attestation](cohort-validation-waves.md#recorded-attestations).
+**Status**: Active — Sprint 1.62 is `Active`; Sprints 1.1–1.61 retain their closed scope, validated by the [Phase 1 attestation](cohort-validation-waves.md#recorded-attestations).
 
 **Referenced by**: [README.md](README.md), [00-overview.md](00-overview.md), [system-components.md](system-components.md), [../documents/architecture/configuration_doctrine.md](../documents/architecture/configuration_doctrine.md), [../documents/engineering/host_tools_manifest.md](../documents/engineering/host_tools_manifest.md)
 
@@ -3408,13 +3408,13 @@ Preserve non-root workload access to retained state when a Linux launcher uses a
 
 None.
 
-## Sprint 1.62: Scope Closure Evidence by Owner Phase [Planned]
+## Sprint 1.62: Scope Closure Evidence by Owner Phase [Active]
 
-**Status**: Planned
-**Code-side closure**: Not started.
+**Status**: Active
+**Code-side closure**: Complete on native Apple Silicon. The governed build, focused docs and plan gates, all 9 aggregate lint checks, and all 7 aggregate unit checks pass. The aggregate receipts share source inventory SHA-256 `00934efcee61c4aa322f7f99d946a8d8076846fe48928d6342740a1de402588a`.
 **Cohort gate**: Wave R1 — selected `apple-silicon` plus native `linux-cpu`.
 **Blocked by**: nothing — Sprint 1.61 is closed.
-**Implementation targets**: `src/Infernix/Validation.hs`, `src/Infernix/CLI.hs`, `src/Infernix/CommandRegistry.hs`, `test/integration/Spec.hs`, `test/unit/Spec.hs`
+**Implementation targets**: `src/Infernix/Validation.hs`, `src/Infernix/CLI.hs`, `src/Infernix/CommandRegistry.hs`, `src/Infernix/BuildMemory.hs`, `test/integration/Spec.hs`, `test/unit/Spec.hs`
 **Docs to update**: `documents/engineering/testing.md`, `documents/development/testing_strategy.md`, `documents/development/demo_app_test_plan.md`, `documents/reference/cli_reference.md`, `documents/reference/cli_surface.md`
 
 ### Objective
@@ -3460,7 +3460,7 @@ integration check is ordered by owner.
 
 ### Remaining Work
 
-All deliverables. Then the cohort gate only: record Wave R1's selected `apple-silicon` plus native
+Record Wave R1's selected `apple-silicon` plus native
 `linux-cpu` full-suite results against one frozen implementation, shared with the other open waves
 as Section Q allows.
 

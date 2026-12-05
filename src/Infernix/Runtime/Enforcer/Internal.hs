@@ -1,3 +1,4 @@
+{-# LANGUAGE OverloadedStrings #-}
 {-# LANGUAGE ScopedTypeVariables #-}
 
 module Infernix.Runtime.Enforcer.Internal
@@ -10,16 +11,32 @@ module Infernix.Runtime.Enforcer.Internal
     parseFiniteMib,
     readCgroupMemoryAvailableMib,
     readCgroupMemoryLimitMib,
+    CpuQuota (..),
+    observeLinuxCpuExecution,
+    parseLinuxCpuFeatures,
+    parseDarwinCpuExecution,
+    parseCpuQuota,
+    parseCpuSetSize,
+    cpuThreadsForQuota,
   )
 where
 
 import Control.Exception (Exception (displayException), IOException, throwIO, try)
 import Data.ByteString.Char8 qualified as ByteString
 import Data.Char (isDigit)
-import Data.List (find, stripPrefix)
-import Data.Word (Word64)
+import Data.List (find, sortOn, stripPrefix)
+import Data.Maybe (mapMaybe)
+import Data.Ratio ((%))
+import Data.Set qualified as Set
+import Data.Text (Text)
+import Data.Text qualified as Text
+import Data.Text.IO qualified as TextIO
+import Data.Word (Word32, Word64)
+import Infernix.Types (CpuExecution (..), CpuFeatures (..))
 import System.FilePath (isAbsolute, splitDirectories, (</>))
 import System.IO (readFile')
+import System.IO.Error (isDoesNotExistError)
+import Text.Read (readMaybe)
 
 parseFiniteMib :: String -> Maybe Int
 parseFiniteMib rawValue =
@@ -187,3 +204,152 @@ firstFiniteLimit (path : remaining) = do
       case parseFiniteMib contents of
         Just limitMib -> pure (Just limitMib)
         Nothing -> firstFiniteLimit remaining
+
+data CpuQuota = UnlimitedCpuQuota | FiniteCpuQuota Rational
+  deriving (Eq, Show)
+
+parseDarwinCpuExecution :: Text -> Either Text CpuExecution
+parseDarwinCpuExecution input =
+  case Text.words input of
+    [cores, half, brain]
+      | Just threads <- readMaybe (Text.unpack cores),
+        threads > 0 && toInteger threads <= toInteger (maxBound :: Word32),
+        Just nativeHalf <- featureBit half,
+        Just nativeBrain <- featureBit brain ->
+          Right (CpuExecution (CpuFeatures nativeHalf nativeBrain) threads)
+    _ -> Left "Darwin CPU sysctl did not return a positive performance-core count and two feature bits"
+  where
+    featureBit "0" = Just False
+    featureBit "1" = Just True
+    featureBit _ = Nothing
+
+observeLinuxCpuExecution :: IO (Either Text CpuExecution)
+observeLinuxCpuExecution = do
+  contents <- observeLinuxCpuFiles
+  pure $ do
+    (cpuInfo, affinity, quotas) <- contents
+    features <- parseLinuxCpuFeatures cpuInfo
+    affinityCount <- parseCpuSetSize affinity
+    parsedQuotas <- traverse parseCpuQuota quotas
+    let finite = [capacity | FiniteCpuQuota capacity <- parsedQuotas]
+        delivered = case finite of
+          [] -> UnlimitedCpuQuota
+          _ -> FiniteCpuQuota (minimum finite)
+    CpuExecution features <$> cpuThreadsForQuota affinityCount delivered
+
+observeLinuxCpuFiles :: IO (Either Text (Text, Text, [Text]))
+observeLinuxCpuFiles = do
+  observed <- try $ do
+    cpuInfo <- TextIO.readFile "/proc/cpuinfo"
+    status <- TextIO.readFile "/proc/self/status"
+    membership <- TextIO.readFile "/proc/self/cgroup"
+    pure (cpuInfo, status, membership)
+  either (pure . Left) observeQuotas (either (Left . probeFailure "Linux CPU procfs") Right observed)
+  where
+    observeQuotas (cpuInfo, status, membership) =
+      case (matchingValue "Cpus_allowed_list:" status, matchingValue "0::" membership) of
+        ([affinity], [path])
+          | Just absolute <- Text.stripPrefix "/" path,
+            let segments = if Text.null absolute then [] else Text.splitOn "/" absolute,
+            all (\segment -> not (Text.null segment) && segment `notElem` [".", ".."]) segments -> do
+              limits <- collectCpuLimits segments
+              pure ((cpuInfo,affinity,) <$> limits)
+        _ -> pure (Left "Linux CPU admission requires a scheduler affinity mask and an absolute unified cgroup path")
+    matchingValue prefix = map Text.strip . mapMaybe (Text.stripPrefix prefix) . Text.lines
+
+collectCpuLimits :: [Text] -> IO (Either Text [Text])
+collectCpuLimits segments = do
+  let root = "/sys/fs/cgroup"
+      descendantPaths = drop 1 (scanl (</>) root (map Text.unpack segments))
+  rootLimit <- try (TextIO.readFile (root </> "cpu.max"))
+  nestedLimits <- try (traverse (TextIO.readFile . (</> "cpu.max")) descendantPaths)
+  pure $ do
+    outer <- rootCpuLimit rootLimit
+    inner <- either (Left . probeFailure "Linux delegated cpu.max") Right nestedLimits
+    pure (outer <> inner)
+  where
+    rootCpuLimit (Right raw) = Right [raw]
+    rootCpuLimit (Left failure)
+      | isDoesNotExistError failure = Right []
+      | otherwise = Left (probeFailure "Linux root cpu.max" failure)
+
+probeFailure :: Text -> IOException -> Text
+probeFailure subject failure = subject <> " observation failed: " <> Text.pack (displayException failure)
+
+-- A heterogeneous machine can keep a half-precision checkpoint only when all
+-- processors visible to this observation support arithmetic in that format.
+parseLinuxCpuFeatures :: Text -> Either Text CpuFeatures
+parseLinuxCpuFeatures cpuInfo =
+  case flagsByProcessor of
+    [] -> Left "no processor feature records were found in /proc/cpuinfo"
+    first : rest ->
+      let common = foldl' Set.intersection first rest
+       in Right
+            CpuFeatures
+              { supportsFloat16 = any (`Set.member` common) ["asimdhp", "avx512_fp16"],
+                supportsBFloat16 = any (`Set.member` common) ["bf16", "avx512_bf16", "amx_bf16"]
+              }
+  where
+    flagsByProcessor =
+      [ Set.fromList (Text.words (Text.drop 1 suffix))
+      | line <- Text.lines cpuInfo,
+        let (label, suffix) = Text.breakOn ":" line,
+        Text.toLower (Text.strip label) `elem` ["flags", "features"],
+        not (Text.null suffix)
+      ]
+
+parseCpuQuota :: Text -> Either Text CpuQuota
+parseCpuQuota input =
+  case Text.words input of
+    ["max", period]
+      | Just frequency <- unsigned period,
+        frequency > 0 ->
+          Right UnlimitedCpuQuota
+    [quota, period]
+      | Just capacity <- unsigned quota,
+        Just frequency <- unsigned period,
+        capacity > 0,
+        frequency > 0 ->
+          Right (FiniteCpuQuota (capacity % frequency))
+    _ -> Left "cpu.max must contain a positive quota or max followed by a positive period"
+
+-- The kernel lists disjoint, ordered CPU ranges. Reject overlapping intervals
+-- instead of counting CPUs twice, and count ranges without enumerating them.
+parseCpuSetSize :: Text -> Either Text Int
+parseCpuSetSize input = do
+  ranges <- traverse parseRange (Text.splitOn "," (Text.strip input))
+  foldl' countRange (Right (Nothing, 0)) (sortOn fst ranges) >>= checkedCount . snd
+  where
+    parseRange range =
+      case Text.splitOn "-" range of
+        [cpu]
+          | Just number <- unsigned cpu -> Right (number, number)
+        [first, lastCpu]
+          | Just start <- unsigned first,
+            Just end <- unsigned lastCpu,
+            start <= end ->
+              Right (start, end)
+        _ -> Left "CPU affinity mask contains an invalid CPU range"
+    countRange prior (start, end) = do
+      (previousEnd, total) <- prior
+      if maybe True (< start) previousEnd
+        then Right (Just end, total + end - start + 1)
+        else Left "CPU affinity mask contains overlapping CPU ranges"
+    checkedCount count
+      | count > 0 && count <= min (toInteger (maxBound :: Int)) (toInteger (maxBound :: Word32)) = Right (fromInteger count)
+      | otherwise = Left "CPU affinity mask must describe a positive CPU count"
+
+cpuThreadsForQuota :: Int -> CpuQuota -> Either Text Int
+cpuThreadsForQuota effectiveCpuCount quota
+  | effectiveCpuCount <= 0 || toInteger effectiveCpuCount > toInteger (maxBound :: Word32) = Left "CPU thread admission requires a positive effective CPU count"
+  | otherwise =
+      case quota of
+        UnlimitedCpuQuota -> Right effectiveCpuCount
+        FiniteCpuQuota capacity
+          | capacity > 0 -> Right (fromInteger (min (toInteger effectiveCpuCount) (ceiling capacity)))
+          | otherwise -> Left "CPU quota must be positive"
+
+unsigned :: Text -> Maybe Integer
+unsigned value
+  | Text.null value || not (Text.all isDigit value) = Nothing
+  | otherwise = readMaybe (Text.unpack value)

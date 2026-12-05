@@ -72,7 +72,7 @@
 - `infernix internal dhall-schema host|cluster|secrets|substrate` - prints the Dhall type expression reflected from the binary's decoder for one packaged schema
 - `infernix internal linux-host-seed` - prints the decoder-owned Linux image host defaults without reading existing configuration
 - `infernix internal validate-nvidia PATH` - executes the closed NVIDIA fixture inventory in an explicit device context
-- `infernix internal verify-validation-receipt SCOPE PATH` - verifies a retained receipt against the execution context, configuration, and required check scope
+- `infernix internal verify-validation-receipt SCOPE PATH [--through-phase PHASE]` - verifies a retained receipt against the execution context, configuration, and required check scope
 - `infernix internal pulsar-roundtrip DEMO_CONFIG_PATH MODEL_ID INPUT_TEXT` - publishes one inference request through Pulsar and waits for the matching result
 - `infernix internal playwright prepare-engine MODEL_ID` - selects the generated model's closed engine deployment under harness ownership
 <!-- infernix:command-registry:end -->

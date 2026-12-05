@@ -10,6 +10,7 @@ module Infernix.Runtime.Worker
     cgroupObservationWorkerFailure,
     ensureContainedCacheDirectories,
     ensureNativeRunnerContractCacheReady,
+    llamaExecutionCost,
     loadWorkerModelCacheConfig,
     nativeModelCacheRelativeKeys,
     modelCeilingBreachError,
@@ -27,17 +28,19 @@ where
 
 import Control.Concurrent (threadDelay)
 import Control.Exception (SomeAsyncException, SomeException, displayException, fromException, throwIO, try)
-import Control.Monad (filterM, unless, when)
+import Control.Monad (filterM, forM_, unless, when)
 import Crypto.Hash.SHA256 qualified as SHA256
+import Data.Aeson (encode, object, (.=))
 import Data.Bifunctor (first)
 import Data.Bits ((.|.))
 import Data.ByteString qualified as ByteString
 import Data.ByteString.Base16 qualified as Base16
 import Data.ByteString.Char8 qualified as ByteString8
+import Data.ByteString.Lazy.Char8 qualified as LazyChar8
 import Data.Char (isAsciiLower, isAsciiUpper, isControl, isDigit)
 import Data.Int (Int64)
 import Data.List (dropWhileEnd)
-import Data.Maybe (fromMaybe)
+import Data.Maybe (fromMaybe, isNothing, mapMaybe)
 import Data.ProtoLens (decodeMessage, defMessage, encodeMessage)
 import Data.ProtoLens.Field (field)
 import Data.Set qualified as Set
@@ -62,7 +65,7 @@ import Infernix.ExecutionPlan
     executableModelResidentCeilingMib,
   )
 import Infernix.HostConfig qualified as HostConfig
-import Infernix.Models (resultFamilyForDescriptor)
+import Infernix.Models (resultFamilyForDescriptor, usesCpuWorkerExecution)
 import Infernix.Objects.Layout qualified as ObjLayout
 import Infernix.Objects.Upload qualified as ObjectUpload
 import Infernix.Python qualified as Python
@@ -115,11 +118,12 @@ import Proto.Infernix.Runtime.Inference_Fields qualified as ProtoInferenceFields
 import System.Directory (createDirectory, createDirectoryIfMissing, doesFileExist, getTemporaryDirectory, removeFile, renamePath)
 import System.Exit (ExitCode (ExitFailure, ExitSuccess))
 import System.FilePath (isRelative, makeRelative, splitDirectories, takeDirectory, takeExtension, (</>))
-import System.IO (Handle, IOMode (ReadMode), hClose, hIsClosed, withBinaryFile)
+import System.IO (Handle, IOMode (ReadMode), hClose, hFlush, hIsClosed, stdout, withBinaryFile)
 import System.IO.Error (catchIOError, isAlreadyExistsError, isDoesNotExistError)
 import System.Posix.Files (fileSize, getSymbolicLinkStatus, isDirectory, isRegularFile, ownerReadMode, ownerWriteMode)
 import System.Posix.IO (OpenFileFlags (cloexec, creat, exclusive, nofollow), OpenMode (WriteOnly), closeFd, defaultFileFlags, fdToHandle, openFd)
 import System.Posix.Process (getProcessID)
+import Text.Read (readMaybe)
 
 data WorkerModelCacheConfig = WorkerModelCacheConfig
   { workerModelCacheRoot :: Text,
@@ -160,13 +164,14 @@ data WorkerFailure
 -- grant are projected from one opaque 'ExecutableModel', so a caller cannot
 -- combine independently decoded or mismatched values at the launch boundary.
 runExecutableInferenceWorker ::
+  Text ->
   Paths ->
   ExecutableModel ->
   InferenceRequest ->
   Maybe KVCache.KVCacheObservation ->
   Maybe Prefix.VerifiedConversationPrefix ->
   IO (Either WorkerFailure Text)
-runExecutableInferenceWorker paths executableModel request cacheObservation maybeVerifiedPrefix
+runExecutableInferenceWorker requestIdentity paths executableModel request cacheObservation maybeVerifiedPrefix
   | requestModelId request /= executableModelId executableModel =
       pure (workerFailed (requestModelMismatchError executableModel request))
   | otherwise = do
@@ -181,9 +186,9 @@ runExecutableInferenceWorker paths executableModel request cacheObservation mayb
           case engineBindingAdapterType engineBinding of
             PythonStdio ->
               withPythonEngineSetupReady paths modelRuntimeMode engineBinding $ \readAuthority ->
-                runPythonWorker readAuthority paths maybeModelCacheConfig executableModel request cacheObservation maybeVerifiedPrefix
+                runPythonWorker requestIdentity readAuthority paths maybeModelCacheConfig executableModel request cacheObservation maybeVerifiedPrefix
             NativeProcessRunner ->
-              runNativeWorker paths maybeModelCacheConfig executableModel request cacheObservation maybeVerifiedPrefix
+              runNativeWorker requestIdentity paths maybeModelCacheConfig executableModel request cacheObservation maybeVerifiedPrefix
   where
     model = executableModelDescriptor executableModel
     engineBinding = executableModelEngine executableModel
@@ -386,6 +391,7 @@ engineOutputStreamLabel outputStream =
     EngineStandardError -> "standard-error"
 
 runPythonWorker ::
+  Text ->
   Python.PreparedPythonEnvironmentReadAuthority s ->
   Paths ->
   Maybe WorkerModelCacheConfig ->
@@ -394,40 +400,67 @@ runPythonWorker ::
   Maybe KVCache.KVCacheObservation ->
   Maybe Prefix.VerifiedConversationPrefix ->
   IO (Either WorkerFailure Text)
-runPythonWorker readAuthority paths maybeModelCacheConfig executableModel request cacheObservation maybeVerifiedPrefix = do
-  let workerRequest = encodeMessage (buildWorkerRequest paths maybeModelCacheConfig executableModel request cacheObservation maybeVerifiedPrefix)
-  workerResult <- runWorkerInvocation readAuthority paths executableModel model workerRequest
-  pure (workerResultToOutput executableModel workerResult)
+runPythonWorker requestIdentity readAuthority paths maybeModelCacheConfig executableModel request cacheObservation maybeVerifiedPrefix
+  | usesCpuWorkerExecution model && isNothing (executionCpuParameters (modelExecutionShape model)) =
+      pure (workerFailed (cpuConformanceFailure model "no CPU execution profile was admitted"))
+  | otherwise = do
+      let workerRequest = encodeMessage (buildWorkerRequest paths maybeModelCacheConfig executableModel request cacheObservation maybeVerifiedPrefix)
+      workerResult <- runWorkerInvocation readAuthority paths executableModel model workerRequest
+      case workerResultToOutput executableModel workerResult of
+        Left failure -> pure (Left failure)
+        Right (output, cost) -> do
+          forM_ cost (reportEngineCost requestIdentity model)
+          pure (Right output)
   where
     model = executableModelDescriptor executableModel
 
 workerResultToOutput ::
   ExecutableModel ->
   Either WorkerFailure ByteString8.ByteString ->
-  Either WorkerFailure Text
-workerResultToOutput executableModel workerResult =
-  case workerResult of
-    Right encodedResponse ->
-      first WorkerError (decodedWorkerOutput executableModel encodedResponse)
-    -- Phase 4 Sprint 4.37: a measured ceiling breach passes through as the
-    -- typed 'InferenceError' the sampler produced, not as a reserved error
-    -- code the layer above has to re-classify.
-    Left failure ->
-      Left failure
+  Either WorkerFailure (Text, Maybe ProtoInference.WorkerExecutionCost)
+workerResultToOutput executableModel =
+  either Left (first WorkerError . decodedWorkerOutput executableModel)
 
-decodedWorkerOutput :: ExecutableModel -> ByteString8.ByteString -> Either ErrorResponse Text
-decodedWorkerOutput executableModel encodedResponse =
-  case decodeMessage encodedResponse of
-    Left decodeError ->
-      Left
-        ErrorResponse
-          { errorCode = "worker_decode_failed",
-            message = Text.pack ("Unable to decode worker response: " <> decodeError)
-          }
-    Right workerResponse ->
-      case ceilingAcknowledgementFailure executableModel workerResponse of
-        Just conformanceFailure -> Left conformanceFailure
-        Nothing -> workerOutputFromResponse workerResponse
+decodedWorkerOutput :: ExecutableModel -> ByteString8.ByteString -> Either ErrorResponse (Text, Maybe ProtoInference.WorkerExecutionCost)
+decodedWorkerOutput executableModel encodedResponse = do
+  response <- either decodeFailure Right (decodeMessage encodedResponse)
+  maybe (Right ()) Left (ceilingAcknowledgementFailure executableModel response)
+  output <- workerOutputFromResponse response
+  unless
+    ((workerCpuExecution <$> executionCpuParameters (modelExecutionShape model)) == view (field @"maybe'appliedCpuExecution") response)
+    (Left (cpuConformanceFailure model "the observed weight precision or intra-op thread bound differs from the admitted profile"))
+  let cost = view (field @"maybe'executionCost") response
+  case cost of
+    Just measured
+      | view (field @"positions") measured == 0 || view (field @"elapsedNanoseconds") measured == 0 ->
+          Left ErrorResponse {errorCode = "worker_cost_invalid", message = "the adapter reported a nonpositive position count or elapsed time"}
+    _ -> Right (output, cost)
+  where
+    model = executableModelDescriptor executableModel
+    decodeFailure reason =
+      Left ErrorResponse {errorCode = "worker_decode_failed", message = Text.pack ("Unable to decode worker response: " <> reason)}
+
+cpuConformanceFailure :: ModelDescriptor -> Text -> ErrorResponse
+cpuConformanceFailure model reason =
+  ErrorResponse
+    { errorCode = "engine_cpu_conformance_failed",
+      message = "inference for " <> modelId model <> ": " <> reason
+    }
+
+reportEngineCost :: Text -> ModelDescriptor -> ProtoInference.WorkerExecutionCost -> IO ()
+reportEngineCost requestIdentity model cost = do
+  LazyChar8.putStrLn
+    ( "engineExecutionCost: "
+        <> encode
+          ( object
+              [ "request" .= requestIdentity,
+                "model" .= modelId model,
+                "positions" .= view (field @"positions") cost,
+                "elapsedNanoseconds" .= view (field @"elapsedNanoseconds") cost
+              ]
+          )
+    )
+  hFlush stdout
 
 -- | Phase 4 Sprint 4.42 — compare the engine's read-back against the quantity
 -- its plan installed.
@@ -524,6 +557,7 @@ pythonEngineBootstrapManifestRequiredForTest =
 -- dispatch wiring and the binary-by-absolute-path contract compile and
 -- unit-check.
 runNativeWorker ::
+  Text ->
   Paths ->
   Maybe WorkerModelCacheConfig ->
   ExecutableModel ->
@@ -531,7 +565,7 @@ runNativeWorker ::
   Maybe KVCache.KVCacheObservation ->
   Maybe Prefix.VerifiedConversationPrefix ->
   IO (Either WorkerFailure Text)
-runNativeWorker paths maybeModelCacheConfig executableModel request _cacheObservation _maybeVerifiedPrefix = do
+runNativeWorker requestIdentity paths maybeModelCacheConfig executableModel request _cacheObservation _maybeVerifiedPrefix = do
   preparation <- prepareNativeArtifactInvocation
   case preparation of
     Left preparationError -> pure (workerFailed preparationError)
@@ -644,16 +678,15 @@ runNativeWorker paths maybeModelCacheConfig executableModel request _cacheObserv
                 ( workerFailed
                     (modelOutputCaptureFailedError model outputStream reason)
                 )
-            EngineExited _ ->
-              first WorkerError
-                <$> nativeRunnerResult
-                  model
-                  engineBinding
-                  request
-                  preparedCacheConfig
-                  exitCode
-                  stdoutOutput
-                  stderrOutput
+            EngineExited _ -> do
+              result <-
+                nativeRunnerResult model engineBinding request preparedCacheConfig exitCode stdoutOutput stderrOutput
+              case result of
+                Right _
+                  | engineBindingAdapterId engineBinding == "llama-cpp-cli" ->
+                      forM_ (llamaExecutionCost stderrOutput) (reportEngineCost requestIdentity model)
+                _ -> pure ()
+              pure (first WorkerError result)
   where
     model = executableModelDescriptor executableModel
     engineBinding = executableModelEngine executableModel
@@ -1224,6 +1257,40 @@ nativeRunnerOutputDir model maybeModelCacheConfig =
           pure (Just outputDir)
     _ -> pure Nothing
 
+-- The completion executable reports the sum of prompt and generation
+-- positions through common_perf_print. Older runners use the same line from
+-- llama_perf_context_print. Require one complete observation.
+llamaExecutionCost :: String -> Maybe ProtoInference.WorkerExecutionCost
+llamaExecutionCost stderrOutput =
+  case mapMaybe parse (lines stderrOutput) of
+    [cost] -> Just cost
+    _ -> Nothing
+  where
+    parse line =
+      case words line of
+        timestamp : "I" : entry
+          | [minutes, seconds, milliseconds, microseconds] <- Text.splitOn "." (Text.pack timestamp),
+            all (Text.all isDigit) [minutes, seconds, milliseconds, microseconds],
+            not (Text.null minutes),
+            map Text.length [seconds, milliseconds, microseconds] == [2, 3, 3] ->
+              parseTiming entry
+        "I" : entry -> parseTiming entry
+        entry -> parseTiming entry
+    parseTiming [source, "total", "time", "=", duration, "ms", "/", positions, "tokens"]
+      | source `elem` ["common_perf_print:", "llama_perf_context_print:"],
+        Just milliseconds <- readMaybe duration :: Maybe Double,
+        milliseconds > 0,
+        milliseconds < fromIntegral (maxBound :: Word64) / 1000000,
+        Just count <- readMaybe positions :: Maybe Integer,
+        let nanoseconds = round (milliseconds * 1000000),
+        validWord64 count,
+        validWord64 nanoseconds =
+          Just $
+            set (field @"positions") (fromInteger count) $
+              set (field @"elapsedNanoseconds") (fromInteger nanoseconds) defMessage
+    parseTiming _ = Nothing
+    validWord64 value = value > 0 && value <= toInteger (maxBound :: Word64)
+
 nativeRunnerResult :: ModelDescriptor -> EngineBinding -> InferenceRequest -> Maybe WorkerModelCacheConfig -> ExitCode -> String -> String -> IO (Either ErrorResponse Text)
 nativeRunnerResult model engineBinding request maybeModelCacheConfig exitCode stdoutOutput stderrOutput =
   case exitCode of
@@ -1570,10 +1637,12 @@ buildWorkerRequest paths maybeModelCacheConfig executableModel request cacheObse
                               set (field @"conversationPrefix") verifiedTurns $
                                 set (field @"conversationPrefixHash") verifiedHash $
                                   set (field @"kvCacheDisposition") dispositionLabel $
-                                    setWorkerModelCacheFields maybeModelCacheConfig defMessage
+                                    set (field @"maybe'cpuExecution") cpuExecution $
+                                      setWorkerModelCacheFields maybeModelCacheConfig defMessage
   where
     model = executableModelDescriptor executableModel
     engineBinding = executableModelEngine executableModel
+    cpuExecution = workerCpuExecution <$> executionCpuParameters (modelExecutionShape model)
     verifiedTurns = maybe [] (map workerConversationTurn . Prefix.verifiedPrefixTurns) maybeVerifiedPrefix
     verifiedHash =
       maybe "" (unPrefixHash . Prefix.verifiedPrefixHash) maybeVerifiedPrefix
@@ -1583,6 +1652,17 @@ buildWorkerRequest paths maybeModelCacheConfig executableModel request cacheObse
     dispositionLabel =
       KVCache.kvCacheDispositionLabel
         (workerCacheDisposition engineBinding cacheObservation)
+
+workerCpuExecution :: CpuExecutionParameters -> ProtoInference.WorkerCpuExecution
+workerCpuExecution parameters =
+  set (field @"intraOpThreads") (fromIntegral (cpuIntraOpThreads parameters)) $
+    set (field @"weightPrecision") precision defMessage
+  where
+    precision =
+      case cpuWeightPrecision parameters of
+        CpuFloat32 -> ProtoInference.WORKER_WEIGHT_PRECISION_FLOAT32
+        CpuFloat16 -> ProtoInference.WORKER_WEIGHT_PRECISION_FLOAT16
+        CpuBFloat16 -> ProtoInference.WORKER_WEIGHT_PRECISION_BFLOAT16
 
 -- | Reuse is claimed only when this binding can hold state at all and the
 -- daemon observed that it already holds this exact prefix.

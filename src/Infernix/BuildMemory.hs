@@ -793,6 +793,7 @@ data ToolchainInvocation
   | -- | One fixed Darwin-only Apple materializer cohort mode.
     ToolchainDarwinAppleMaterializerTest DarwinAppleMaterializerTest
   | ToolchainNvidiaValidationTest NvidiaValidationTest
+  | ToolchainIntegration FilePath
   deriving (Eq, Show)
 
 data NvidiaValidationTest
@@ -862,6 +863,8 @@ toolchainInvocationArguments authority invocation =
         ToolchainTest suite -> ["test", toolchainTestSuiteName suite, "--enable-tests"]
         ToolchainNvidiaValidationTest test ->
           ["test", toolchainTestSuiteName UnitSuite, "--enable-tests", "--test-show-details=direct", "--test-options=" <> nvidiaValidationTestOption test]
+        ToolchainIntegration report ->
+          ["test", toolchainTestSuiteName IntegrationSuite, "--enable-tests", "--test-show-details=direct", "--test-option=--integration-report", "--test-option=" <> report]
         ToolchainCabalFormat ->
           [ "test",
             "--project-file=test/cabal-format/cabal.project",
@@ -933,6 +936,7 @@ toolchainInvocationLabel authority invocation =
       "cabal test " <> toolchainTestSuiteName suite <> " --enable-tests"
     ToolchainNvidiaValidationTest test ->
       "cabal test " <> toolchainTestSuiteName UnitSuite <> " --enable-tests --test-options=" <> nvidiaValidationTestOption test
+    ToolchainIntegration _ -> "cabal test " <> toolchainTestSuiteName IntegrationSuite <> " --enable-tests"
     ToolchainCabalFormat ->
       "cabal test --project-file=test/cabal-format/cabal.project "
         <> "--builddir="

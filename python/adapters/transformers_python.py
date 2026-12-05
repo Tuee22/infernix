@@ -6,13 +6,14 @@ from typing import Any, cast
 from adapters.common import (
     AdapterContext,
     ConversationTurn,
+    TextResult,
     run_context_adapter,
     run_setup_from_argv,
 )
 from adapters.model_cache import get_model_path
 
 
-def transform(context: AdapterContext) -> str:
+def transform(context: AdapterContext) -> TextResult:
     # Phase 4 Sprint 4.7: real Transformers + PyTorch generation over a
     # prebuilt host wheel. The frameworks are lazy-imported so the
     # `poetry run check-code` gate stays machine-independent (see
@@ -27,14 +28,29 @@ def transform(context: AdapterContext) -> str:
             "install the prebuilt host wheels for the transformers engine."
         ) from exc
     weights_dir = get_model_path(context.model_id)
-    device = _preferred_torch_device(torch)
+    device = (
+        "cpu" if context.cpu_execution is not None else _preferred_torch_device(torch)
+    )
+    if device == "cpu" and context.cpu_execution is None:
+        raise RuntimeError(
+            "the Transformers placement has no admitted CPU execution profile"
+        )
+    load_dtype = (
+        context.cpu_execution.torch_dtype(torch)
+        if context.cpu_execution is not None
+        else "auto"
+    )
     tokenizer = AutoTokenizer.from_pretrained(str(weights_dir), local_files_only=True)
     model = AutoModelForCausalLM.from_pretrained(
         str(weights_dir),
-        torch_dtype="auto",
+        torch_dtype=load_dtype,
         local_files_only=True,
         low_cpu_mem_usage=True,
     )
+    if context.cpu_execution is not None and model.dtype != load_dtype:
+        raise RuntimeError(
+            f"Transformers loaded weights as {model.dtype}, expected {load_dtype}"
+        )
     model = model.to(device)
     model.eval()
     # Phase 7 Sprint 7.31: this engine holds no state between requests, so the
@@ -52,7 +68,9 @@ def transform(context: AdapterContext) -> str:
     continuation: str = tokenizer.decode(
         generated[0][prompt_length:], skip_special_tokens=True
     )
-    return continuation
+    return TextResult(
+        continuation, positions=int(generated.shape[1]) - 1, weight_dtype=model.dtype
+    )
 
 
 def _tokenize_prompt(tokenizer: Any, turns: list[ConversationTurn]) -> dict[str, Any]:

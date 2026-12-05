@@ -76,6 +76,7 @@ module Infernix.ExecutionPlan
   )
 where
 
+import Data.Bifunctor (second)
 import Data.Char (isAsciiLower, isDigit, isSpace)
 import Data.List (group, sort)
 import Data.List.NonEmpty (NonEmpty (..))
@@ -817,11 +818,11 @@ refineRuntimePlan (RuntimeObservation observations requirementObservations) comp
     -- cannot state what it needs is not a row that can be safely admitted, and
     -- an explicit unavailable placement is visible and actionable where a
     -- constant is neither.
-    derivedRequirements =
-      Map.fromList
-        [ (requirementId, derivation)
-        | ModelRequirementObservation requirementId derivation <- requirementObservations
-        ]
+    derivedRequirements = Map.fromList (map requirementEntry requirementObservations)
+    requirementEntry (ModelRequirementObservation requirementId derivation) =
+      (requirementId, fmap (,Nothing) derivation)
+    requirementEntry (RefinedModelRequirementObservation requirementId derivation) =
+      (requirementId, fmap (second Just) derivation)
     admitted =
       [ ( placementId,
           admitOnePlacement placementId (placementDescriptor placement)
@@ -832,7 +833,7 @@ refineRuntimePlan (RuntimeObservation observations requirementObservations) comp
       case Map.lookup placementId derivedRequirements of
         Nothing -> Left (underivableModel descriptor missingDerivationReason)
         Just (Left derivationReason) -> Left (underivableModel descriptor derivationReason)
-        Just (Right requirement) ->
+        Just (Right (requirement, executionShape)) ->
           case admitPlacementResources runtimeModeValue budget descriptor requirement of
             Left admissionError ->
               Left
@@ -840,7 +841,7 @@ refineRuntimePlan (RuntimeObservation observations requirementObservations) comp
                   { unavailableDescriptor = descriptor,
                     unavailableReason = admissionError
                   }
-            Right resources -> Right resources
+            Right resources -> Right (resources, executionShape)
     underivableModel descriptor derivationReason =
       UnavailableModel
         { unavailableDescriptor = descriptor,
@@ -882,11 +883,16 @@ refineRuntimePlan (RuntimeObservation observations requirementObservations) comp
     unexpectedErrors =
       map UnexpectedPlacementObservation (Set.toList (observationIds `Set.difference` placementIds))
     refined =
-      [ (placementId, refinePlacement placementId placement resources observation)
+      [ (placementId, refinePlacement placementId (placementWithShape executionShape placement) resources observation)
       | (placementId, placement) <- Map.toList (compiledPlacements compiledPlan),
-        Just resources <- [Map.lookup placementId admittedResources],
+        Just (resources, executionShape) <- [Map.lookup placementId admittedResources],
         [observation] <- [Map.findWithDefault [] placementId observationsById]
       ]
+    placementWithShape Nothing placement = placement
+    placementWithShape (Just shape) placement =
+      placement
+        { placementDescriptor = (placementDescriptor placement) {Types.modelExecutionShape = shape}
+        }
     refinementErrors =
       noAdmissiblePlacementErrors
         <> duplicateErrors

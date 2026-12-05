@@ -1282,9 +1282,8 @@ validateInvocationBinding
 -- The cache-bearing operands come from the descriptor's carried execution
 -- shape. The engine invocation and its pre-flight projection both consume this
 -- one value, so admission, projection, and execution cannot silently choose
--- different context or generation bounds. Thread count and device-layer count
--- remain properties of this sealed CPU-native artifact binding; neither is a
--- second spelling of a field carried by 'ModelExecutionShape'.
+-- different context, generation, or thread bounds. The device-layer count
+-- remains a property of this sealed CPU-native artifact binding.
 llamaNativeExecution ::
   NativeArtifactInvocation ->
   Projection.LlamaNativeExecution
@@ -1292,7 +1291,7 @@ llamaNativeExecution invocation =
   Projection.LlamaNativeExecution
     { Projection.llamaExecutionContextLength = executionContextLength shape,
       Projection.llamaExecutionGenerationBound = executionGenerationBound shape,
-      Projection.llamaExecutionThreads = 1,
+      Projection.llamaExecutionThreads = Maybe.fromMaybe 1 (executionNativeThreads shape),
       Projection.llamaExecutionGpuLayers = 0
     }
   where
@@ -1342,7 +1341,7 @@ renderNativeArtifactArguments installRoot invocation =
           "--file",
           inputFile,
           "--threads",
-          "1",
+          show (Maybe.fromMaybe 1 (executionNativeThreads (nativeInvocationExecutionShape invocation))),
           "--no-timestamps",
           "--language",
           "en",
@@ -1432,7 +1431,9 @@ testNativeExecutionShape =
       executionBatchSize = 1,
       executionGenerationBound = 32,
       executionCacheElementWidth = 2,
-      executionLoadStrategy = LoadResidentHost
+      executionLoadStrategy = LoadResidentHost,
+      executionCpuParameters = Nothing,
+      executionNativeThreads = Nothing
     }
 
 requireNativeArtifactCache ::

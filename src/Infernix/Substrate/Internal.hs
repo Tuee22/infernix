@@ -659,7 +659,9 @@ modelExecutionShapeFromDhall modelIdValue rawShape = do
         executionBatchSize = batchSize,
         executionGenerationBound = generationBound,
         executionCacheElementWidth = cacheElementWidth,
-        executionLoadStrategy = loadStrategyFromDhall (dhallShapeLoadStrategy rawShape)
+        executionLoadStrategy = loadStrategyFromDhall (dhallShapeLoadStrategy rawShape),
+        executionCpuParameters = Nothing,
+        executionNativeThreads = Nothing
       }
   where
     shapeNatural fieldName =

@@ -28,6 +28,10 @@ module Infernix.Models.Requirement
     deriveModelRequirementFromHeader,
     deriveModelRequirementFromStagedPrefix,
     deriveModelRequirementFromStagedEdges,
+    deriveModelRequirementWithCpu,
+    deriveModelRequirementFromStagedPrefixWithCpu,
+    deriveModelRequirementFromStagedEdgesWithCpu,
+    deriveModelRequirementFromHeaderWithCpu,
     keyValueCacheBytes,
     modelRequirementBytesToMib,
   )
@@ -36,6 +40,7 @@ where
 import Data.ByteString (ByteString)
 import Data.Char (isDigit)
 import Data.List (nub)
+import Data.Maybe (mapMaybe)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Infernix.Models.Artifact
@@ -47,17 +52,22 @@ import Infernix.Models.Artifact
         artifactHeaderWeightBytes
       ),
     ArtifactHeaderError,
-    ArtifactTensor (artifactTensorName, artifactTensorShape),
+    ArtifactTensor (artifactTensorBytes, artifactTensorHalfPrecision, artifactTensorName, artifactTensorShape),
     artifactHeaderErrorText,
     readArtifactHeader,
     readArtifactHeaderWithSize,
     readTorchArtifactEdges,
   )
 import Infernix.Types
-  ( ModelDescriptor (modelExecutionShape, modelGeometry, modelId),
+  ( CpuExecution (..),
+    CpuExecutionParameters (..),
+    CpuFeatures (..),
+    CpuWeightPrecision (..),
+    ModelDescriptor (modelExecutionShape, modelGeometry, modelId, selectedEngine),
     ModelExecutionShape
       ( executionCacheElementWidth,
         executionContextLength,
+        executionCpuParameters,
         executionLoadStrategy
       ),
     ModelGeometry
@@ -83,7 +93,8 @@ data DerivedModelRequirement = DerivedModelRequirement
     derivedCacheBytes :: Integer,
     derivedLargestTensorBytes :: Integer,
     derivedPrefixBytes :: Integer,
-    derivedPrefixDigest :: Text
+    derivedPrefixDigest :: Text,
+    derivedExecutionShape :: ModelExecutionShape
   }
   deriving (Eq, Show)
 
@@ -92,15 +103,19 @@ deriveModelRequirement ::
   ModelDescriptor ->
   FilePath ->
   IO (Either Text DerivedModelRequirement)
-deriveModelRequirement model artifactPath = do
+deriveModelRequirement = deriveModelRequirementWithCpu Nothing
+
+deriveModelRequirementWithCpu :: Maybe CpuExecution -> ModelDescriptor -> FilePath -> IO (Either Text DerivedModelRequirement)
+deriveModelRequirementWithCpu cpu model artifactPath = do
   headerResult <- readArtifactHeader artifactPath
-  pure (completeDerivation model headerResult)
+  pure (completeDerivation cpu model headerResult)
 
 completeDerivation ::
+  Maybe CpuExecution ->
   ModelDescriptor ->
   Either ArtifactHeaderError ArtifactHeader ->
   Either Text DerivedModelRequirement
-completeDerivation model headerResult =
+completeDerivation cpu model headerResult =
   case headerResult of
     Left headerError ->
       Left
@@ -109,7 +124,7 @@ completeDerivation model headerResult =
             <> ": "
             <> artifactHeaderErrorText headerError
         )
-    Right header -> deriveModelRequirementFromHeader model header
+    Right header -> deriveModelRequirementFromHeaderWithCpu cpu model header
 
 -- | Derive from a file holding only the artifact's leading bytes, with the
 -- artifact's own total size supplied separately.
@@ -118,26 +133,37 @@ deriveModelRequirementFromStagedPrefix ::
   FilePath ->
   Integer ->
   IO (Either Text DerivedModelRequirement)
-deriveModelRequirementFromStagedPrefix model prefixPath artifactBytes = do
+deriveModelRequirementFromStagedPrefix = deriveModelRequirementFromStagedPrefixWithCpu Nothing
+
+deriveModelRequirementFromStagedPrefixWithCpu :: Maybe CpuExecution -> ModelDescriptor -> FilePath -> Integer -> IO (Either Text DerivedModelRequirement)
+deriveModelRequirementFromStagedPrefixWithCpu cpu model prefixPath artifactBytes = do
   headerResult <- readArtifactHeaderWithSize prefixPath artifactBytes
-  pure (completeDerivation model headerResult)
+  pure (completeDerivation cpu model headerResult)
 
 -- | Derive from bounded edges of the same staged PyTorch object.
 deriveModelRequirementFromStagedEdges ::
   ModelDescriptor -> Integer -> ByteString -> ByteString -> Either Text DerivedModelRequirement
-deriveModelRequirementFromStagedEdges model total prefix suffix =
-  completeDerivation model (readTorchArtifactEdges total prefix suffix)
+deriveModelRequirementFromStagedEdges = deriveModelRequirementFromStagedEdgesWithCpu Nothing
+
+deriveModelRequirementFromStagedEdgesWithCpu :: Maybe CpuExecution -> ModelDescriptor -> Integer -> ByteString -> ByteString -> Either Text DerivedModelRequirement
+deriveModelRequirementFromStagedEdgesWithCpu cpu model total prefix suffix =
+  completeDerivation cpu model (readTorchArtifactEdges total prefix suffix)
 
 -- | The pure half: everything except reading the file.
 deriveModelRequirementFromHeader ::
   ModelDescriptor ->
   ArtifactHeader ->
   Either Text DerivedModelRequirement
-deriveModelRequirementFromHeader model header = do
-  cacheBytes <- modelCacheBytes model header
-  let weightBytes = artifactHeaderWeightBytes header
-      largestBytes = artifactHeaderLargestTensorBytes header
-      shape = modelExecutionShape model
+deriveModelRequirementFromHeader = deriveModelRequirementFromHeaderWithCpu Nothing
+
+deriveModelRequirementFromHeaderWithCpu :: Maybe CpuExecution -> ModelDescriptor -> ArtifactHeader -> Either Text DerivedModelRequirement
+deriveModelRequirementFromHeaderWithCpu cpu model header = do
+  let tensors = artifactHeaderTensors header
+      shape = maybe (modelExecutionShape model) (cpuExecutionShape model header) cpu
+      precision = cpuWeightPrecision <$> executionCpuParameters shape
+      weightBytes = artifactHeaderWeightBytes header + sum (map (addedWeightBytes precision) tensors)
+      largestBytes = maximum (artifactHeaderLargestTensorBytes header : map (residentTensorBytes precision) tensors)
+  cacheBytes <- modelCacheBytes (model {modelExecutionShape = shape}) header
   requirement <-
     case executionLoadStrategy shape of
       LoadResidentHost ->
@@ -153,7 +179,8 @@ deriveModelRequirementFromHeader model header = do
         derivedCacheBytes = cacheBytes,
         derivedLargestTensorBytes = largestBytes,
         derivedPrefixBytes = artifactHeaderPrefixBytes header,
-        derivedPrefixDigest = artifactHeaderPrefixDigest header
+        derivedPrefixDigest = artifactHeaderPrefixDigest header,
+        derivedExecutionShape = shape
       }
   where
     mintHostResident hostMib =
@@ -165,6 +192,34 @@ deriveModelRequirementFromHeader model header = do
         <> modelId model
         <> " is not admissible: "
         <> Text.pack reason
+
+cpuExecutionShape :: ModelDescriptor -> ArtifactHeader -> CpuExecution -> ModelExecutionShape
+cpuExecutionShape model header cpu =
+  shape
+    { executionCpuParameters = Just (CpuExecutionParameters precision (observedCpuThreads cpu)),
+      executionCacheElementWidth = max (executionCacheElementWidth shape) cacheWidth
+    }
+  where
+    shape = modelExecutionShape model
+    halfTypes = nub (mapMaybe artifactTensorHalfPrecision (artifactHeaderTensors header))
+    features = observedCpuFeatures cpu
+    precision
+      | selectedEngine model == "Transformers + PyTorch CPU" =
+          case halfTypes of
+            [CpuFloat16] | supportsFloat16 features -> CpuFloat16
+            [CpuBFloat16] | supportsBFloat16 features -> CpuBFloat16
+            _ -> CpuFloat32
+      | otherwise = CpuFloat32
+    cacheWidth = if precision == CpuFloat32 then 4 else 2
+
+addedWeightBytes :: Maybe CpuWeightPrecision -> ArtifactTensor -> Integer
+addedWeightBytes (Just CpuFloat32) tensor
+  | Just _ <- artifactTensorHalfPrecision tensor = artifactTensorBytes tensor
+addedWeightBytes _ _ = 0
+
+residentTensorBytes :: Maybe CpuWeightPrecision -> ArtifactTensor -> Integer
+residentTensorBytes precision tensor =
+  artifactTensorBytes tensor + addedWeightBytes precision tensor
 
 -- | Round a byte quantity up to whole MiB, so a requirement never understates
 -- what the artifact states.
