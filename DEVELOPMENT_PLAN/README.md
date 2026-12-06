@@ -14,9 +14,10 @@ govern this plan.
 ## Current execution gate
 
 Phases 0, 2, 3, and 5 are `Done`. Phases 1, 4, 6, and 7 are `Active` with new or reopened sprints, and Phases 8–9 remain `Active` with their scoped cohort gates.
-[Open waves R1, R4, R6, R7, R8, and R9](cohort-validation-waves.md#wave-table) each require one selected accelerator plus
-`linux-cpu`, and one pair of full-suite runs on one frozen source discharges them
-([shared closure runs](cohort-validation-waves.md#shared-closure-runs)). The [phase table](#current-phase-overview) is the sole phase-status summary.
+[Open waves R1, R4, R6, R7, R8, and R9](cohort-validation-waves.md#wave-table) each require one
+selected accelerator plus `linux-cpu`. A pair of full-suite runs on one frozen source can discharge
+multiple [ready waves](cohort-validation-waves.md#shared-closure-runs). The
+[phase table](#current-phase-overview) is the sole phase-status summary.
 
 Open work proceeds in this order, finishing each sprint's code-side closure and machine-independent
 gates before the next, as the [standards](development_plan_standards.md) require:
@@ -28,9 +29,11 @@ gates before the next, as the [standards](development_plan_standards.md) require
 5. Sprints 8.15 and 9.12 — cohort gates only.
 6. The shared closure runs, with a phase's attestation row appended for each wave its bounded inventory passes.
 
-The current execution gate is Sprint 4.52's native Linux CPU calibration. On the available Apple
-M1, TinyLlama measures 139.0 ms per position against the 75 ms ceiling at the delivered two-CPU quota.
-The Phase 4 record carries the samples and the skipped per-model check.
+Wave R1 is the earliest open phase sign-off. Sprint 1.62 has native Apple Silicon code-side closure
+and a native amd64 `linux-cpu` full-suite receipt verified through Phase 1. Its remaining gate is
+the `apple-silicon` full suite verified through Phase 1 against the same frozen implementation.
+[Wave R4](cohort-validation-waves.md#wave-table) tracks the M1 calibration blocker and the native
+amd64 calibration evidence from the R1 run.
 
 The retained attestation table has no closure tuple for Phase 7. This is an evidence
 gap, not proof that historical tests never ran. Recover a reliable record of the required checks or rerun the gates; do not invent a PASS. Existing tuples retain their historical facts and
@@ -192,7 +195,7 @@ trust the phase document.
 | Phase | Current status | Current gate and retained implementation state |
 |-------|----------------|------------------------------------------------|
 | 0 | Done | Frozen at Sprint 0.36; no new Phase 0 work. |
-| 1 | Active | [Sprint 1.62](phase-1-repository-and-control-plane-foundation.md) has native Apple Silicon code-side closure. [Wave R1](cohort-validation-waves.md#wave-table) retains the owner-scoped cohort gate. Retained scope: [Sprints 1.44–1.61](phase-1-repository-and-control-plane-foundation.md) and the [Phase 1 attestation](cohort-validation-waves.md#recorded-attestations): validation, lifecycle and resource authority, pinned image distribution, durable dispatch, retained storage, and browser continuity. |
+| 1 | Active | [Sprint 1.62](phase-1-repository-and-control-plane-foundation.md) has native Apple Silicon code-side closure and a native amd64 `linux-cpu` receipt verified through Phase 1. The Apple Silicon full suite remains open in [Wave R1](cohort-validation-waves.md#wave-table). Retained scope: [Sprints 1.44–1.61](phase-1-repository-and-control-plane-foundation.md) and the [Phase 1 attestation](cohort-validation-waves.md#recorded-attestations): validation, lifecycle and resource authority, pinned image distribution, durable dispatch, retained storage, and browser continuity. |
 | 2 | Done | [Sprint 2.19](phase-2-kind-cluster-storage-and-lifecycle.md) and the [Phase 2 attestation](cohort-validation-waves.md#recorded-attestations): retained MinIO ownership and access across reconciliation. |
 | 3 | Done | [Sprint 3.18](phase-3-platform-services-and-edge-routing.md) and the [Phase 3 attestation](cohort-validation-waves.md#recorded-attestations): platform, routes, and registry publication. |
 | 4 | Active | [Sprint 4.51](phase-4-inference-service-and-durable-runtime.md) has native Apple Silicon code-side closure and sampled build-memory evidence. [Sprint 4.52](phase-4-inference-service-and-durable-runtime.md) is `Blocked` by native Linux CPU calibration on the available M1, and Sprint 4.53 depends on it for the acknowledgement window; [Wave R4](cohort-validation-waves.md#wave-table). Retained scope: [Sprint 4.50](phase-4-inference-service-and-durable-runtime.md) and the [Phase 4 attestation](cohort-validation-waves.md#recorded-attestations): real cache lifecycle, complete accounting, and behavioral realness for required inference successes. |

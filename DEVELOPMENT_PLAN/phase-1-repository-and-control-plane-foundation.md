@@ -13,11 +13,18 @@
 
 Sprints 1.1–1.61 are implemented and validated. The selected `apple-silicon` and native `linux-cpu` full suites are recorded in [Recorded Attestations](cohort-validation-waves.md#recorded-attestations).
 
-Sprint 1.62 gives every required check an owner phase so that a closure reads only the evidence its own phase and earlier phases own. The selected sign-off is `apple-silicon` plus native `linux-cpu`, recorded in Wave R1 in [cohort-validation-waves.md](cohort-validation-waves.md), against one frozen implementation. Wave R1 is validated on the scoped inventory this sprint introduces.
+Sprint 1.62 has code-side closure on native Apple Silicon and a native amd64 `linux-cpu` full-suite
+receipt verified through Phase 1. The Apple Silicon full-suite receipt remains open in
+[Wave R1](cohort-validation-waves.md#wave-table).
 
 ## Current Repo Assessment
 
-The binary owns validation, launcher identity, configuration generation, lifecycle authority, bounded resource admission, and retained-storage selection. The required-check inventory is closed and typed but carries no owner: a closure for any phase reads the whole aggregate result, so a defect in newer behavior blocks the attestation of older behavior. Sprint 1.62 owns that gap. The chart and warmup inventory use the same pinned multi-architecture MinIO distribution. Browser artifact and upload state survives asynchronous view replacement, and queued dispatch remains bound to its reconstructed durable prefix.
+The binary owns validation, launcher identity, configuration generation, lifecycle authority,
+bounded resource admission, and retained-storage selection. Each required check and integration
+group has a typed owner. The verifier checks the inventory through the selected phase and reports
+the outcomes owned by later phases. The chart and warmup inventory use the same pinned
+multi-architecture MinIO distribution. Browser artifact and upload state survives asynchronous
+view replacement, and queued dispatch remains bound to its reconstructed durable prefix.
 
 ## Substrate Foundation
 
@@ -3412,19 +3419,16 @@ None.
 
 **Status**: Active
 **Code-side closure**: Complete on native Apple Silicon. The governed build, focused docs and plan gates, all 9 aggregate lint checks, and all 7 aggregate unit checks pass. The aggregate receipts share source inventory SHA-256 `00934efcee61c4aa322f7f99d946a8d8076846fe48928d6342740a1de402588a`.
-**Cohort gate**: Wave R1 — selected `apple-silicon` plus native `linux-cpu`.
+**Cohort gate**: Wave R1 — native amd64 `linux-cpu` verified through Phase 1. The `apple-silicon` full suite remains open.
 **Blocked by**: nothing — Sprint 1.61 is closed.
-**Implementation targets**: `src/Infernix/Validation.hs`, `src/Infernix/CLI.hs`, `src/Infernix/CommandRegistry.hs`, `src/Infernix/BuildMemory.hs`, `test/integration/Spec.hs`, `test/unit/Spec.hs`
+**Implementation**: `src/Infernix/Validation.hs`, `src/Infernix/CLI.hs`, `src/Infernix/CommandRegistry.hs`, `src/Infernix/BuildMemory.hs`, `test/integration/Spec.hs`, `test/unit/Spec.hs`
 **Docs to update**: `documents/engineering/testing.md`, `documents/development/testing_strategy.md`, `documents/development/demo_app_test_plan.md`, `documents/reference/cli_reference.md`, `documents/reference/cli_surface.md`
 
 ### Objective
 
-Make a phase's closure evidence the part of the run that phase owns. Every phase closes on one
-`infernix test all` result, and that result includes assertions for behavior introduced by later
-phases, so a defect in newer behavior currently prevents the attestation of older behavior even
-though the older phase's own checks passed. A plan whose earlier phases cannot close without later
-ones is not workable in numerical order, so the closure inventory is owner-scoped and the aggregate
-integration check is ordered by owner.
+Each phase closes on the checks owned by that phase and its predecessors in the `infernix test all`
+receipt. The aggregate integration check executes groups in owner order within one cluster
+lifetime.
 
 ### Deliverables
 
@@ -3460,9 +3464,10 @@ integration check is ordered by owner.
 
 ### Remaining Work
 
-Record Wave R1's selected `apple-silicon` plus native
-`linux-cpu` full-suite results against one frozen implementation, shared with the other open waves
-as Section Q allows.
+Run `infernix test all` on an Apple Silicon host against the frozen implementation from
+[Wave R1's native amd64 CPU run](cohort-validation-waves.md#evidence-for-open-waves). Verify the
+Apple receipt through Phase 1 and record the paired sign-off in
+[Recorded Attestations](cohort-validation-waves.md#recorded-attestations).
 
 ## Documentation Requirements
 

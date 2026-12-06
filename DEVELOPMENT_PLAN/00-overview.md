@@ -55,7 +55,9 @@ and the current finding-to-sprint map. Phase 0 is frozen; follow-on work in Phas
 validation provenance, lifecycle authority, artifact reality, web containment, memory observation,
 durable replay, cancellation, media bounds, configuration generation, and evidence retention.
 
-Phases 1 through 4 retain their recorded cohort attestations.
+Sprint 1.62 has code-side closure on native Apple Silicon and a native amd64 `linux-cpu` full-suite
+receipt verified through Phase 1. The Apple Silicon full-suite receipt remains open in
+[Wave R1](cohort-validation-waves.md#wave-table).
 
 The existing platform and engine implementations remain the starting point. No code change or
 new validation result is implied by the documentation refactor. In particular, a cache marker is
@@ -63,9 +65,9 @@ not hydrated model state, a matching prefix hash is not an engine KV cache, rank
 `IO` does not prove lifetime containment, and AST checks cannot prove that output came from a model.
 
 [Open waves](cohort-validation-waves.md#wave-table) separate code-side closure from the chosen
-accelerator plus `linux-cpu` sign-off. Phases 2, 3, 5, and 7 lack retained closure tuples and require
-recoverable evidence or a rerun. Existing attestations remain unchanged and are not extended to
-new work. The [deletion ledger](legacy-tracking-for-deletion.md) names only still-existing
+accelerator plus `linux-cpu` sign-off. Phase 7 requires recoverable closure evidence or a rerun.
+Each retained attestation applies to its recorded scope. The
+[deletion ledger](legacy-tracking-for-deletion.md) names only still-existing
 shortcut or compatibility surfaces awaiting removal.
 
 ## Supported Outcome

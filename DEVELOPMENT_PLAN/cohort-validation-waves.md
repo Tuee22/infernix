@@ -26,8 +26,8 @@
 
 | Wave | Phase | Chosen accelerator | Paired lane | Gate | State |
 |------|-------|--------------------|-------------|------|-------|
-| R1 | 1 | `apple-silicon` | `linux-cpu` | Sprint 1.62; `infernix test all` on both lanes, verified against the Phase 1 closure bound | Code-side gates passed on native Apple Silicon; full suites pending |
-| R4 | 4 | `apple-silicon` | `linux-cpu` | Sprints 4.51–4.53; `infernix test all` on both lanes, verified against the Phase 4 closure bound | Sprint 4.51 code-side gates and Sprint 4.52 Apple lint and unit gates passed. Native ARM64 calibration on the available M1 is blocked at TinyLlama (139.0 ms per position against 75 ms). Sprint 4.53 and the full suites are pending. |
+| R1 | 1 | `apple-silicon` | `linux-cpu` | Sprint 1.62; `infernix test all` on both lanes, verified against the Phase 1 closure bound | Code-side gates passed on native Apple Silicon. Native amd64 `linux-cpu` verified through Phase 1. Apple Silicon full suite pending against the same frozen implementation. |
+| R4 | 4 | `apple-silicon` | `linux-cpu` | Sprints 4.51–4.53; `infernix test all` on both lanes, verified against the Phase 4 closure bound | Sprint 4.51 code-side gates and Sprint 4.52 Apple lint and unit gates passed. Native ARM64 calibration on the M1 is blocked at TinyLlama (139.0 ms per position against 75 ms). The R1 receipt records passing native amd64 calibration and runtime groups, with TinyLlama at 20.9 ms per position. Sprint 4.53 and the R4 full-suite sign-off are pending. |
 | R6 | 6 | `apple-silicon` | `linux-cpu` | Sprint 6.56; `infernix test all` on both lanes, verified against the Phase 6 closure bound | Sprint 6.56 awaits Sprint 4.52 calibration; full suites pending |
 | R7 | 7 | `apple-silicon` | `linux-cpu` | Sprints 7.30–7.34; `infernix test all` on both lanes, verified against the Phase 7 closure bound | Sprints 7.30 and 7.33 code-side gates passed; Sprints 7.31–7.32 outstanding code-side work; Sprint 7.34 not started; full suites pending |
 | R8 | 8 | `apple-silicon` | `linux-cpu` | Sprints 8.15; `infernix test all` on both lanes, verified against the Phase 8 closure bound | Code-side gates passed; full suites pending |
@@ -35,23 +35,27 @@
 
 ### Shared closure runs
 
-The waves are discharged by one pair of full-suite runs on one frozen source, not by one pair per
-wave. Implement and run the machine-independent gates in numerical order, completing each sprint's
-code-side closure; when every open wave's code-side closure is complete on one source, run
-`infernix test all` once on `apple-silicon` and once on native `linux-cpu`. Each phase then appends
-its own attestation row recording the closure bound it was verified against, and a phase whose
-bounded inventory passed closes even when a later-owned group in the same run failed (Section Q,
-closure scope by owner). A later-owned failure keeps its own wave open and is the next sprint's
-backlog; it never reopens an earlier row.
+One pair of full-suite runs on one frozen source can discharge every wave whose code-side closure
+is complete on that source. Run the machine-independent gates in numerical order. For the ready
+waves, run `infernix test all` on `apple-silicon` and native `linux-cpu` and verify each receipt
+through the phase seeking closure. Append an attestation row for each phase whose bounded inventory
+passes on both lanes. A failed later-owned group keeps its own wave open according to Section Q's
+owner scope.
 
 On a 16 GiB Apple host the Apple lane needs Sprint 4.51's calibrated budget floors in the frozen
 source: the unmodified floor needs a VM of at most 4 GiB for the host build and about 12 GiB or more
 for the in-VM image build. That is a property of the source the run is taken on, not a dependency of
 one wave on another wave's closure.
 
-All rows are open obligations, not scheduled or completed runs. The paired CPU lane is native arm64
-or amd64 as recorded by the actual run; emulated Apple/Linux execution does not qualify. Hardware
-sign-off remains independent from the next phase's implementation gate.
+Wave rows remain open until both required lanes verify the same frozen implementation. The paired
+CPU lane is native arm64 or amd64 as recorded by the actual run. Hardware sign-off remains
+independent from the next phase's implementation gate.
+
+### Evidence for open waves
+
+| Wave | Lane | Tested source | Gate | Outcome |
+|------|------|---------------|------|---------|
+| R1 | Native amd64 `linux-cpu` | `509598ef2581a180ec9ed2d3cc4932849a580481`, source inventory SHA-256 `b974fe91f1c3e6c5564d4ba8e305948aa2905fab3231e1e54e042b262efc2787` | `infernix test all` and `infernix internal verify-validation-receipt all PATH --through-phase 1` | `run-JLfvCm`, 27/27 required checks and 21/21 browser tests passed, 14/14 Phase 1 and earlier checks verified |
 
 ## Recorded Attestations
 
