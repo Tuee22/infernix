@@ -139,6 +139,22 @@ fabricated pass.
   fabricated result.
 - `infernix lint docs` rejects the retired fabrication-blessing doc phrases.
 
+## Semantic acceptance by result family
+
+A required positive row needs a source/build identity, model and weight identity, correlated request, declared placement, observed device, terminal result, and a family-specific assertion over the returned content. The engine-handler log correlates the request with its handler. Couple it to an observation of the model call and backend placement that a successful result formatter cannot mint by itself. For GPU claims observe device use by the relevant worker during the request; a capability listing or an unrelated process occupying VRAM is insufficient. Identify exact observability limits per engine. A row with insufficient evidence stays open.
+
+| Family | Positive case and mutation that should fail |
+|---|---|
+| LLM | Ask two controlled questions with disjoint, machine-checkable answer properties and allow documented equivalent forms. Reject prompt echo, arbitrary varying prose, swapped answers and stale continuation. Preserve genuine agreement where two prompts can legitimately have the same answer. |
+| Speech | Use independently recorded utterances with different target phrases. Normalize and test the expected words with a documented tolerance. Reject a transcript copied from the first utterance. |
+| Image and video generation | Decode the full image or frame sequence. Use controlled, contrasting prompts with measurable visual or temporal properties and a reviewed independent scoring rule. Reject fixed well-formed media, swapped outputs and a static frame repeated as video where motion is required. |
+| Audio generation | Decode samples and measure a task-relevant contrast on paired prompts using a calibrated oracle. Reject silence, repeated fixture audio and unrelated input-dependent noise. |
+| Source separation | Use a known mixture and reference components. Align time/gain and account for permitted stem permutations. Require separation quality above the agreed mixture baseline. Identical mixture copies under distinct valid filenames must fail. |
+| Audio-to-MIDI and music transcription | Use distinct known melodies. Parse the full MIDI stream and compare pitch, onset and duration within measured tolerance. Reject a valid fixed MIDI, unrelated transcription and header-only output. |
+| Optical music recognition | Supply distinct score images and parse the returned score. Compare notes, order and rhythm to the independent fixture score. Reject markup with no music, stale valid MusicXML and a score for the wrong input. |
+
+Version fixtures, oracle configuration, thresholds and accepted variance independently of each run. Calibrate on authentic successful outputs and known wrong outputs before declaring a gate stable. Reserve held-out variants against fixture memorization. Control randomness where supported and bound repeated trials in advance. If a semantic property cannot yet be measured reliably, record that family’s gap. Byte inequality, nonzero size and magic bytes remain useful transport diagnostics.
+
 ## Cross-References
 
 - [model_catalog.md](model_catalog.md) — the generated catalog and `ResultFamily` mapping.

@@ -13,10 +13,7 @@ govern this plan.
 
 ## Current execution gate
 
-Every phase is `Done`, and no cohort wave is open. The newest attestations for Phases 7, 8, and 9
-rest on one pair of full-suite runs on one frozen source. The
-[phase table](#current-phase-overview) is the sole phase-status summary. Existing tuples retain
-their historical facts and do not certify scopes added after them.
+Start with Sprint 1.63. Phase 0 remains frozen. Later implementation consumes its predecessor’s code-side closure. The [wave table](cohort-validation-waves.md#wave-table) owns hardware residuals. Historical attestations apply to their recorded sources and checks.
 
 ## Document Index
 
@@ -34,8 +31,10 @@ their historical facts and do not certify scopes added after them.
 | [phase-5-web-ui-and-shared-types.md](phase-5-web-ui-and-shared-types.md) | PureScript demo UI, generated frontend contracts, clustered demo hosting, Apple host-backed browser dispatch, and Playwright ownership |
 | [phase-6-validation-and-e2e-hardening.md](phase-6-validation-and-e2e-hardening.md) | Static quality, README-matrix-driven single-substrate validation, Apple cluster-to-host daemon split coverage, root-doc closure, single-instance lifecycle/recovery validation, and false-negative doctrine hardening |
 | [phase-7-demo-app-durable-context.md](phase-7-demo-app-durable-context.md) | Multi-user durable-context demo: Keycloak auth, WebSocket transport, Pulsar-backed conversation history, MinIO artifact upload/download/render-or-download, Haskell-first logic via purescript-bridge, and the three-role daemon split (stateless frontend, stateless coordinator, substrate-specific engine pools) on the single-instance platform topology |
-| [phase-8-zero-tracked-dhall-config-and-eager-model-cache.md](phase-8-zero-tracked-dhall-config-and-eager-model-cache.md) | Adopt the hostbootstrap Dhall doctrine: zero version-controlled `.dhall`, the binary as sole generator of every `.dhall` (incl. ConfigMap/Secret bodies; Helm only embeds a string), explicit `init` / `test init` creation with ordinary commands failing fast when config is missing and Apple bootstrap `up` explicitly running `init --if-missing`, a test harness that generates/runs/deletes the runtime config, and eager coordinator model-cache staging from the mounted `infernix.dhall` (replacing the lazy per-inference bootstrap) |
+| [phase-8-zero-tracked-dhall-config-and-eager-model-cache.md](phase-8-zero-tracked-dhall-config-and-eager-model-cache.md) | Adopt the hostbootstrap Dhall doctrine: zero version-controlled `.dhall`, the binary as sole generator of every `.dhall` (incl. ConfigMap/Secret bodies; Helm only embeds a string), explicit `init` / `test init` creation with ordinary commands failing fast when config is missing and Apple bootstrap `up` explicitly running `init --if-missing`, a test harness that generates/runs/deletes the runtime config, and eager coordinator model-cache staging from the mounted `infernix.dhall` |
 | [phase-9-access-control-and-monitoring.md](phase-9-access-control-and-monitoring.md) | Role-based access control and monitoring: the admin (cluster-wide operator consoles + monitoring) vs. user (own chat/artifacts/files + personal dashboard) split, Keycloak admin role + JWT role claim, edge admin authorization with ungated-route closure, admin/personal dashboards, per-user MinIO STS defense-in-depth, and the Apple host-worker loopback data-plane invariant |
+| [phase-10-cuda-conformance.md](phase-10-cuda-conformance.md) | Verify CUDA on the release candidate |
+| [phase-11-release-evidence.md](phase-11-release-evidence.md) | Verify compatible native-lane release evidence |
 | [legacy-tracking-for-deletion.md](legacy-tracking-for-deletion.md) | Explicit cleanup and removal ledger |
 
 ## Status Vocabulary
@@ -67,8 +66,8 @@ A phase or sprint can move to `Done` only when all of the following are true:
 
 `Done` is the single-accelerator sign-off gate (item 2's one-accelerator-plus-`linux-cpu` evidence).
 It is distinct from *code-side closure* — the implementation plus the machine-independent gate set —
-which is completed in natural phase order on a single machine and is the gate to begin the *next*
-phase's implementation. A phase whose code-side closure is complete but whose single chosen
+which uses only build units and check groups in the owner prefix. Code-side closure is the gate to begin the *next*
+phase's implementation. For the CPU-only release aggregation, sign-off consumes compatible committed lane evidence and a passing aggregation check. A phase whose code-side closure is complete but whose single chosen
 accelerator full-suite is still pending stays `Active` with a named `Cohort gate` residual; that
 residual does not block the next phase's implementation. See the single-accelerator execution rule in
 [development_plan_standards.md](development_plan_standards.md) Section Q, and the shared
@@ -81,20 +80,9 @@ The worktree contains substantial implementations for the one-binary CLI, platfo
 Pulsar routing, engine adapters, browser application, and role-based access control. The governing
 architecture describes the target contract; it is not evidence that every contract is enforced.
 
-What each open sprint owns is stated in its own phase document. Phases 1, 4, and 6 each carry
-open sprints that no accelerator cohort has validated; Phases 7–9 have passed their machine-independent
-gates for the sprints they list as closed, and none has passed its current accelerator cohort.
+The open sprints and their evidence obligations appear in the phase table. The current LLM predicate can accept two different echoed prompts; the artifact branch admits fixed media. The per-model browser loop accepts well-shaped refusals for required-success rows, and its chat check observes object metadata without using the result control. See the owning runtime, web and validation sprints for the controls required to close those gaps.
 
-Four limits on what that closure establishes, because each is a claim the code deliberately does
-not make. The static-file boundary is enforced at the canonicalized read, which does not close the
-window between that check and the open, and the deployed Gateway's own normalization is measured
-separately rather than assumed to help. A rank-2 `IO` lease does not prove nonescape through
-deferred effects or reminted markers; private destructive consumers limit exposure without
-justifying the stronger type claim. The behavioral realness acceptance bounds accidental
-substitution — a constant transform, a suppressed engine, an empty output — and not a forgery by an
-actor who controls the executor and the evidence store together. And an exit code, a Markdown
-status, a cache directory, a prefix hash, or a rendered DOM container remains insufficient evidence
-of the corresponding behavior wherever a receipt does not name the assertion that produced it.
+The static-file boundary checks the canonicalized read path and has a check/open interval. Rank-2 ordinary IO alone cannot establish that deferred effects stay within a lease. Retained validation evidence bounds only the behaviors actually observed under the trusted runner.
 
 Beyond the application admin overview and personal dashboard, no general observability stack is
 deployed. Monitoring is not a supported first-class surface.
@@ -124,7 +112,7 @@ Development and validation are organized around two physical host cohorts:
 
 > **Implement in natural phase order on whichever single machine is present, and validate each phase
 > on exactly one accelerator plus `linux-cpu` — never both accelerators.** Every open phase has two
-> independent axes. *Code-side closure* (Axis 1) is the implementation plus the machine-independent
+> independent axes. *Code-side closure* (Axis 1) is the implementation plus the owner-scoped machine-independent
 > gate set — `cabal build all`, `cabal test infernix-unit`, `cabal test infernix-haskell-style`,
 > `infernix lint files/docs/chart/proto`, `infernix docs check`, the web unit suite, and
 > `poetry run check-code`; completed in natural order on one machine, it is the gate to begin the
@@ -174,15 +162,17 @@ trust the phase document.
 | Phase | Current status | Current gate and retained implementation state |
 |-------|----------------|------------------------------------------------|
 | 0 | Done | Frozen at Sprint 0.36; no new Phase 0 work. |
-| 1 | Done | [Sprint 1.62](phase-1-repository-and-control-plane-foundation.md) and the [Phase 1 attestation](cohort-validation-waves.md#recorded-attestations): phase-scoped validation, lifecycle and resource authority, pinned image distribution, durable dispatch, retained storage, and browser continuity. |
-| 2 | Done | [Sprint 2.19](phase-2-kind-cluster-storage-and-lifecycle.md) and the [Phase 2 attestation](cohort-validation-waves.md#recorded-attestations): retained MinIO ownership and access across reconciliation. |
-| 3 | Done | [Sprint 3.18](phase-3-platform-services-and-edge-routing.md) and the [Phase 3 attestation](cohort-validation-waves.md#recorded-attestations): platform, routes, and registry publication. |
-| 4 | Done | [Sprints 4.51–4.53](phase-4-inference-service-and-durable-runtime.md): calibrated toolchain floors, CPU execution conformance and measured cost, and the derived acknowledgement window; newest [Phase 4 attestation](cohort-validation-waves.md#recorded-attestations). |
-| 5 | Done | [Sprint 5.13](phase-5-web-ui-and-shared-types.md) and the [Phase 5 attestation](cohort-validation-waves.md#recorded-attestations): backend static-file containment, Gateway negative tests, and routed browser evidence. |
-| 6 | Done | [Sprints 6.55–6.56](phase-6-validation-and-e2e-hardening.md) and the newest [Phase 6 attestation](cohort-validation-waves.md#recorded-attestations): required device checks cannot silently skip, fixture-process cleanup and structured execution evidence, derived inference deadlines, run isolation, and the lane budget. |
-| 7 | Done | [Sprints 7.30–7.34](phase-7-demo-app-durable-context.md) and the [Phase 7 attestation](cohort-validation-waves.md#recorded-attestations): dispatcher restoration, withdrawal from the replayed prefix, settled cancellation, routed MIDI playback evidence, and engine-event conversation validators. |
-| 8 | Done | [Sprint 8.15](phase-8-zero-tracked-dhall-config-and-eager-model-cache.md) and the [Phase 8 attestation](cohort-validation-waves.md#recorded-attestations): sole-binary configuration generation validated through every consumer, using the Phase 1 bootstrap boundary. |
-| 9 | Done | [Sprint 9.12](phase-9-access-control-and-monitoring.md) and the [Phase 9 attestation](cohort-validation-waves.md#recorded-attestations): malformed cache requests rejected before effects; real cache operations and admin/tenant isolation validated. |
+| 1 | Active | 1.63 isolate composite checks by earliest owner. [Phase 1](phase-1-repository-and-control-plane-foundation.md) |
+| 2 | Blocked | 2.20 Isolate retained-storage evidence. [Phase 2](phase-2-kind-cluster-storage-and-lifecycle.md) |
+| 3 | Blocked | 3.19 Verify platform service checks under their own owner. [Phase 3](phase-3-platform-services-and-edge-routing.md) |
+| 4 | Blocked | 4.54 bind engine invocation to placement, 4.55 validate output semantics for each family, 4.56 exercise substitutions at the production boundary. [Phase 4](phase-4-inference-service-and-durable-runtime.md) |
+| 5 | Blocked | 5.14 exercise base generated-result controls, 5.15 check published model choices against lane inventory. [Phase 5](phase-5-web-ui-and-shared-types.md) |
+| 6 | Blocked | 6.57 require complete row outcomes through the validation prefix. [Phase 6](phase-6-validation-and-e2e-hardening.md) |
+| 7 | Blocked | 7.35 verify durable recovery with one coordinator, 7.36 consume generated results in authenticated conversations. [Phase 7](phase-7-demo-app-durable-context.md) |
+| 8 | Blocked | 8.16 distinguish ready cache from staging failure. [Phase 8](phase-8-zero-tracked-dhall-config-and-eager-model-cache.md) |
+| 9 | Blocked | 9.13 attribute privileged browser outcomes. [Phase 9](phase-9-access-control-and-monitoring.md) |
+| 10 | Blocked | 10.1 verify CUDA on the release candidate. [Phase 10](phase-10-cuda-conformance.md) |
+| 11 | Blocked | 11.1 verify compatible native-lane release evidence. [Phase 11](phase-11-release-evidence.md) |
 
 ## Canonical Outcome
 
@@ -298,8 +288,10 @@ The target platform closes around these rules; the current gaps are owned above:
 | 5 | 0-4 | adds the clustered demo UI, generated frontend contracts, and routed browser validation on top of the runtime and publication contract |
 | 6 | 0-5 | validates the whole supported surface end to end and hardens the governed docs, routes, and lifecycle behavior around that implementation |
 | 7 | 0-6 | adds the multi-user durable-context demo application on top of the platform: Keycloak self-signup, WebSocket post-login transport, Pulsar-backed conversation log per context, MinIO-backed artifact upload/download/render-or-download, a Haskell-first logic boundary surfaced to PureScript via `purescript-bridge`, and the supported three-role daemon split (stateless Webapp role in the `infernix-demo` workload, stateless `infernix-coordinator`, substrate-specific engine pools). Current reconstruction, cancellation, media, validator, and evidence obligations are owned by Sprints 7.30–7.34. |
-| 8 | 0-7 | adopts the hostbootstrap Dhall doctrine on top of the whole platform: zero version-controlled `.dhall`, the binary as sole generator of every `.dhall` (including ConfigMap/Secret bodies), explicit `init` / `test init` creation with ordinary commands failing fast when config is missing, the Apple bootstrap `up` wrapper explicitly running `init --if-missing`, a test harness that generates/runs/deletes the runtime config, and eager coordinator model-cache staging (replacing the lazy per-inference bootstrap) driven by the mounted `infernix.dhall`. |
+| 8 | 0-7 | adopts the hostbootstrap Dhall doctrine on top of the whole platform: zero version-controlled `.dhall`, the binary as sole generator of every `.dhall` (including ConfigMap/Secret bodies), explicit `init` / `test init` creation with ordinary commands failing fast when config is missing, the Apple bootstrap `up` wrapper explicitly running `init --if-missing`, a test harness that generates/runs/deletes the runtime config, and eager coordinator model-cache staging driven by the mounted `infernix.dhall`. |
 | 9 | 0-8 | adds the role-based access-control and monitoring surface on top of the whole demo platform: the Keycloak `infernix-admin` realm role + JWT `realm_access.roles` claim, the edge admin `SecurityPolicy` (a valid JWT is necessary but not sufficient for cluster-wide surfaces) plus ungated-route closure, the backend admin gate + admin cluster-wide monitoring panel, the per-user personal dashboard, per-user MinIO STS defense-in-depth, and the enforced Apple host-worker loopback data-plane invariant. Every dependency edge references an equal-or-lower-numbered phase, so the forward-only DAG holds — and since Sprint 0.25 that invariant covers ownership and evidence as well as blocker edges, checked mechanically rather than read for. |
+| 10 | 0–9 | Validates the release candidate on CUDA and its native CPU pair. |
+| 11 | 0–10 | Aggregates compatible committed per-lane evidence on native CPU. |
 
 ## Cross-References
 

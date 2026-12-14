@@ -1,6 +1,8 @@
 # Phase 7: Demo App Multi-User Durable Context
 
-**Status**: Done — Sprints 7.30–7.34 closed on `apple-silicon` plus native `linux-cpu` ([attestation](cohort-validation-waves.md#recorded-attestations)).
+**Status**: Blocked — Sprint 7.35; see [wave V7](cohort-validation-waves.md#wave-table).
+
+**Blocked by**: Sprint 6.57 code-side closure.
 
 **Referenced by**: [README.md](README.md),
 [00-overview.md](00-overview.md), [system-components.md](system-components.md),
@@ -148,12 +150,10 @@ that allows self-signup with username/password and skips email verification.
   `.Values.demo.enabled && .Values.keycloak.enabled`
 - `chart/Chart.yaml` declares a second `pg-db` dependency aliased to `keycloakpg`, gated on
   `upstreamCharts.keycloakpg.enabled`; `chart/values.yaml` carries the matching `keycloakpg:`
-  Patroni stanza (3-instance HA, `infernix-manual` storage class, pgbackrest backups) and the
+  Patroni stanza (single-instance, `infernix-manual` storage class, pgbackrest backups) and the
   `keycloak:` stanza with image from the registry, demo-gating tied to `demo_ui`, realm and client
   identifiers, routed external base URL, and admin/database secret names. The backing Patroni
-  cluster is HA; the Keycloak application itself runs one local-demo replica. Multi-replica
-  Keycloak serving is deliberately not enabled — it requires proxy affinity or a clustered cache,
-  neither of which the supported local-demo shape carries
+  cluster is operator-managed and Keycloak runs one local-demo instance
 - realm definition with `registrationAllowed: true`, `verifyEmail: false`, an `infernix-spa`
   public OIDC client with PKCE, edge-aware redirect URI / web-origin defaults, and a length-only
   password policy, plus an in-binary `reconcile-keycloak-realm` lifecycle phase that patches the
@@ -251,8 +251,7 @@ None.
 ### Objective
 
 Land the `/ws` endpoint with Keycloak JWT validation on handshake. Establish stateless
-coordination using Pulsar `Reader` subscriptions on the WS path so any replica can host any
-session.
+coordination using Pulsar `Reader` subscriptions on the WS path so the replacement webapp can restore a session after restart.
 
 ### Deliverables
 
@@ -290,7 +289,7 @@ session.
 - `infernix kubectl -n platform get service/infernix-demo -o yaml | grep sessionAffinity`
   reports `None`
 - a chaos test (Sprint 7.14) kills the WS-hosting pod and asserts the client reconnects to a
-  different replica with no state loss
+  replacement webapp with no state loss
 
 ### Remaining Work
 
@@ -419,11 +418,7 @@ so exactly one pod is the active dispatcher per context at a time.
   `Conversation.Reducer.stepReducer`, and on `DispatchPrompt` publishes the `InferenceRequest`
   envelope with producer name `dispatcher-<contextId>` and a sequence id derived from the prompt
   `MessageId`, so the broker dedup gate collapses retries from a recovered replica
-- the dispatcher acks each message immediately after stepping the reducer, so a recovered replica
-  resumes at the cursor with empty in-memory state. Producer dedup prevents duplicate dispatches;
-  the single-flight queue guard ("hold prompt 2 until prompt 1 resolves") covers only the case
-  where the recovered replica observes both prompts in the same session, and crash-tolerant state
-  recovery rests on the coordinator-replacement validation rather than on in-memory continuity
+- the dispatcher reconstructs the reducer from retained history before consuming new work. The single-flight queue holds a successor until the first prompt has a terminal outcome, including across coordinator restart
 - the daemon log reports `serviceDispatcherMode: per-context-failover` when the daemon role is
   `Coordinator`
 - the dispatcher is instantiated in the `infernix-coordinator` Deployment, not in the engine
@@ -438,7 +433,7 @@ so exactly one pod is the active dispatcher per context at a time.
 - unit property test exercises the pure-fold rule across arbitrary log prefixes including
   cancels, two-in-a-row prompts, and out-of-order results
 - integration chaos test (Sprint 7.14) kills the active dispatcher mid-prompt; asserts
-  Failover promotes a surviving pod and producer dedup prevents a duplicate dispatch
+  the restarted coordinator recovers its subscription and producer dedup prevents a duplicate observable dispatch
 - two prompts in a row in the same context produce exactly two inference requests in the
   correct order
 
@@ -448,161 +443,32 @@ None.
 
 ---
 
-## Sprint 7.7: Truly Stateless Daemon Topology and HA Chart [Done]
+## Sprint 7.7: Stateless Services and Per-Machine Engine Placement [Done]
 
 **Status**: Done
-**Implementation**: `src/Infernix/Runtime/Pulsar.hs` (batch forwarding + bootstrap subscription wiring), `src/Infernix/Models.hs` (`inference.batch.<mode>` for every substrate; `infernix/system/model.bootstrap.request` topic family), `src/Infernix/DemoConfig.hs` (split `cluster` role into `coordinator` + `engine`; add `modelsBucket` and `modelBootstrapTopic` fields), `src/Infernix/Runtime/Cache.hs` (prior `objectStoreRoot`, `localPathFromUri`, `cacheManifestProtoPath`, `durableArtifactPathFor`, `sourceManifestPathFor`, and the `s3://infernix-runtime/` URI scheme; replaced by a MinIO-backed model loader and an `emptyDir`-backed LRU eviction manager), `src/Infernix/Runtime.hs` (prior the 80-char `buildPayload` branch; text outputs always inline, binary outputs carry a MinIO `ObjectRef`), `src/Infernix/Demo/Api.hs` (prior `serveObject` and the `/objects/:objectRef` route), `src/Infernix/Routes.hs` (prior the `/objects` route entry), `src/Infernix/Service.hs` (retained `engine.lock` safety check for non-Apple engine roles; Apple uniqueness is superseded by stable host-id pool membership and pinned `Exclusive` routing), `src/Infernix/Cluster.hs` (Helm rollout for the new Deployments + buckets + `infernix/system` namespace + `model.bootstrap.request` topic), `src/Infernix/Bootstrap/Models.hs` (coordinator's bootstrap Failover subscription, download-from-upstream + upload-to-MinIO with `.ready` sentinel), `src/Infernix/Bridge/Result.hs` (shared-library result-bridge, replaces the previously planned `Infernix.Demo.ResultBridge`), `python/adapters/model_cache.py` (shared adapter helper exposing `get_model_path(model_id) -> path`, MinIO client + LRU eviction rooted at `/model-cache`, uniform across every engine), `python/adapters/common.py`, `python/adapters/diffusers_python.py`, `python/adapters/pytorch_python.py`, `python/adapters/transformers_python.py`, `python/adapters/vllm_python.py` (adapter integration with typed cache/config helpers), `chart/templates/deployment-coordinator.yaml` (no PVC), `chart/templates/deployment-engine.yaml` (no PVC; single `emptyDir` volume `model-cache` with `sizeLimit: {{ .Values.engine.modelCache.sizeLimit }}`, default `64Gi`, and explicit CPU/memory resources), `chart/templates/poddisruptionbudget-coordinator.yaml`, `chart/templates/poddisruptionbudget-engine.yaml`, `chart/templates/poddisruptionbudget-demo.yaml`, `chart/values.yaml` (`infernix-models` and `infernix-engine-artifacts` always-on; `infernix-demo-objects` demo-gated; `coordinator`/`engine`/`demo` HA stanzas; `engine.modelCache.sizeLimit` and `engine.resources` knobs), `src/Infernix/Substrate.hs` (substrate decoder type — reflected schema, no tracked `.dhall`: coordinator + engine role schemas; `modelsBucket : Text`; `modelBootstrapTopic : Text`; per-model `downloadUrl : Text`), `DEVELOPMENT_PLAN/legacy-tracking-for-deletion.md` (prior fused Deployment, service-data PVC, object-store URI, and placeholder-bucket cleanup ledger)
-**Docs to update**: `documents/architecture/daemon_topology.md`, `documents/architecture/runtime_modes.md`, `documents/architecture/durable_context_design.md`, `documents/engineering/object_storage.md`, `documents/engineering/portability.md`, `documents/engineering/implementation_boundaries.md`, `documents/engineering/k8s_storage.md`, `documents/operations/cluster_bootstrap_runbook.md`, `documents/operations/apple_silicon_runbook.md`, `documents/development/demo_app_test_plan.md`, `documents/development/testing_strategy.md`, `documents/tools/minio.md`, `documents/tools/pulsar.md`, `documents/reference/api_surface.md`, `documents/reference/web_portal_surface.md`, `DEVELOPMENT_PLAN/system-components.md`, `DEVELOPMENT_PLAN/development_plan_standards.md`, `DEVELOPMENT_PLAN/legacy-tracking-for-deletion.md`, `README.md`
+**Implementation**: `src/Infernix/Runtime/Pulsar.hs`, `src/Infernix/Runtime/Cache.hs`, `src/Infernix/Models.hs`, `src/Infernix/Bridge/Result.hs`, `python/adapters/model_cache.py`, `chart/templates/deployment-engine.yaml`
+**Docs to update**: [Daemon topology](../documents/architecture/daemon_topology.md), [object storage](../documents/engineering/object_storage.md)
 
 ### Objective
 
-Land the supported three-role daemon topology — stateless frontend, stateless coordinator,
-stateful engine — with **no PVC on any daemon**, **MinIO + Pulsar as the only durable state**,
-and a **uniform one-engine-per-node policy on every substrate**. Retire the fused
-`infernix-service` Deployment with role-specific `infernix-coordinator` and `infernix-engine`
-Deployments; retire `./.data/object-store/`, the `s3://infernix-runtime/` URI scheme, the
-80-char inline-payload threshold, the `/objects/:objectRef` route, and the chart-reserved
-`infernix-runtime` + `infernix-results` placeholder buckets. Model weights are pulled from
-the new `infernix-models` MinIO bucket through a coordinator-owned at-least-once bootstrap
-workflow whose producer dedup and terminal sentinel collapse duplicates at the effect; engine pods
-stage weights into a bounded `emptyDir` cache. See
-[../documents/architecture/daemon_topology.md](../documents/architecture/daemon_topology.md)
-and [../documents/engineering/object_storage.md](../documents/engineering/object_storage.md)
-for the authoritative target shape.
+Serve model requests from verified weights with one coordinator, an optional demo webapp and one engine per participating machine.
 
 ### Deliverables
 
-- **No PVC on any daemon.** The coordinator and demo Deployments are PVC-free; the engine
-  Deployment mounts a single `emptyDir` volume `model-cache` with
-  `sizeLimit: {{ .Values.engine.modelCache.sizeLimit }}` (default `64Gi`) at `/model-cache`,
-  enforced by kubelet so the pod cannot exhaust node disk
-- **Strict engine placement.** On Linux substrates this is enforced by
-  `requiredDuringSchedulingIgnoredDuringExecution` pod anti-affinity on the engine Deployment's own
-  label with `topologyKey: kubernetes.io/hostname`; the retained `engine.lock` is only a
-  non-Apple engine-role safety check. Apple silicon uses stable host ids in the engine-pool graph:
-  normal Apple pools use `Shared` subscriptions across host members, and exact-host routes use
-  derived pinned topics with `Exclusive` broker ownership.
-- **Batch handoff topic family.** `src/Infernix/Runtime/Pulsar.hs:drainTopic` forwards to
-  `daemonConfigHostBatchTopic` whenever that field is set, irrespective of `runtimeMode`, and
-  `inference.batch.<mode>` topic definitions exist for `linux-cpu` and `linux-gpu`
-- **Introduce the `infernix/system` Pulsar namespace** carrying the
-  `model.bootstrap.request` topic; request message key `modelId` plus
-  attempt-scoped producer dedup keyed by `modelId@requestedAt`
-- **Lazy model-weight population to MinIO with an effectively-once observable outcome.** Engine sees an
-  uncached model → publishes a bootstrap request; the coordinator's third Failover
-  subscription (alongside dispatcher and result-bridge) downloads from the upstream URL
-  carried in the active substrate `.dhall`, PUTs each file under
-  `infernix-models/<modelId>/<filename>`, PUTs the `.ready` sentinel last, then publishes
-  `model.bootstrap.ready.<modelId>`. Engines wait on the ready event with a 900-second bounded
-  cold-bootstrap timeout and load from MinIO
-- **Three MinIO buckets, drop the placeholders.** `infernix-models` is always-on and holds
-  platform model weights, tokenizers, and configs under `<modelId>/<filename>` with a
-  `.ready` sentinel; `infernix-engine-artifacts` is always-on and holds optional immutable
-  engine payloads; `infernix-demo-objects` is demo-gated and holds user uploads plus
-  engine-generated artifacts under `users/<userId>/contexts/<contextId>/{uploads,generated}/`.
-  The chart-reserved `infernix-runtime` and `infernix-results` placeholders are removed
-- **Uniform model-cache adapter helper.** `python/adapters/model_cache.py` defines
-  `get_model_path(model_id) -> filesystem path`, the boto3 MinIO download client, and the
-  LRU eviction logic. The contract is that every adapter routes through this helper,
-  regardless of whether the underlying engine library supports bytes-loading; the first
-  call populates `/model-cache/<modelId>/` from `infernix-models`, subsequent calls reuse
-  the local copy, and eviction runs when the directory tree approaches `sizeLimit`.
-  `model_cache.py` carries the boto3 MinIO download client, the eviction logic, and the
-  `get_model_path(model_id) -> path` contract, and the adapters call it. The size-limited
-  `/model-cache` `emptyDir` is mounted by `chart/templates/deployment-engine.yaml`, and the
-  engine's cache root is read from the cluster contract
-- **Result-payload topology simplified.** Delete the 80-char threshold branch in
-  `Runtime.hs:75-91`; text outputs always ride inline in the protobuf result message; binary
-  outputs are written by the adapter directly to `infernix-demo-objects` at the
-  appropriate per-user prefix and the result message carries an `ObjectRef` (bucket + key),
-  not host-filesystem path nor inline bytes
-- **Delete prior surfaces:** `./.data/object-store/` tree, `objectStoreRoot` plumbing in
-  `Runtime/Cache.hs`, the `s3://infernix-runtime/` URI scheme + `localPathFromUri` mapping,
-  the `/objects/:objectRef` HTTP route handler in `Demo/Api.hs`, and the route registry
-  entry in `Routes.hs`. `Runtime/Cache.hs` operates on
-  `modelCacheRoot/<runtimeMode>/<modelId>/` with manifests at `manifest.pb` beside the cached
-  weight files, and `Demo/Api.hs.sourceArtifactManifestUri` plus
-  `Storage.hs.cacheManifestToProto` name `minio://infernix-models/…` and
-  `minio://infernix-demo-objects/…` prefixes
-- **Worker envelope carries model metadata, not paths.** The `WorkerRequest` proto envelope drops
-  `artifact_bundle_path` / `source_manifest_path` / `cache_manifest_path` and carries
-  `display_name` / `family` / `artifact_type` / `runtime_lane` read straight from the daemon's
-  already-loaded substrate catalog; `python/adapters/common.py.load_adapter_context` reads them
-  off the wire instead of synthesising JSON files
-- **Producer-dedup plumbing.** `publishTopicPayload` takes
-  `PublishOptions { publishProducerName, publishSequenceId }`, `buildProducerSocketPath` appends
-  a stable `producerName` plus optional `initialSequenceId` to the WebSocket producer URL, and
-  the daemon's request consumer derives a per-message sequence id from the envelope's
-  `userPromptMessageId` via `inferenceRequestSequenceId`, which packs a Pulsar
-  `<ledgerId>:<entryId>:...` MessageId into a 64-bit value
-- **Move the planned `Infernix.Demo.ResultBridge` to `src/Infernix/Bridge/Result.hs`**
-  (shared library; loaded by coordinator). The demo binary carries no result-bridge module
-- **Three Deployments + PDBs**: `infernix-coordinator` (replicas ≥ 2 default, preferred
-  anti-affinity, production infrastructure), `infernix-engine` (Linux engine-pool workload with
-  operator-set replicas and GPU resource shape on `linux-gpu`; Apple engine members run on host),
-  `infernix-demo` (replicas ≥ 2 default; preferred anti-affinity; demo-gated). PodDisruptionBudgets
-  `maxUnavailable: 1` on Kubernetes workloads. Earlier Sprint 7.7 wording that demo-gated the
-  coordinator is superseded by Sprint 7.24.
-- **Production (`demo_ui = false`) keeps coordinator plus engine pools.** Frontend/demo API,
-  identity, and demo-owned routes or buckets are demo-gated; production bootstrap semantics for lazy
-  model population live in the coordinator.
-- **Readiness probes** match the role: coordinator probes Pulsar subscription readiness;
-  engine probes adapter startup; demo probes HTTP listener
-- **Coordinator pod owns the only outbound-internet egress** in the supported daemon
-  topology — used solely for upstream weight downloads on first use of a model.
-  NetworkPolicy may scope egress to the catalog's listed download hosts; documented in
-  governed docs
+- Keep coordinator and webapp working state reconstructible from Pulsar and MinIO. Keep Linux engine weights in a bounded local cache and enforce one engine per node. Use distinct host identities for Apple pool members.
+- Forward work over the configured pool topic. Keep pinned routes exclusive to the named member. A terminal result carries inline text or an object reference scoped to the user and context.
+- Store verified model inputs in the model bucket. Limit outbound weight acquisition to the coordinator. Engines reuse verified local copies and can repopulate their cache from durable storage after restart.
+- Keep the coordinator and engine pools available with the demo disabled. Expose demo routes and the demo object bucket only on the demo-enabled topology.
 
 ### Validation
 
-- `infernix kubectl get pvc -A` returns empty (no daemon has a PVC) on `linux-cpu`,
-  `linux-gpu`, and the cluster side of `apple-silicon`
-- Integration test on `linux-cpu`: first inference request for an uncached model triggers
-  a bootstrap, coordinator downloads from upstream and uploads to `infernix-models`,
-  engine populates `/model-cache/<modelId>/`, inference completes; second request for the
-  same model bypasses bootstrap; third request from a different engine node also bypasses
-  bootstrap and pulls weights from `infernix-models` (not from upstream)
-- Integration test on `linux-gpu`: round trip on a node with multiple NVIDIA devices;
-  assert exactly one engine pod scheduled per node even when
-  `engine.replicaCount > #engine-capable-nodes` (excess replicas stay `Pending`)
-- Concurrency test: N engine pods request the same uncached model simultaneously; producer
-  dedup + Pulsar Failover guarantees exactly one upstream download; all N engines observe
-  the `.ready` sentinel and proceed
-- Eviction test: trigger model loads until `/model-cache` size pressure exists; assert the
-  adapter helper evicts LRU entries and continues to serve requests; the engine pod is
-  never restarted by kubelet for ephemeral-storage exhaustion
-- Pod-restart test: kill an engine pod after it has cached several models; new engine pod
-  starts with empty `/model-cache`; the next request repopulates from `infernix-models`
-  (not from upstream); inference completes
-- Chaos: kill the active coordinator pod mid-bootstrap; the rescheduled coordinator resumes;
-  duplicate `.ready` sentinel publications collapse at the effect through producer dedup;
-  no duplicate upstream download
-- Chaos: kill an engine pod mid-inference; Pulsar redelivers the unacked batch; a surviving
-  engine on another node rebuilds the KV cache from the conversation log via `prefixHash`;
-  producer dedup on `inference.result.<mode>` prevents a duplicate result
-- Chaos: drain a node hosting an engine pod; the engine PDB blocks the drain until another
-  engine pod is available cluster-wide; the cluster keeps serving inference
-- Engine placement enforcement: on Linux,
-  `kubectl scale deployment/infernix-engine --replicas=N+1` (where N = engine-capable
-  nodes) leaves one replica `Pending` with the anti-affinity rejection message. The older Apple
-  `engine.lock` duplicate-daemon diagnostic is historical and is superseded by stable host-id pool
-  membership plus pinned `Exclusive` routing in Sprint 7.24
-- Production-shape test: deploy with `demo_ui = false`;
-  `infernix kubectl -n platform get deployments` returns coordinator plus engine-pool workloads;
-  `infernix-models` and `infernix-engine-artifacts` buckets are present;
-  `infernix-demo-objects` bucket is absent;
-  `/objects/:objectRef` route is not registered
-- Per-engine smoke matrix: for every non-`Not recommended` row in the README matrix,
-  confirm each adapter produces a valid deterministic harness result (text or binary
-  `ObjectRef`) on the appropriate substrate
-- `infernix lint chart`, `infernix lint docs`, `infernix lint files`,
-  `infernix docs check` all exit zero
+- Inspect real deployments, mounts, node placement and enabled routes. Exercise the configured engine with verified weights through production ingress. Observe inline or stored output according to family.
+- Restart an engine with an empty local cache. Verify durable weights remain usable. Under cache pressure verify eviction and successful reuse of a smaller working set.
+- After engine loss, verify redelivery of unacknowledged work and a single observable terminal outcome.
 
 ### Remaining Work
 
 None.
-
----
 
 ## Sprint 7.8: Engine Prefix-Hash Cache Consistency and Result Writeback [Done]
 
@@ -646,7 +512,7 @@ assignment in
 - `src/Infernix/Runtime/Pulsar/Failover.hs` centralizes Failover consumer naming:
   `runResultBridgeLoop`, `runDispatcherForContext`, `runContextsMetadataConsumer`, and
   `runModelBootstrapLoop` keep stable subscription names but use process-qualified consumer names
-  so multiple coordinator replicas do not present identical member names during broker promotion
+  so a restarted coordinator can be identified independently of its durable subscription
 - the Haskell style boundary covers `src/Infernix/Runtime/KVCache.hs` alongside `Runtime.hs`,
   `Runtime/Cache.hs`, and `Runtime/Worker.hs`, so the engine-side cache consistency helper cannot
   import demo, coordinator, auth, object-presign, bootstrap, or WebSocket modules
@@ -957,8 +823,7 @@ and the multi-user throughput / fan-in batching / fan-out test.
   `WebSocketOptions.wsDispatchClientMessage`
 - real Pulsar producer dedup verification across simulated coordinator restart mid-flight;
   assert exactly-one inference dispatch and exactly-one result
-- real Pulsar Failover handoff: kill active coordinator replica; assert surviving consumer
-  resumes
+- restart the single coordinator and verify its replacement resumes the durable subscription
 - real MinIO presigned PUT/GET byte lifecycle with per-user scoping; same-user routed byte
   equality, routed grant minting, and routed cross-user object-prefix isolation are covered by
   Sprint 7.15
@@ -968,31 +833,17 @@ and the multi-user throughput / fan-in batching / fan-out test.
   handling are covered by Sprint 7.15
 - chaos tests against the supported three-role daemon model:
   - **Frontend (WS-hosting) pod kill mid-session**: WS reconnect succeeds; no state loss
-  - **Coordinator pod kill mid-dispatch**: Failover promotes a surviving coordinator;
+  - **Coordinator pod kill mid-dispatch**: the replacement coordinator restores its durable subscription;
     producer dedup on `inference.request.<mode>` and `inference.batch.<mode>` prevents
     duplicates
-  - **Coordinator pod kill mid-result-bridge**: Failover promotes a surviving coordinator;
+  - **Coordinator pod kill mid-result-bridge**: the replacement coordinator restores its durable subscription;
     producer dedup on the conversation topic (keyed by
     `(userPromptMessageId, kind = InferenceResult)`) prevents a duplicate writeback
   - **Engine pod kill mid-inference**: Pulsar redelivers the unacked batch; surviving engine
-    on another node rebuilds KV cache via `prefixHash`; producer dedup on
+    on another node reconstructs the verified conversation prefix from retained turns; producer dedup on
     `inference.result.<mode>` prevents a duplicate result
-  - **Engine node drain**: engine PDB blocks the drain until another engine pod is
-    available cluster-wide; cluster keeps serving inference throughout
-  - **Coordinator pod kill mid-bootstrap upload**: kill the active coordinator pod
-    after some weight files have PUT to `infernix-models/<modelId>/` but before the
-    `.ready` sentinel; the rescheduled coordinator resumes (the Failover subscription,
-    attempt-scoped request dedup, and MinIO `.ready` guard prevent duplicate effective
-    population); the `.ready`
-    duplicate sentinel publications collapse at the effect; waiting engines observe ready and proceed
-  - **Concurrent bootstrap requests**: N engine pods request the same uncached model
-    simultaneously; producer dedup + Pulsar Failover guarantees exactly one upstream
-    download; all N engines observe the `.ready` sentinel and proceed
-  - **Engine placement enforcement**: on Linux,
-    `kubectl scale deployment/infernix-engine --replicas=N+1` leaves the extra pod
-    `Pending` with the anti-affinity rejection; the older Apple duplicate-daemon
-    `engine.lock held by PID ...` diagnostic is historical and superseded by host-id pool
-    membership plus pinned `Exclusive` routes
+  - **Engine node drain**: pending work resumes on an eligible member after broker redelivery. Verify the terminal outcome and retained state across interruption.
+  - **Engine placement**: verify at most one engine on each participating machine. Use distinct machine identities for shared pool work and exclusive ownership on explicitly pinned routes.
   each case asserts an effectively-once observable outcome and full state preservation
 - model-cache eviction test: trigger model loads until `/model-cache` size pressure
   exists; assert the adapter helper evicts LRU entries; assert the engine pod is not
@@ -1502,48 +1353,27 @@ None.
 
 ---
 
-## Sprint 7.23: Apple Host Engine Pulsar Singleton [Done]
+## Sprint 7.23: Pinned Apple Host Route Ownership [Done]
 
-**Status**: Done (superseded by Sprint 7.24; no new Apple `Failover` evidence requested)
-**Implementation**: `src/Infernix/Types.hs`, `src/Infernix/Substrate.hs`, `src/Infernix/Runtime/Pulsar.hs`, `src/Infernix/Runtime/Daemon.hs`, `src/Infernix/Service.hs`, `test/unit/Spec.hs`, `test/integration/Spec.hs`, `documents/architecture/daemon_topology.md`, `documents/tools/pulsar.md`
-**Docs to update**: [../documents/architecture/daemon_topology.md](../documents/architecture/daemon_topology.md), [../documents/tools/pulsar.md](../documents/tools/pulsar.md), [../documents/operations/apple_silicon_runbook.md](../documents/operations/apple_silicon_runbook.md), [legacy-tracking-for-deletion.md](legacy-tracking-for-deletion.md)
+**Status**: Done
+**Implementation**: `src/Infernix/Runtime/Pulsar.hs`, `src/Infernix/Service.hs`
+**Docs to update**: [Daemon topology](../documents/architecture/daemon_topology.md)
 
 ### Objective
 
-Record the superseded intermediate attempt to replace the Apple host engine filesystem lock with a
-single-topic Pulsar singleton. The durable target is now engine pools: `Shared` across distinct Apple
-host ids for normal work distribution and `Exclusive` only for pinned host routes.
+Bind a host-specific request to the configured Apple member.
 
 ### Deliverables
 
-- Keep the historical code-side changes visible only as retired compatibility context now that the
-  Phase 4 pool-routing cleanup has removed the single-host topic surface.
-- Record Apple `Failover` standby wording as removed in
-  [legacy-tracking-for-deletion.md](legacy-tracking-for-deletion.md), not in the supported
-  architecture; the single-host-topic cleanup is completed there.
-- Preserve the useful invariant that pinned routes use broker-owned `Exclusive` ownership.
+Resolve a stable machine identity before subscribing. Keep exclusive broker ownership for explicitly pinned host routes.
 
 ### Validation
 
-- Historical unit coverage remains useful only as a migration guard for the compatibility surfaces
-  tracked by Sprint 7.24 and the deletion ledger.
-- No new validation should promote Apple `Failover` as a supported operator mode.
+Verify the route resolves to the named member. A missing or ambiguous identity must refuse startup.
 
 ### Remaining Work
 
-None. The superseded singleton target survives only as historical notes and ledger rows.
-
-### Documentation Requirements
-
-**Architecture and tools docs to update:**
-- [../documents/architecture/daemon_topology.md](../documents/architecture/daemon_topology.md) — remove Apple singleton/failover target wording.
-- [../documents/tools/pulsar.md](../documents/tools/pulsar.md) — move Apple work distribution to pool topics and broker backpressure.
-- [../documents/operations/apple_silicon_runbook.md](../documents/operations/apple_silicon_runbook.md) — operator-facing Apple host-member pool behavior.
-
-**Plan docs to update:**
-- [legacy-tracking-for-deletion.md](legacy-tracking-for-deletion.md) — no pending row for the absent `engine.lock` primary guard.
-
----
+None.
 
 ## Sprint 7.24: Engine Pool Assignment and Broker-Native Backpressure [Done]
 
@@ -2102,6 +1932,62 @@ step asserts at most one terminal result where the contract requires a durable `
 ### Remaining Work
 
 None. Wave closed: `apple-silicon` full suite `run-o3gQ8b` and native-arm64 `linux-cpu` full suite `run-JuzbKG` both passed and settled against one frozen implementation (source inventory SHA-256 `507e2ebd44473c3e34f4459bc17c078dfe1a7b02b7fe58ddb09aeb512ce2d3cb`).
+
+## Sprint 7.35: Verify durable recovery with one coordinator [Blocked]
+
+**Status**: Blocked
+**Blocked by**: Sprint 6.57 code-side closure
+**Implementation**: `src/Infernix/Runtime/Pulsar.hs`, `test/integration/Spec.hs`
+**Docs to update**: [Contract](../documents/architecture/daemon_topology.md), [wave inventory](cohort-validation-waves.md)
+
+### Objective
+
+Verify durable recovery with one coordinator.
+
+### Deliverables
+
+Verify restoration from retained history, duplicate delivery and terminal acknowledgement under the supported single-instance topology. Consume preverified weights.
+
+### Validation
+
+Restart the coordinator mid-dispatch and result writeback. Require one observable terminal result and a usable successor context; observe broker redelivery after engine loss.
+
+- Match queued dispatch to its reconstructed prefix across redelivery.
+
+### Remaining Work
+
+Implement and run the controls above. Record the owner-scoped outcome in wave V7.
+
+## Sprint 7.36: Consume generated results in authenticated conversations [Blocked]
+
+**Status**: Blocked
+**Blocked by**: Sprint 7.35 code-side closure
+**Implementation**: `web/playwright/inference.spec.js`, `web/src/Infernix/Web/Chat.purs`
+**Docs to update**: [Contract](../documents/development/demo_app_test_plan.md), [wave inventory](cohort-validation-waves.md)
+
+### Objective
+
+Consume generated results in authenticated conversations.
+
+### Deliverables
+
+For each lane row authenticate, create context, supply inputs, submit, correlate progress and terminal frames with the user prompt, and use the exact result message. Preserve draft, replay, cancel, upload and MIDI playback coverage.
+
+### Validation
+
+Read displayed answers and decode or download actual generated bytes using the authorized control. Check family semantics, mandatory successes and expired grants. An inert link, stale result or typed refusal for a mandatory ID fails.
+
+- Render a pitched MusicXML score from authorized bytes.
+
+- Preserve upload drafts across an artifact-list rerender.
+
+- Preserve preview grants across replacement of a rendered card.
+
+- Submit a draft through the currently mounted form during server-driven redraw.
+
+### Remaining Work
+
+Implement and run the controls above. Record the owner-scoped outcome in wave V7.
 
 ## Documentation Requirements
 

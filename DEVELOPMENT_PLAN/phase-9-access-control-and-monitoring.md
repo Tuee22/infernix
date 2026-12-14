@@ -1,6 +1,8 @@
 # Phase 9: Access Control and Monitoring Surfaces
 
-**Status**: Done — Sprint 9.12 closed on `apple-silicon` plus native `linux-cpu` ([attestation](cohort-validation-waves.md#recorded-attestations)).
+**Status**: Blocked — Sprint 9.13; see [wave V9](cohort-validation-waves.md#wave-table).
+
+**Blocked by**: Sprint 8.16 code-side closure.
 
 **Referenced by**: [README.md](README.md), [00-overview.md](00-overview.md), [system-components.md](system-components.md), [../documents/architecture/access_control_doctrine.md](../documents/architecture/access_control_doctrine.md), [../documents/architecture/tenant_isolation_doctrine.md](../documents/architecture/tenant_isolation_doctrine.md), [../documents/architecture/daemon_topology.md](../documents/architecture/daemon_topology.md)
 
@@ -381,6 +383,29 @@ explicit targets.
 ### Remaining Work
 
 None. Wave closed: `apple-silicon` full suite `run-o3gQ8b` and native-arm64 `linux-cpu` full suite `run-JuzbKG` both passed and settled against one frozen implementation (source inventory SHA-256 `507e2ebd44473c3e34f4459bc17c078dfe1a7b02b7fe58ddb09aeb512ce2d3cb`).
+
+## Sprint 9.13: Attribute privileged browser outcomes [Blocked]
+
+**Status**: Blocked
+**Blocked by**: Sprint 8.16 code-side closure
+**Implementation**: `web/playwright/inference.spec.js`, `src/Infernix/Validation.hs`
+**Docs to update**: [Contract](../documents/development/demo_app_test_plan.md), [wave inventory](cohort-validation-waves.md)
+
+### Objective
+
+Attribute privileged browser outcomes.
+
+### Deliverables
+
+Group privileged routes, admin cache mutations and cross-tenant access denials under this owner. Preserve ordinary conversation result delivery as its own check.
+
+### Validation
+
+Use real user and admin sessions. Break the admin-only operation; require full failure and successful verification through the base UI on the same receipt. Check cross-tenant generated-object denial.
+
+### Remaining Work
+
+Implement and run the controls above. Record the owner-scoped outcome in wave V9.
 
 ## Documentation Requirements
 

@@ -472,6 +472,10 @@ The lint gates carry an explicit exception list naming this and any future upstr
 - End-to-end: `env -i /usr/bin/bash ./bootstrap/linux-gpu.sh up` (empty starting env) reaches steady
   state, proving the contract holds when the operator's shell starts with no env vars at all.
 
+## Eager staging acceptance
+
+Verify eager staging from the generated runtime configuration independently of serving an already verified cache entry. Record a classified staging failure and prevent inference on incomplete weights.
+
 ## Cross-References
 
 - [../engineering/host_tools_manifest.md](../engineering/host_tools_manifest.md) — host-manifest schema spec.

@@ -516,6 +516,10 @@ The contract is proved by:
   decision, and whole-token matching includes `withCreateProcess`;
 - the machine-independent gates plus the selected accelerator and `linux-cpu` gates pass.
 
+## Placement conformance
+
+Carry the admitted resource and placement through engine selection. Bind the observed framework execution and weights to the request. Refuse an unavailable required backend before returning a successful result.
+
 ## Cross-References
 
 - [Configuration Doctrine](configuration_doctrine.md)

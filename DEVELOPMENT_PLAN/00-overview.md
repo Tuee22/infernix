@@ -51,9 +51,7 @@ surface the repository no longer has.
 
 The architecture below is the target contract, not an assertion that every implementation or
 validation obligation is complete. [README.md](README.md#current-phase-overview) owns phase status
-and the current finding-to-sprint map. Phase 0 is frozen; follow-on work in Phases 5–9 addresses
-validation provenance, lifecycle authority, artifact reality, web containment, memory observation,
-durable replay, cancellation, media bounds, configuration generation, and evidence retention.
+and the current finding-to-sprint map. Phase 0 is frozen. Begin with the Phase 1 receipt and fixture isolation work. The phase index assigns the engine, browser, eager staging and authorization cases to their earliest owners. Release evidence is collected on the CUDA wave and aggregated on native CPU.
 
 Sprint 1.62 verifies each selected cohort receipt through its phase ownership bound; its sign-off is
 recorded in [Recorded Attestations](cohort-validation-waves.md#recorded-attestations).
@@ -64,7 +62,7 @@ not hydrated model state, a matching prefix hash is not an engine KV cache, rank
 `IO` does not prove lifetime containment, and AST checks cannot prove that output came from a model.
 
 [Open waves](cohort-validation-waves.md#wave-table) separate code-side closure from the chosen
-accelerator plus `linux-cpu` sign-off. Phase 7 requires recoverable closure evidence or a rerun.
+accelerator plus `linux-cpu` sign-off. Release qualification uses the refreshed owner-scoped waves, a CUDA candidate wave and native CPU aggregation.
 Each retained attestation applies to its recorded scope. The
 [deletion ledger](legacy-tracking-for-deletion.md) names only still-existing
 shortcut or compatibility surfaces awaiting removal.

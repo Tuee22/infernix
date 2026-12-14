@@ -644,6 +644,10 @@ The three-role contract is validated by:
 `infernix lint docs` enforces the metadata block and cross-link
 resolution of this doc.
 
+## Recovery validation
+
+Exercise restart of the single coordinator and durable redelivery to an eligible engine. Verify one observable terminal result, including when duplicate compute occurs. One engine per machine and distinct member identities apply throughout recovery.
+
 ## Cross-References
 
 - [durable_context_design.md](durable_context_design.md) — product-agnostic durable-context primitives

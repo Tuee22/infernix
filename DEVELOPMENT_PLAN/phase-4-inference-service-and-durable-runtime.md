@@ -1,6 +1,8 @@
 # Phase 4: Inference Service and Durable Runtime
 
-**Status**: Done — the newest Phase 4 [attestation](cohort-validation-waves.md#recorded-attestations) records both full-suite passes.
+**Status**: Blocked — Sprint 4.54; see [wave V4](cohort-validation-waves.md#wave-table).
+
+**Blocked by**: Sprint 3.19 code-side closure.
 
 **Referenced by**: [README.md](README.md), [00-overview.md](00-overview.md), [system-components.md](system-components.md), [../documents/architecture/configuration_doctrine.md](../documents/architecture/configuration_doctrine.md), [../documents/engineering/cluster_config_manifest.md](../documents/engineering/cluster_config_manifest.md)
 
@@ -984,7 +986,7 @@ real Linux inference for every Linux-catalog row.
 
 - `./bootstrap/linux-gpu.sh test` plus rebuilt `./bootstrap/linux-cpu.sh test` pass only on real
   inference for every Linux-catalog row; withholding weights/engine yields a visible `status=failed`
-- the realness lint (Phase 6) blocks any reintroduced fabrication
+- the adapter source checks reject the enumerated fabrication patterns
 
 ### Remaining Work
 
@@ -3455,7 +3457,7 @@ establish a model-specific behavior.
   artifact/output validation, model identity, and an execution observation for each asserted
   inference success. A self-reported execution flag or well-shaped constant output is insufficient.
 - Validate source-separation ZIP local entries, central directory, extents, and CRCs for at least
-  two distinct non-silent PCM WAV stems; independent engine observation remains required.
+  two separately named non-silent PCM WAV entries. This establishes archive integrity. Independent signal comparison belongs to the family oracle.
 - Keep exact expected admission/requirement refusals in dedicated negative cases with no launch.
   Required success cases use supported models and adequate resources; refusal of such a case
   leaves its inference proof unmet.
@@ -3637,6 +3639,81 @@ None.
 ## Remaining Work
 
 None. Closure evidence is the newest Phase 4 row in the [Recorded Attestations](cohort-validation-waves.md#recorded-attestations).
+
+## Sprint 4.54: Bind engine invocation to placement [Blocked]
+
+**Status**: Blocked
+**Blocked by**: Sprint 3.19 code-side closure
+**Implementation**: `src/Infernix/Runtime/Pulsar.hs`, `python/adapters`
+**Docs to update**: [Contract](../documents/architecture/typed_execution_plan.md), [wave inventory](cohort-validation-waves.md)
+
+### Objective
+
+Bind engine invocation to placement.
+
+### Deliverables
+
+Correlate request and weights with the engine call, admitted resource and worker backend. Reject loss of an accelerator instead of falling through to CPU.
+
+### Validation
+
+With verified staged weights, run through production ingress. Observe the device during this worker’s request; disable the expected backend and require placement failure. Exercise an admitted CPU profile separately.
+
+- Start the Apple engine after broker reconciliation and observe the same worker through real inference.
+
+- Distinguish a terminated worker from an unobservable live process.
+
+- Publish a typed cgroup admission refusal before acknowledging the request.
+
+### Remaining Work
+
+Implement and run the controls above. Record the owner-scoped outcome in wave V4.
+
+## Sprint 4.55: Validate output semantics for each family [Blocked]
+
+**Status**: Blocked
+**Blocked by**: Sprint 4.54 code-side closure
+**Implementation**: `src/Infernix/Runtime/Realness.hs`, `test/integration/Spec.hs`
+**Docs to update**: [Contract](../documents/architecture/realness_contract.md), [wave inventory](cohort-validation-waves.md)
+
+### Objective
+
+Validate output semantics for each family.
+
+### Deliverables
+
+Apply the family oracles to controlled pairs of inputs. Fetch result bytes and independently decode them. Version fixtures, thresholds and held-out cases.
+
+### Validation
+
+Run designated successes and typed refusals separately. Record output properties, model and artifact identities, device and row outcomes. Reject constant valid media, unrelated varying text, duplicated stems and swapped transcriptions for the expected reasons.
+
+### Remaining Work
+
+Implement and run the controls above. Record the owner-scoped outcome in wave V4.
+
+## Sprint 4.56: Exercise substitutions at the production boundary [Blocked]
+
+**Status**: Blocked
+**Blocked by**: Sprint 4.55 code-side closure
+**Implementation**: `python/adapters`, `test/integration/Spec.hs`
+**Docs to update**: [Contract](../documents/engineering/testing.md), [wave inventory](cohort-validation-waves.md)
+
+### Objective
+
+Exercise substitutions at the production boundary.
+
+### Deliverables
+
+Use isolated mutant builds through the same ingress, collector and verifier as the positive baseline. Keep evidence-record tests as separate verifier tests.
+
+### Validation
+
+Suppress invocation, remove weights, mask failure, echo text, substitute valid artifacts and misassociate a result. Require the intended rejection and an unaffected control. Restore the baseline; no mandatory mutant survives.
+
+### Remaining Work
+
+Implement and run the controls above. Record the owner-scoped outcome in wave V4.
 
 ## Documentation Requirements
 

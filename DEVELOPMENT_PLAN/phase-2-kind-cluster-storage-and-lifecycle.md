@@ -1,6 +1,8 @@
 # Phase 2: Kind Cluster Storage and Lifecycle
 
-**Status**: Done
+**Status**: Blocked — Sprint 2.20.
+
+**Blocked by**: Sprint 1.63 code-side closure.
 
 **Referenced by**: [README.md](README.md),
 [00-overview.md](00-overview.md), [system-components.md](system-components.md),
@@ -1110,6 +1112,33 @@ None. Closure evidence is the Phase 2 row appended to the [Recorded Attestations
 - Keep the contracts named by Sprints 2.18 prescriptive in `documents/`; implementation state and validation evidence stay in this plan.
 - Document positive behavior, explicit refusal/unsupported behavior, resource and trust boundaries, and the independent controls that establish each claim.
 - Keep [README.md](README.md), [cohort-validation-waves.md](cohort-validation-waves.md), and [legacy-tracking-for-deletion.md](legacy-tracking-for-deletion.md) aligned with actual outstanding work; delete removal rows only after the named implementation surface is gone.
+
+## Sprint 2.20: Isolate retained-storage evidence [Blocked]
+
+**Status**: Blocked
+**Blocked by**: Sprint 1.63 code-side closure
+**Implementation**: `test/integration/Spec.hs`, `src/Infernix/Validation.hs`
+**Docs to update**: [Testing strategy](../documents/development/testing_strategy.md), [cohort waves](cohort-validation-waves.md)
+
+### Objective
+
+Validate the storage contract with a real same-owner fixture.
+
+### Deliverables
+
+Keep retained MinIO ownership and detached snapshot replay in the storage group. Use the Phase 1 runner to expose setup dependencies. Transfer the PostgreSQL lifecycle rebinding assertion out of this group.
+
+### Validation
+
+Exercise a retained volume across reconciliation. Fail a later service fixture and verify the storage prefix; corrupt storage ownership and require this prefix to fail.
+
+- Retain verified MinIO ownership through reconciliation.
+
+- Choose detached storage when host mounts cannot preserve ownership.
+
+### Remaining Work
+
+Split the check inventory, exercise the real probes and record wave V2.
 
 ## Documentation Requirements
 

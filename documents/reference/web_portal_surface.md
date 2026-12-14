@@ -222,6 +222,10 @@ The webapp-mediated `/api/objects` byte proxy carries every artifact byte: the S
 downloads through the webapp, never a presigned MinIO URL. The per-user `Files` navigational view
 is backed by `GET /api/objects/list` + `DELETE /api/objects`.
 
+## Using a generated result
+
+Inline text appears in the result message. Generated images, audio and video provide media controls or display in that message; scores, MIDI and other downloadable results expose a working download. Retrieval failures are visible.
+
 ## Cross-References
 
 - [api_surface.md](api_surface.md)

@@ -166,6 +166,10 @@ into MinIO `infernix-demo-objects` at the per-user prefix and the result message
 `ObjectRef` (bucket + key); text outputs from the LLM and speech families always ride inline in the
 protobuf result message (see [object_storage.md](object_storage.md)).
 
+## Cache prerequisites
+
+Inference conformance consumes identified, verified staged weights. Eager coordinator staging extends that contract with readiness and failure classification before admission. Recovery from a staging failure must preserve verified artifacts.
+
 ## Cross-References
 
 - [object_storage.md](object_storage.md)

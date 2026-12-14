@@ -186,3 +186,7 @@ Monitoring is not a supported first-class surface.
 - [legacy-tracking-for-deletion.md](legacy-tracking-for-deletion.md)
 - [../documents/architecture/daemon_topology.md](../documents/architecture/daemon_topology.md)
 - [../documents/engineering/storage_and_state.md](../documents/engineering/storage_and_state.md)
+
+## Validation ownership
+
+Phase 1 owns receipt grouping and prerequisite isolation. Phase 2 owns retained storage and Phase 3 owns PostgreSQL rebinding, registry recovery and Gateway probes. Phase 4 owns engine/device observations and family oracles. Phase 5 owns base catalog presentation and generated-result controls. Phase 6 owns mandatory row accounting. Phase 7 owns authenticated conversation results and recovery. Phase 8 owns eager cache staging; Phase 9 owns admin and cross-tenant controls. Phase 10 supplies CUDA candidate evidence and Phase 11 consumes compatible lane attestations. [Current phase overview](README.md#current-phase-overview).

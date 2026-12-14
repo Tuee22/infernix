@@ -493,6 +493,14 @@ row even though no single substrate carries all 19 rows.
 all` on the selected accelerator plus `linux-cpu` with `demo_ui = true`.
 - `infernix lint docs` must remain clean as suites and fixtures are added.
 
+## Acceptance of generated results
+
+Drive the supported web entry through the published gateway using the normal Playwright fixture. Enumerate expected model IDs, residuals and mandatory completions from the reviewed lane inventory **before** querying the deployed catalog. Compare the inventory with both the API and picker. Run independently named row cases, or report individually attributable row outcomes inside the bounded cluster run. An interrupted run retains explicit unexecuted rows.
+
+For each required conversation row, authenticate, create/select the context, upload the correct input where needed, submit via the UI, observe progress, and tie the terminal frame and rendered message to the same prompt, model, context and user. For text, assert the family property on the displayed answer. For binary output, operate the control in that **generated chat message**. Observe an authorized successful byte response for its key, decode/load the media or capture the actual download, and apply the family oracle to that result. Where the browser requires authenticated fetching, expose a usable scoped media URL or managed object URL and release it at the appropriate lifecycle boundary. Exercise an expired grant and a different tenant’s request. Keep multi-user denial in its own phase group.
+
+Preserve login, draft replacement, object upload, reconnect, cancellation, MIDI scheduling and failure trace coverage. Label isolated DOM tests as component behavior. Prohibit model-response interception, seeded terminal results and success-producing fixtures in positive end-to-end cases. Record successful inference, expected typed refusal, observed breach, declared residual, unexpected failure and unexecuted row separately. Mandatory successes are explicit IDs per lane. A refusal of any such ID fails even if another model succeeded. Every supported row needs at least one successful execution on each lane for which successful execution is claimed; where the available device cannot fund it, name the remaining evidence obligation.
+
 ## Cross-References
 
 - [testing_strategy.md](testing_strategy.md)

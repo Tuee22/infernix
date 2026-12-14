@@ -413,6 +413,10 @@ a fabricated pass.
   refusal and post-launch measured breach are separate cases and do not substitute for success.
 - `infernix lint docs` keeps this document registered and its cross-references resolving.
 
+## Backend loss
+
+Loss of a required accelerator is a classified placement failure. A CPU execution requires its own admitted CPU plan. Keep measured memory breach, predicted capacity refusal and backend failure distinct in receipts.
+
 ## Cross-References
 
 - [managed_state_transitions.md](managed_state_transitions.md) — the sibling doctrine this generalizes

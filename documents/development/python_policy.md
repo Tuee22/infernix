@@ -309,6 +309,10 @@ value it was not given is a request-envelope change rather than a constant. The 
 themselves, the resources they are indexed by, and the enforcement each lane can install are owned
 by [../architecture/bounded_inference_memory.md](../architecture/bounded_inference_memory.md).
 
+## Adapter validation
+
+Keep framework imports lazy for host-independent quality checks. Exercise backend loss and model-call substitution inside isolated test builds through the normal runner. Production adapter selection must never offer a substitute model.
+
 ## Cross-References
 
 - [purescript_policy.md](purescript_policy.md)

@@ -68,6 +68,10 @@
   and separately verify a complete streamed download; naming a disposition `BoundedTextPreview`
   is not the assertion.
 
+## Generated result retrieval
+
+The result control retrieves bytes through the authorized object proxy for its exact generated key. Expired grants and cross-tenant requests fail closed. Verify result bytes and tenant isolation under their respective owners.
+
 ## Cross-References
 
 - [Managed State Transitions](managed_state_transitions.md)

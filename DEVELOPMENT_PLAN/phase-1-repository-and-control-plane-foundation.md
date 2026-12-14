@@ -1,6 +1,6 @@
 # Phase 1: Repository and Control-Plane Foundation
 
-**Status**: Done — validated by the [Phase 1 attestation](cohort-validation-waves.md#recorded-attestations).
+**Status**: Active — Sprint 1.63; see [wave V1](cohort-validation-waves.md#wave-table).
 
 **Referenced by**: [README.md](README.md), [00-overview.md](00-overview.md), [system-components.md](system-components.md), [../documents/architecture/configuration_doctrine.md](../documents/architecture/configuration_doctrine.md), [../documents/engineering/host_tools_manifest.md](../documents/engineering/host_tools_manifest.md)
 
@@ -2998,11 +2998,7 @@ that a conforming browser renderer can decode and render.
 
 ### Validation
 
-- The focused browser artifact flow decodes the fixture through the authenticated object route and
-  reaches `data-preview-status="ready"` with rendered notation.
-- The common code-side gates pass before The selected cohort is retried.
-- The selected cohort runs `infernix test all` on Apple Silicon and native `linux-cpu` against the
-  same frozen implementation.
+The original implementation identifier is retained for traceability. The product check to render a pitched MusicXML score from authorized bytes belongs to [Sprint 7.36](phase-7-demo-app-durable-context.md). It is excluded from the foundation prefix. Phase 1 validates the inventory and prerequisite isolation with its own fixtures.
 
 ### Remaining Work
 
@@ -3029,13 +3025,7 @@ causes the upload form DOM to be replaced before submission.
 
 ### Validation
 
-- A deterministic browser control forces a session/state re-render after file selection and before
-  submission; the upload still POSTs, appears in the context artifact list, and records its
-  conversation event.
-- The normal artifact flow and full per-model browser matrix remain green without retrying or
-  masking failed HTTP responses.
-- Run the common code-side gates, then The selected cohort on Apple Silicon and native `linux-cpu` against the
-  same frozen implementation.
+The original implementation identifier is retained for traceability. The product check to preserve upload drafts across an artifact-list rerender belongs to [Sprint 7.36](phase-7-demo-app-durable-context.md). It is excluded from the foundation prefix. Phase 1 validates the inventory and prerequisite isolation with its own fixtures.
 
 ### Remaining Work
 
@@ -3069,10 +3059,7 @@ weakening the production rule that loss of an exclusive engine-member claim is f
 
 ### Validation
 
-- A Apple integration/full-suite run completes the populated-registry reconcile, then
-  starts a fresh host daemon and receives a terminal result for the first SmolLM matrix row.
-- The full Apple catalog integration and routed Browser gates pass from that same source snapshot.
-- Common code-side gates pass before The selected cohort is retried on Apple Silicon and native `linux-cpu`.
+The original implementation identifier is retained for traceability. The product check to start the Apple engine after broker reconciliation and observe the same worker through real inference belongs to [Sprint 4.54](phase-4-inference-service-and-durable-runtime.md). It is excluded from the foundation prefix. Phase 1 validates the inventory and prerequisite isolation with its own fixtures.
 
 ### Remaining Work
 
@@ -3106,11 +3093,7 @@ refreshes, or other application renders replace the artifact cards.
 
 ### Validation
 
-- The browser artifact scenario forces an artifact-list replacement after the PDF grant becomes
-  ready and proves the replacement iframe retains `data-preview-status=ready` plus its routed
-  object-proxy `src`.
-- Existing upload-draft continuity and every render-disposition assertion remain green.
-- Common code-side gates pass before The selected cohort is retried on Apple Silicon and native `linux-cpu`.
+The original implementation identifier is retained for traceability. The product check to preserve preview grants across replacement of a rendered card belongs to [Sprint 7.36](phase-7-demo-app-durable-context.md). It is excluded from the foundation prefix. Phase 1 validates the inventory and prerequisite isolation with its own fixtures.
 
 ### Remaining Work
 
@@ -3222,12 +3205,7 @@ membership recheck.
 
 ### Validation
 
-- The focused capped-engine observer suite proves every turnover branch without weakening the
-  observer's fixed executable, argument, deadline, output-bound, or cleanup contracts.
-- Aggregate lint, aggregate unit, focused files/docs/plan, and docs-check gates pass.
-- The selected cohort reruns `infernix test all` on Apple Silicon and native `linux-cpu` against the
-  same post-repair source snapshot; the 16-model integration matrix completes without converting a
-  terminal `/usr/bin/footprint` PID race into `engine_memory_enforcer_unavailable`.
+The original implementation identifier is retained for traceability. The product check to distinguish a terminated worker from an unobservable live process belongs to [Sprint 4.54](phase-4-inference-service-and-durable-runtime.md). It is excluded from the foundation prefix. Phase 1 validates the inventory and prerequisite isolation with its own fixtures.
 
 ### Remaining Work
 
@@ -3264,13 +3242,7 @@ and redeliver forever without a result.
 
 ### Validation
 
-- Focused and aggregate unit gates prove cgroup refusal classification without requiring a host
-  cgroup fixture or matching rendered stderr.
-- Aggregate lint, build, focused files/docs/plan, docs-check, web, and Python gates pass.
-- The selected cohort reruns `infernix test all` on Apple Silicon and native `linux-cpu` against the
-  same post-repair source snapshot. On Linux CPU, a row whose 4096 MiB installed ceiling exceeds
-  live cgroup headroom publishes `status=failed` and the catalog traversal continues instead of
-  expiring its result deadline.
+The original implementation identifier is retained for traceability. The product check to publish a typed cgroup admission refusal before acknowledging the request belongs to [Sprint 4.54](phase-4-inference-service-and-durable-runtime.md). It is excluded from the foundation prefix. Phase 1 validates the inventory and prerequisite isolation with its own fixtures.
 
 ### Remaining Work
 
@@ -3316,7 +3288,7 @@ Make a queued prompt's dispatched offset and hash describe the same deduplicated
 
 ### Validation
 
-- Run the common code-side gates and The selected cohort's full suites.
+The original implementation identifier is retained for traceability. The product check to match queued dispatch to its reconstructed prefix across redelivery belongs to [Sprint 7.35](phase-7-demo-app-durable-context.md). It is excluded from the foundation prefix. Phase 1 validates the inventory and prerequisite isolation with its own fixtures.
 
 ### Remaining Work
 
@@ -3362,7 +3334,7 @@ Preserve access to retained MinIO data when migrating to the pinned Chainguard i
 
 ### Validation
 
-- Exercise startup with retained data and complete the paired full suites.
+The original implementation identifier is retained for traceability. The product check to retain verified MinIO ownership through reconciliation belongs to [Sprint 2.20](phase-2-kind-cluster-storage-and-lifecycle.md). It is excluded from the foundation prefix. Phase 1 validates the inventory and prerequisite isolation with its own fixtures.
 
 ### Remaining Work
 
@@ -3385,7 +3357,7 @@ Exercise chat and artifact submissions through the current rendered form when se
 
 ### Validation
 
-- Exercise submission across a form replacement and run the paired full suites.
+The original implementation identifier is retained for traceability. The product check to submit a draft through the currently mounted form during server-driven redraw belongs to [Sprint 7.36](phase-7-demo-app-durable-context.md). It is excluded from the foundation prefix. Phase 1 validates the inventory and prerequisite isolation with its own fixtures.
 
 ### Remaining Work
 
@@ -3408,7 +3380,7 @@ Preserve non-root workload access to retained state when a Linux launcher uses a
 
 ### Validation
 
-- Verify mount classification and ownership capability, then repeat the paired full suites.
+The original implementation identifier is retained for traceability. The product check to choose detached storage when host mounts cannot preserve ownership belongs to [Sprint 2.20](phase-2-kind-cluster-storage-and-lifecycle.md). It is excluded from the foundation prefix. Phase 1 validates the inventory and prerequisite isolation with its own fixtures.
 
 ### Remaining Work
 
@@ -3462,6 +3434,29 @@ lifetime.
 ### Remaining Work
 
 None.
+
+## Sprint 1.63: Isolate composite checks by earliest owner [Active]
+
+**Status**: Active
+**Blocked by**: nothing
+**Implementation**: `src/Infernix/Validation.hs`, `src/Infernix/CLI.hs`, `test/unit/Spec.hs`
+**Docs to update**: [Contract](../documents/engineering/testing.md), [wave inventory](cohort-validation-waves.md)
+
+### Objective
+
+Isolate composite checks by earliest owner.
+
+### Deliverables
+
+Give every independently failing build, fixture, browser and unit group a stable ID, owner and prerequisite set. Preserve real storage, registry and Gateway probes as independent groups.
+
+### Validation
+
+Build and run a lower-only fixture with higher-owned code absent. Break higher setup and assertion separately: full run fails and lower verification passes. Remove or break a required lower case: both fail. Reject missing, duplicate, relabelled, stale and skipped evidence; continue unrelated groups.
+
+### Remaining Work
+
+Implement and run the controls above. Record the owner-scoped outcome in wave V1.
 
 ## Documentation Requirements
 

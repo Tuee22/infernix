@@ -547,6 +547,10 @@ as progressing, when a new boundary line appeared or the engine used CPU, or sta
 The integration receipt carries a lane budget: elapsed, cluster lifecycle and inference time per
 group against a declared per-lane total. An overrun is reported by name and changes no outcome.
 
+## Ownership of test groups
+
+Compile and execute groups with their own prerequisites. Account for setup, teardown and skipped cases in the receipt. Exercise component rendering with explicit test data; production inference credit requires a real result through the supported entry point. See [mutation controls](../engineering/testing.md#mutation-controls-and-release-evidence).
+
 ## Cross-References
 
 - [frontend_contracts.md](frontend_contracts.md)

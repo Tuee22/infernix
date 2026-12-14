@@ -377,6 +377,10 @@ and covers three layers:
   MusicXML/MXL/ZIP; and full streamed download independently. Missing samples, failed loading,
   oversized previews, and malformed artifacts are explicit negative controls.
 
+## Conversation result workflow
+
+Users can consume each generated result from its own conversation message. Preserve the prompt, model and context association across reconnect and replay. An uploaded artifact preview exercises a separate workflow.
+
 ## Cross-References
 
 - [durable_context_design.md](durable_context_design.md) — product-agnostic primitives (authoritative for the reusable shape)

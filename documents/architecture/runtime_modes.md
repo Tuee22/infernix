@@ -286,6 +286,10 @@ engine route exists.
 - switching runtime modes changes generated catalog content and engine bindings, not the service
 placement contract.
 
+## Placement evidence
+
+A successful accelerator case records its worker, admitted device and observed backend for the correlated request. Validate backend loss separately. Native CPU runs identify arm64 or amd64 in the attestation.
+
 ## Cross-References
 
 - [overview.md](overview.md)

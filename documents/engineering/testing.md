@@ -54,8 +54,7 @@
 
 Agents rebuild the relevant package or image as appropriate before testing to keep the tested code synchronized with the intended changes. The development plan records the tested source or build, lane and device context, checks performed, and outcomes. Detailed receipts, logs, and output artifacts may be retained for debugging but are not required as historical records. [Docker policy](docker_policy.md#source-and-image-identity) describes the launcher handoff.
 
-The required-check inventory is owner-scoped. Every required check, and every group of assertions
-inside the aggregate integration check, declares its owner: the development-plan phase that
+The required-check inventory is owner-scoped. Every independently failing check, including build, setup, teardown, Haskell unit, web unit, integration and browser groups, declares its owner: the development-plan phase that
 introduced the behavior it proves. A closure for a phase consults only the inventory entries owned by
 that phase or an earlier one. Entries owned by later phases still execute and are reported with their
 own outcomes, but an earlier phase's closure never reads them, so a defect in newer behavior cannot
@@ -69,7 +68,7 @@ Verify a completed run with `infernix internal verify-validation-receipt all PAT
 where `N` is a phase number from 0 to 9. The receipt retains each check's typed owner, outcome,
 and elapsed nanoseconds. Verification checks owner tags against the inventory and compares each
 in-scope check with its retained artifact. It reports later-owned outcomes without requiring those
-checks to pass. An enclosing setup or cleanup failure invalidates the run. Omitting
+checks to pass. A failure in shared setup or cleanup invalidates every scope that depends on it. Feature-specific setup and cleanup carry that feature’s owner. Omitting
 `--through-phase` requires the complete receipt and a successful aggregate outcome.
 
 Report executed successes, expected refusals or breaches, failures, skips, and not-applicable checks separately. Missing required interpreter/device/allocation prerequisites, timeouts, missing required results during the run, and skipped mandatory assertions fail closure even when a process returns zero. An all-refused catalog cannot prove inference support; designated real-output cases must execute successfully.
@@ -261,6 +260,16 @@ Time is evidence about the engine and never a substitute for a property.
 - claiming cross-hardware closure from evidence produced on only one accelerator
 - treating monitoring dashboards, metrics stacks, or scrape configuration as a supported gated
   contract
+
+## Mutation controls and release evidence
+
+1. **Establish a positive baseline.** Run the normal entry point on an identified build and real weights, with production routing, collector, verifier and browser assertions intact. Record successful designated rows before interpreting any negative result.
+2. **Inject one controlled fault at a named boundary.** In isolated test builds exercise a missing model call, missing weights, masked engine failure, text echo, unrelated varying text, fixed artifact, duplicate stems, wrong device, wrong request/model correlation, removed catalog row, broken chat target and universal typed refusal. Keep the same collector and assertions. Production packages and normal harness runs must have no selectable substitute model.
+3. **Require an intended kill.** Record mutant ID, changed boundary, baseline, expected check and reason, observed failure, and unaffected control. A startup failure, timeout, malformed test double, or different rejecting check cannot discharge a semantic negative control. A valid substitute artifact should reach the semantic gate. Restore the baseline and verify isolation between mutations.
+4. **Test evidence and scheduling independently.** Retain unit mutations of evidence fields. Add missing/duplicate owner entries, incorrect owner, omitted mandatory case, stale source, wrong lane, one failed later fixture, and one skipped earlier positive. Assert both the through-phase verdict and the aggregate verdict. Require zero survivors for the enumerated mandatory controls. Investigate equivalent or unreachable mutants individually and document their disposition.
+5. **State the assurance boundary.** “Passed” means that the named real baseline passed and the enumerated controls failed for their intended reasons under a trusted runner. Mutation testing cannot prove absence of every possible fabrication or protect against an actor controlling execution and evidence together. Keep source-level fabrication checks, compile-fail tests and runtime mutation tests as distinct layers. Never report a mutation run as a genuine model success.
+
+For a release claim retain the candidate source inventory, build and weights, fixture and oracle versions, lane, architecture, observed device, expected owner inventory, run IDs, per-row outcomes, mutant outcomes and verifier scope. Verify compatible evidence for native arm64 and amd64 Linux CPU, Apple Silicon and native amd64 CUDA. Rebuild and rerun affected lanes when a relevant input changes. A phase attestation remains scoped to its own evidence.
 
 ## Cross-References
 

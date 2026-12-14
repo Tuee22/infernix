@@ -1,6 +1,8 @@
 # Phase 6: Validation, E2E, and Hardening
 
-**Status**: Done — Sprint 6.56 closed on `apple-silicon` plus native `linux-cpu`, and Sprint 6.55 closed on `linux-gpu` plus native `linux-cpu` ([attestation](cohort-validation-waves.md#recorded-attestations)).
+**Status**: Blocked — Sprint 6.57; see [wave V6](cohort-validation-waves.md#wave-table).
+
+**Blocked by**: Sprint 5.15 code-side closure.
 
 **Referenced by**: [README.md](README.md),
 [00-overview.md](00-overview.md), [system-components.md](system-components.md),
@@ -9,7 +11,7 @@
 
 > **Purpose**: Define the supported static-quality and single-substrate validation contract for the
 > one-binary role topology, the README-matrix-driven integration suite, the Pulsar-driven production
-> inference surface, the demo UI host, the substrate-generated catalog, the mandatory HA behavior
+> inference surface, the demo UI host, the substrate-generated catalog, the required restart and recovery behavior
 > of the registry, MinIO, operator-managed PostgreSQL, and Pulsar, and the repository-hardening plus
 > false-negative-doctrine closure that keeps governed root docs,
 > route-aware docs, and the CLI surface mechanically aligned with implementation.
@@ -165,6 +167,29 @@ not reported against any declared budget, so the cost of the cluster lifecycle (
 ### Remaining Work
 
 None.
+
+## Sprint 6.57: Require complete row outcomes through the validation prefix [Blocked]
+
+**Status**: Blocked
+**Blocked by**: Sprint 5.15 code-side closure
+**Implementation**: `src/Infernix/Validation.hs`, `test/integration/Spec.hs`
+**Docs to update**: [Contract](../documents/engineering/testing.md), [wave inventory](cohort-validation-waves.md)
+
+### Objective
+
+Require complete row outcomes through the validation prefix.
+
+### Deliverables
+
+Bind receipt inventory to source, lane, fixture version, mandatory successes and oracle IDs. Distinguish completed, refused, breached, unsupported, failed and unexecuted rows.
+
+### Validation
+
+An all-refused run fails, as does refusal of one mandatory ID with other successes. Drop a required row or alter its source identity; verify rejection. Exercise real inference and base UI using prefix-local setup.
+
+### Remaining Work
+
+Implement and run the controls above. Record the owner-scoped outcome in wave V6.
 
 ## Documentation Requirements
 

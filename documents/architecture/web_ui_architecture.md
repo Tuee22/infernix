@@ -264,6 +264,10 @@ transport; there is no direct `POST /api/inference` request/poll surface.
 engine processes are not directly addressable from the browser. The supported process placement is
 codified in [daemon_topology.md](daemon_topology.md).
 
+## Generated result actions
+
+Render inline output or attach a working media source or download action directly to the originating result. Use authenticated object transport, bind key and context to the grant, release managed object URLs on replacement and expose retrieval or decoding failure in the UI.
+
 ## Cross-References
 
 - [runtime_modes.md](runtime_modes.md)

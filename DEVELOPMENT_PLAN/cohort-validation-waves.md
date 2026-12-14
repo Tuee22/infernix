@@ -26,22 +26,31 @@
 
 | Wave | Phase | Chosen accelerator | Paired lane | Gate | State |
 |------|-------|--------------------|-------------|------|-------|
+| V1 | 1 | apple-silicon | native arm64 linux-cpu | 1.63 | Pending |
+| V2 | 2 | apple-silicon | native arm64 linux-cpu | 2.20 | Pending |
+| V3 | 3 | apple-silicon | native arm64 linux-cpu | 3.19 | Pending |
+| V4 | 4 | apple-silicon | native arm64 linux-cpu | 4.54, 4.55, 4.56 | Pending |
+| V5 | 5 | apple-silicon | native arm64 linux-cpu | 5.14, 5.15 | Pending |
+| V6 | 6 | apple-silicon | native arm64 linux-cpu | 6.57 | Pending |
+| V7 | 7 | apple-silicon | native arm64 linux-cpu | 7.35, 7.36 | Pending |
+| V8 | 8 | apple-silicon | native arm64 linux-cpu | 8.16 | Pending |
+| V9 | 9 | apple-silicon | native arm64 linux-cpu | 9.13 | Pending |
+| V10 | 10 | linux-gpu | native amd64 linux-cpu | 10.1 | Pending |
+| V11 | 11 | CPU aggregation | native linux-cpu | 11.1 | Pending |
 
 ### Shared closure runs
 
-One pair of full-suite runs on one frozen source can discharge every wave whose code-side closure
-is complete on that source. Run the machine-independent gates in numerical order. For the ready
-waves, run `infernix test all` on `apple-silicon` and native `linux-cpu` and verify each receipt
+One pair of full-suite runs on one frozen source can discharge the ready waves assigned to that accelerator and CPU architecture. Run the machine-independent gates in numerical order. For ready Apple waves V1–V9, run `infernix test all` on `apple-silicon` and native `linux-cpu` and verify each receipt
 through the phase seeking closure. Append an attestation row for each phase whose bounded inventory
 passes on both lanes. A failed later-owned group keeps its own wave open according to Section Q's
-owner scope.
+owner scope. V10 uses the native CUDA launcher and its amd64 CPU pair. V11 runs on CPU and consumes compatible committed per-lane attestations. A new candidate invalidates evidence for affected inputs.
 
 On a 16 GiB Apple host the Apple lane needs Sprint 4.51's calibrated budget floors in the frozen
 source: the unmodified floor needs a VM of at most 4 GiB for the host build and about 12 GiB or more
 for the in-VM image build. That is a property of the source the run is taken on, not a dependency of
 one wave on another wave's closure.
 
-Wave rows remain open until both required lanes verify the same frozen implementation. The paired
+Accelerator wave rows remain open until both required lanes verify the same frozen implementation. V11 verifies compatible committed evidence on CPU. The paired
 CPU lane is native arm64 or amd64 as recorded by the actual run. Hardware sign-off remains
 independent from the next phase's implementation gate.
 
@@ -109,8 +118,7 @@ available cohort during the active wave and record only the phase's chosen accel
 The Wave Table is the sole open-cohort index. Phase 0 has no accelerator gate.
 Phase status remains in [README.md](README.md#current-phase-overview).
 
-Phase 7 has no closure tuple in Recorded Attestations. Its wave requires a reliable record of
-the required checks or fresh runs; existing rows do not establish that its remediation criteria passed.
+The Phase 7 row for Apple run `run-o3gQ8b` and CPU run `run-JuzbKG` is the recorded attestation for 7.30–7.34. V7 covers the additional recovery and generated-result criteria. The recorded CUDA and native amd64 CPU browser pass predates these criteria. No release-candidate coverage is asserted until V11 verifies compatible inputs and required per-row outcomes.
 
 For new closure evidence, append a compact attestation recording the tested source or build, lane and device context, checks performed, and outcomes. Agents rebuild packages and images as appropriate before testing each lane. A skipped required check blocks closure. Detailed receipts and logs are optional after the run; an attestation depends on trust in the runner.
 

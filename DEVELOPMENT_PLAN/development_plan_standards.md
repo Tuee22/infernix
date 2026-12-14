@@ -93,6 +93,11 @@ Rules:
   the gate to begin the next phase's implementation; the phase's **one** accelerator cohort plus
   `linux-cpu` is the gate for `Done`. See the single-accelerator execution rule in Section Q.
 
+For a phase P, the implementation, build units, setup, fixtures, runtime services, teardown,
+assertions and verifier required for closure must be obtainable from phases up to P. A later
+extension preserves every earlier guarantee. When an extension would invalidate a guarantee,
+rewrite the contract and its acceptance criteria at the earliest owning phase first.
+
 ### D. Declarative Target Language
 
 Plan documents describe the intended supported architecture in present-tense declarative language.
@@ -677,6 +682,11 @@ Substrate-specific validation is explicit.
   Separate scoped reruns supply other-lane evidence; a zero aggregate exit does not imply coverage
   of a lane, source snapshot, or mandatory assertion that was not executed.
 
+Every claimed successful row requires the family-specific oracle, observed execution placement
+and production-boundary controls in [the realness contract](../documents/architecture/realness_contract.md).
+Browser success includes the user's action on the generated result and the row-level evidence in
+[the demo test plan](../documents/development/demo_app_test_plan.md).
+
 ### Q. Single-Accelerator Phase Validation and Forward-Only Cohorts
 
 Phase validation is scoped to **one accelerator at a time, never both**, and the
@@ -704,7 +714,7 @@ Two binding invariants (mechanically checkable; the maintenance pass scans for t
    edge, every deliverable's owner, and every piece of evidence a phase closes on
    references an equal-or-lower-numbered phase or sprint. No earlier phase is
    blocked by an incomplete later phase; the plan is workable in numerical order,
-   each phase validated before the next begins. The converse obligation is
+   each phase’s code-side gate discharged before the next implementation begins. The converse obligation is
    Section C's: a phase must be completable and validatable using only
    equal-or-lower-numbered phases, so a deliverable a later phase owns on an
    earlier phase's behalf is re-homed rather than recorded.
@@ -884,9 +894,15 @@ defect in later-owned behavior can neither block an earlier phase's attestation 
 earlier-owned group from the run. Without this rule a phase closes only when every later phase's
 checks also pass, which is the forward dependency Section A forbids written as evidence.
 
-One pair of full-suite runs on one frozen source discharges every open wave whose code-side closure
-is complete on that source. Each such phase appends its own attestation row recording its closure
+One pair of full-suite runs on one frozen source discharges the ready waves assigned to that accelerator and paired CPU architecture. Each such phase appends its own attestation row recording its closure
 scope, and no phase waits for a run that its own scope does not need.
+
+Apply the owner rule to browser, web unit, Haskell unit, build units and setup as well as
+integration. Give each independently failing behavior a stable check ID. Exercise both verdicts:
+an admin-only failure fails the full suite while preserving a satisfied base UI prefix; a missing
+or broken base check fails every prefix that requires it. Run ready groups after unrelated setup
+or assertion failures. Apply the same prefix scope to the machine-independent gate for starting
+the next implementation. Prove these properties with executable controls under the test runner.
 
 #### Q. Execution evidence and trust boundary
 

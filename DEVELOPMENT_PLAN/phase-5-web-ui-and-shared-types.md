@@ -1,6 +1,8 @@
 # Phase 5: Web UI and Shared Types
 
-**Status**: Done
+**Status**: Blocked — Sprint 5.14; see [wave V5](cohort-validation-waves.md#wave-table).
+
+**Blocked by**: Sprint 4.56 code-side closure.
 
 **Referenced by**: [README.md](README.md), [00-overview.md](00-overview.md),
 [system-components.md](system-components.md),
@@ -551,6 +553,52 @@ Serve only permitted public assets and validate the routed application and publi
 ### Remaining Work
 
 None.
+
+## Sprint 5.14: Exercise base generated-result controls [Blocked]
+
+**Status**: Blocked
+**Blocked by**: Sprint 4.56 code-side closure
+**Implementation**: `web/src/Infernix/Web/Chat.purs`, `web/src/Infernix/Web/ArtifactTransport.js`
+**Docs to update**: [Contract](../documents/architecture/web_ui_architecture.md), [wave inventory](cohort-validation-waves.md)
+
+### Objective
+
+Exercise base generated-result controls.
+
+### Deliverables
+
+Connect rendered controls to scoped object bytes. Release managed media URLs and surface fetch or decode failure. Test the base UI without requiring a durable conversation.
+
+### Validation
+
+Open media and actually download from the result control. Remove its source or download target and require a user-action failure. A component fixture earns component credit only.
+
+### Remaining Work
+
+Implement and run the controls above. Record the owner-scoped outcome in wave V5.
+
+## Sprint 5.15: Check published model choices against lane inventory [Blocked]
+
+**Status**: Blocked
+**Blocked by**: Sprint 5.14 code-side closure
+**Implementation**: `src/Infernix/Models.hs`, `web/playwright/inference.spec.js`
+**Docs to update**: [Contract](../documents/architecture/model_catalog.md), [wave inventory](cohort-validation-waves.md)
+
+### Objective
+
+Check published model choices against lane inventory.
+
+### Deliverables
+
+Derive expected IDs from reviewed README rows, lane bindings and explicit residuals independently of deployed configuration. Check supported inputs and result controls.
+
+### Validation
+
+Remove the same row from the API and picker. The independent manifest comparison must fail. Also reject duplicate and extra rows.
+
+### Remaining Work
+
+Implement and run the controls above. Record the owner-scoped outcome in wave V5.
 
 ## Documentation Requirements
 

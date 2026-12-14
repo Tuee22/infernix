@@ -1,6 +1,8 @@
 # Phase 3: Platform Services and Edge Routing
 
-**Status**: Done — [Phase 3 attestation](cohort-validation-waves.md#recorded-attestations).
+**Status**: Blocked — Sprint 3.19.
+
+**Blocked by**: Sprint 2.20 code-side closure.
 
 **Referenced by**: [README.md](README.md), [00-overview.md](00-overview.md), [system-components.md](system-components.md), [../documents/architecture/configuration_doctrine.md](../documents/architecture/configuration_doctrine.md)
 
@@ -1001,6 +1003,29 @@ None.
 ## Remaining Work
 
 None.
+
+## Sprint 3.19: Verify platform service checks under their own owner [Blocked]
+
+**Status**: Blocked
+**Blocked by**: Sprint 2.20 code-side closure
+**Implementation**: `test/integration/Spec.hs`, `src/Infernix/Validation.hs`
+**Docs to update**: [Testing strategy](../documents/development/testing_strategy.md), [cohort waves](cohort-validation-waves.md)
+
+### Objective
+
+Exercise platform and Gateway services independently of model and browser workflows.
+
+### Deliverables
+
+Move PostgreSQL lifecycle rebinding into the platform group. Preserve registry reconciliation, rescheduling and real Gateway probes. Split any check that needs a fully working demo from the platform setup.
+
+### Validation
+
+Verify the PostgreSQL rebinding and registry probes through Phase 3. Break rebinding and require platform failure while the satisfied retained-storage receipt still verifies.
+
+### Remaining Work
+
+Split the check inventory, exercise the real probes and record wave V3.
 
 ## Documentation Requirements
 
