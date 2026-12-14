@@ -5,6 +5,7 @@ from contextlib import suppress
 
 from adapters.common import (
     AdapterContext,
+    TextExecutionStages,
     TextResult,
     run_context_adapter,
     run_setup_from_argv,
@@ -126,6 +127,7 @@ def transform(context: AdapterContext) -> TextResult:
         "model": str(weights_dir),
         "enforce_eager": True,
         "max_model_len": context.context_length,
+        "disable_log_stats": False,
         # Size the arena from the admitted device quantity after reserving room
         # for allocations outside it, over the observed device envelope.
         # A larger card now yields a *smaller* fraction for the same model, and
@@ -152,9 +154,29 @@ def transform(context: AdapterContext) -> TextResult:
         if prompt_tokens is None:
             raise RuntimeError("vLLM omitted the engine's prompt token count")
         completion = outputs[0].outputs[0]
+        generation_positions = len(completion.token_ids) - 1
+        metrics = engine.get_metrics()
+        stage_times: list[int] = []
+        for stage in ("prefill", "decode"):
+            observations = [
+                metric
+                for metric in metrics
+                if metric.name == f"vllm:request_{stage}_time_seconds"
+                and metric.count > 0
+            ]
+            if len(observations) == 1 and observations[0].count == 1:
+                stage_times.append(round(observations[0].sum * 1_000_000_000))
+        stages = (
+            TextExecutionStages(
+                len(prompt_tokens), stage_times[0], generation_positions, stage_times[1]
+            )
+            if len(stage_times) == 2
+            else None
+        )
         return TextResult(
             completion.text,
-            positions=len(prompt_tokens) + len(completion.token_ids) - 1,
+            positions=len(prompt_tokens) + generation_positions,
+            stages=stages,
         )
     finally:
         _release_vllm_engine(engine)

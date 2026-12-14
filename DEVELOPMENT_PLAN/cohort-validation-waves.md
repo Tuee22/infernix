@@ -26,12 +26,6 @@
 
 | Wave | Phase | Chosen accelerator | Paired lane | Gate | State |
 |------|-------|--------------------|-------------|------|-------|
-| R1 | 1 | `apple-silicon` | `linux-cpu` | Sprint 1.62; `infernix test all` on both lanes, verified against the Phase 1 closure bound | Code-side gates passed on native Apple Silicon. Native amd64 `linux-cpu` verified through Phase 1. Apple Silicon full suite pending against the same frozen implementation. |
-| R4 | 4 | `apple-silicon` | `linux-cpu` | Sprints 4.51–4.53; `infernix test all` on both lanes, verified against the Phase 4 closure bound | Sprint 4.51 code-side gates and Sprint 4.52 Apple lint and unit gates passed. Native ARM64 calibration on the M1 is blocked at TinyLlama (139.0 ms per position against 75 ms). The R1 receipt records passing native amd64 calibration and runtime groups, with TinyLlama at 20.9 ms per position. Sprint 4.53 and the R4 full-suite sign-off are pending. |
-| R6 | 6 | `apple-silicon` | `linux-cpu` | Sprint 6.56; `infernix test all` on both lanes, verified against the Phase 6 closure bound | Sprint 6.56 awaits Sprint 4.52 calibration; full suites pending |
-| R7 | 7 | `apple-silicon` | `linux-cpu` | Sprints 7.30–7.34; `infernix test all` on both lanes, verified against the Phase 7 closure bound | Sprints 7.30 and 7.33 code-side gates passed; Sprints 7.31–7.32 outstanding code-side work; Sprint 7.34 not started; full suites pending |
-| R8 | 8 | `apple-silicon` | `linux-cpu` | Sprints 8.15; `infernix test all` on both lanes, verified against the Phase 8 closure bound | Code-side gates passed; full suites pending |
-| R9 | 9 | `apple-silicon` | `linux-cpu` | Sprints 9.12; `infernix test all` on both lanes, verified against the Phase 9 closure bound | Code-side gates passed; full suites pending |
 
 ### Shared closure runs
 
@@ -50,12 +44,6 @@ one wave on another wave's closure.
 Wave rows remain open until both required lanes verify the same frozen implementation. The paired
 CPU lane is native arm64 or amd64 as recorded by the actual run. Hardware sign-off remains
 independent from the next phase's implementation gate.
-
-### Evidence for open waves
-
-| Wave | Lane | Tested source | Gate | Outcome |
-|------|------|---------------|------|---------|
-| R1 | Native amd64 `linux-cpu` | `509598ef2581a180ec9ed2d3cc4932849a580481`, source inventory SHA-256 `b974fe91f1c3e6c5564d4ba8e305948aa2905fab3231e1e54e042b262efc2787` | `infernix test all` and `infernix internal verify-validation-receipt all PATH --through-phase 1` | `run-JLfvCm`, 27/27 required checks and 21/21 browser tests passed, 14/14 Phase 1 and earlier checks verified |
 
 ## Recorded Attestations
 
@@ -80,6 +68,12 @@ commit, or an outcome — the account of how a run went belongs to nothing in th
 | 4 | `apple-silicon` | `infernix test all` + native-arm64 `linux-cpu` full suite | `64b4126f9390eaa1737939be4cdafcdf5a69d9ea` + uncommitted changes; source inventory SHA-256 `41b02982c4d46e90196030ace41210a2dfb6c50973da0d0cfee4e22c776163d5` | PASS; `Apple receipt`; `Linux receipt` |
 | 5 | `apple-silicon` | `infernix test all` + native-arm64 `linux-cpu` full suite | `64b4126f9390eaa1737939be4cdafcdf5a69d9ea` + uncommitted changes; source inventory SHA-256 `027ae4d21e98f40403485ebfed895fe4f1d59947b6fefc5bbc3c38028ed41c8b` | PASS; `Apple receipt`; `Linux receipt`; `source preimage` |
 | 6 | `linux-gpu` | `infernix test all` + native-amd64 `linux-cpu` full suite | `97c560d1d83fa6ff75a68eb004e47c51ff0e092f` + uncommitted changes; code-patch SHA-256 `ff1374ea88b3edb4e47794aa2c9bf5e00083fb48532366235fa8bb52eccbd155` | PASS; exit 0 per lane; GPU run `run-9xWddG` (Integration, Browser, NvidiaValidation passed); CPU run `run-lxzVpV` (Integration, Browser passed); code-side gates `lint files/docs/chart/proto`, `docs check`, `test lint`, `test unit` exit 0 |
+| 1 | `apple-silicon` | `infernix test all` + native-amd64 `linux-cpu`, verified through Phase 1 | `509598ef2581a180ec9ed2d3cc4932849a580481`; source inventory SHA-256 `b974fe91f1c3e6c5564d4ba8e305948aa2905fab3231e1e54e042b262efc2787` | PASS through Phase 1; Apple `run-TEWcL7`, CPU `run-JLfvCm`; Apple aggregate exit 1 from later-owned Phase 4 calibration, 21/21 browser tests passed |
+| 4 | `apple-silicon` | `infernix test all` + native-arm64 `linux-cpu` full suite | `04c4fee97e31ef2b2be03fd146644f85b8b2f1fe` + uncommitted changes; source inventory SHA-256 `9cbe0ef2ee0130ca6de3588ca8c08af91be5ffdd82884c0a21c2afdcfa35da29` | PASS; Apple `run-XEH1a5`, CPU `run-NvT5ES` |
+| 6 | `apple-silicon` | `infernix test all` + native-arm64 `linux-cpu` full suite | `04c4fee97e31ef2b2be03fd146644f85b8b2f1fe` + uncommitted changes; source inventory SHA-256 `4bd284b8e3f086328ddc1065e3cb2671017919bf999afcbbba73ce6853208a26` | PASS; Apple `run-xpAUcS`, CPU `run-RfZP0y` |
+| 7 | `apple-silicon` | `infernix test all` + native-arm64 `linux-cpu` full suite | `04c4fee97e31ef2b2be03fd146644f85b8b2f1fe` + uncommitted changes; source inventory SHA-256 `507e2ebd44473c3e34f4459bc17c078dfe1a7b02b7fe58ddb09aeb512ce2d3cb` | PASS; Apple `run-o3gQ8b`, CPU `run-JuzbKG` |
+| 8 | `apple-silicon` | `infernix test all` + native-arm64 `linux-cpu` full suite | `04c4fee97e31ef2b2be03fd146644f85b8b2f1fe` + uncommitted changes; source inventory SHA-256 `507e2ebd44473c3e34f4459bc17c078dfe1a7b02b7fe58ddb09aeb512ce2d3cb` | PASS; Apple `run-o3gQ8b`, CPU `run-JuzbKG` |
+| 9 | `apple-silicon` | `infernix test all` + native-arm64 `linux-cpu` full suite | `04c4fee97e31ef2b2be03fd146644f85b8b2f1fe` + uncommitted changes; source inventory SHA-256 `507e2ebd44473c3e34f4459bc17c078dfe1a7b02b7fe58ddb09aeb512ce2d3cb` | PASS; Apple `run-o3gQ8b`, CPU `run-JuzbKG` |
 
 ## Cadence Rule
 

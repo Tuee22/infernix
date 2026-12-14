@@ -458,16 +458,22 @@ depends on it and a future change that moved the acknowledgement would silently 
   failure is itself a terminal event: an adapter error, an unknown model, a malformed request, or an
   admission rejection each publish a `status=failed` result and *then* acknowledge, so a request that
   cannot succeed is answered rather than redelivered forever.
-- **The acknowledgement window outlasts the longest admitted execution.** The broker's
-  acknowledgement timeout for an engine pool is derived from the execution bound the plan admitted —
-  the generation bound times the engine's measured per-position cost over the largest verified
-  prefix, times a stated margin — and is always larger than that figure. A request that is still
-  executing is therefore never redelivered by timeout; redelivery is reserved for a machine that is
-  gone. A window that a healthy execution can outlast would convert slowness into duplicate compute.
+- **The acknowledgement window outlasts the longest admitted execution.** The execution plan
+  uses the engine and lane's calibrated envelope to bound setup, processing the largest admitted
+  prefix, and generating up to the admitted limit. The engine enforces a deadline and settles a
+  terminal result within an additional allowance. The pool acknowledgement window exceeds that
+  total with a stated margin. Validation observes a healthy execution and a worker-loss
+  redelivery independently. A model with no calibration on its lane takes a named, deliberately
+  conservative family-level bound; that bound limits an execution and sizes the window, but it is not
+  a measurement and certifies nothing about the model it covers. See
+  [cost, deadlines, and liveness](../engineering/testing.md#cost-deadlines-and-liveness).
 - **Cancellation is a terminal event, settled like any other.** A cancelled execution publishes its
   durable `Cancelled` result and then acknowledges the pool message; it is not negatively
   acknowledged, because redelivery would execute the request the user withdrew. A cancelled request
   is executed at most once for the cancellation to have meaning.
+  The decision is one pure function over the execution's outcome (completed, failed, cancelled,
+  shut down, or handler fault): terminal outcomes publish and acknowledge, a fault alone asks for
+  redelivery, and a shutdown leaves the message unacknowledged and is not swallowed by the consumer.
 - **The exposure this leaves is duplicate compute, not lost work.** If a machine dies mid-inference
   the message is unacknowledged, the broker redelivers it to another `Shared` consumer, and the
   request is executed a second time. That is the intended trade.

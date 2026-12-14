@@ -13,6 +13,7 @@ module Infernix.Runtime.Enforcer.Internal
     readCgroupMemoryLimitMib,
     CpuQuota (..),
     observeLinuxCpuExecution,
+    observeLinuxCpuContext,
     parseLinuxCpuFeatures,
     parseDarwinCpuExecution,
     parseCpuQuota,
@@ -224,7 +225,10 @@ parseDarwinCpuExecution input =
     featureBit _ = Nothing
 
 observeLinuxCpuExecution :: IO (Either Text CpuExecution)
-observeLinuxCpuExecution = do
+observeLinuxCpuExecution = fmap (fmap (\(execution, _, _) -> execution)) observeLinuxCpuContext
+
+observeLinuxCpuContext :: IO (Either Text (CpuExecution, CpuQuota, [Text]))
+observeLinuxCpuContext = do
   contents <- observeLinuxCpuFiles
   pure $ do
     (cpuInfo, affinity, quotas) <- contents
@@ -235,7 +239,14 @@ observeLinuxCpuExecution = do
         delivered = case finite of
           [] -> UnlimitedCpuQuota
           _ -> FiniteCpuQuota (minimum finite)
-    CpuExecution features <$> cpuThreadsForQuota affinityCount delivered
+    threads <- cpuThreadsForQuota affinityCount delivered
+    let hardware =
+          Set.toAscList . Set.fromList $
+            [ Text.strip line
+            | line <- Text.lines cpuInfo,
+              Text.strip (Text.takeWhile (/= ':') line) `elem` ["model name", "vendor_id", "cpu family", "model", "stepping", "CPU implementer", "CPU architecture", "CPU variant", "CPU part", "CPU revision"]
+            ]
+    pure (CpuExecution features threads, delivered, hardware)
 
 observeLinuxCpuFiles :: IO (Either Text (Text, Text, [Text]))
 observeLinuxCpuFiles = do

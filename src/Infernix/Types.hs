@@ -162,7 +162,9 @@ import Data.Time (UTCTime)
 import Data.Time.Format (defaultTimeLocale, formatTime, parseTimeM)
 
 cacheControlObservationTimeoutSeconds, cacheControlMutationTimeoutSeconds, cacheControlGatewayTimeoutSeconds :: Int
-cacheControlObservationTimeoutSeconds = 30
+-- One whole-catalog observation shares this budget, and the owner verifies each
+-- staged bundle by hashing it, so it is sized for a fully staged catalog.
+cacheControlObservationTimeoutSeconds = 90
 cacheControlMutationTimeoutSeconds = 540
 cacheControlGatewayTimeoutSeconds = cacheControlMutationTimeoutSeconds + cacheControlObservationTimeoutSeconds + 30
 

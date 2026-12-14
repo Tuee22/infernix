@@ -508,9 +508,16 @@ test("self-service account deletion reaps demo state before Keycloak account act
   expect(await readableBeforeDelete.text()).toBe(objectBody);
 
   const cleanupReports = [];
+  // Every cleanup answer is kept, not only the complete one: a cleanup that
+  // never completes answers 202 with the topics still remaining, and that is
+  // the evidence a failure here needs.
+  const cleanupAttempts = [];
   await page.route("**/api/account", async (route) => {
     const routeResponse = await route.fetch();
     const body = await routeResponse.text();
+    if (route.request().method() === "DELETE") {
+      cleanupAttempts.push({ status: routeResponse.status(), body: body.slice(0, 600) });
+    }
     if (route.request().method() === "DELETE" && routeResponse.status() === 200) {
       cleanupReports.push(JSON.parse(body));
     }
@@ -525,12 +532,18 @@ test("self-service account deletion reaps demo state before Keycloak account act
     { timeout: accountCleanupRedirectTimeoutMs },
   );
   const cleanupReportPromise = (async () => {
-    await expect
-      .poll(
-        () => cleanupReports.some((report) => report && report.cleanupComplete !== false),
-        { timeout: accountCleanupRedirectTimeoutMs },
-      )
-      .toBeTruthy();
+    try {
+      await expect
+        .poll(
+          () => cleanupReports.some((report) => report && report.cleanupComplete !== false),
+          { timeout: accountCleanupRedirectTimeoutMs },
+        )
+        .toBeTruthy();
+    } catch (error) {
+      throw new Error(
+        `account cleanup never reported complete; ${cleanupAttempts.length} answers, last: ${JSON.stringify(cleanupAttempts.slice(-5))}\n${error.message}`,
+      );
+    }
     return cleanupReports.find((report) => report && report.cleanupComplete !== false);
   })();
   const deleteActionRequestPromise = page.waitForRequest(
@@ -2894,10 +2907,16 @@ async function expectMidiRenderAndPlayback(card) {
   // The click is the user gesture browser autoplay policy requires; what is
   // asserted is the scheduling the renderer performed, never audibility.
   await play.click();
-  await expect(play).toHaveAttribute("data-playback-status", "playing", { timeout: 30000 });
-  const scheduled = await play.getAttribute("data-playback-scheduled-notes");
-  expect(Number(scheduled)).toBeGreaterThan(0);
+  await expect(mount).toHaveAttribute("data-preview-playback-outcome", /^(playing|finished)$/, { timeout: 30000 });
+  const scheduled = Number(await mount.getAttribute("data-preview-playback-scheduled-notes"));
+  expect(scheduled).toBeGreaterThan(0);
+  // Every decoded note was scheduled, not merely some of them.
+  expect(scheduled).toBe(Number(renderedNotes));
   expect(await play.getAttribute("data-playback-error")).toBeNull();
+  // The outcome outlives the notes: once the last one ends, the preview keeps
+  // the finished outcome and the count of notes it scheduled.
+  await expect(mount).toHaveAttribute("data-preview-playback-outcome", "finished", { timeout: 60000 });
+  expect(Number(await mount.getAttribute("data-preview-playback-scheduled-notes"))).toBe(scheduled);
 }
 
 // Phase 4 Sprint 4.39: the expected summary is derived from the payload the

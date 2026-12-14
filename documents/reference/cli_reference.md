@@ -126,7 +126,7 @@
   Webapp role serves the demo HTTP/WebSocket surface through `src/Infernix/Demo/Api.hs` and is
   normally deployed as the demo-gated `infernix-demo` workload
 - `infernix cache status [--model MODEL_ID]` reports the manifest-backed cache inventory for the active runtime
-  mode (one model with `--model`, because a whole-catalog observation shares one 30-second owner budget); `cache evict` and `cache rebuild` only affect derived cache state
+  mode (one model with `--model`, because a whole-catalog observation shares one 90-second owner budget); `cache evict` and `cache rebuild` only affect derived cache state
 - `infernix kubectl ...` wraps the allowlisted read-only diagnostic subset of upstream `kubectl`
   and injects the repo-local kubeconfig; mutating verbs and `exec` are rejected
 - `cluster up` publishes the closed engine bindings generated in `infernix.dhall`; engine

@@ -249,6 +249,29 @@ recovery proof revalidates that exact pending pre-workload intent under the life
 ordinary live clusters are left untouched. Do not manually promote, delete, or combine snapshot
 transaction roots while either lifecycle command is active.
 
+### Pulsar Setup Jobs Over Retained State
+
+The Pulsar chart's BookKeeper setup script allows `bin/bookkeeper shell whatisinstanceid` 15
+seconds to find existing metadata. On a timeout it runs `initnewcluster`, which fails when the
+ledger root already exists, so a restart over retained state cannot complete while the query stays
+slower than that limit. The query is a JVM start, and its CPU share follows the pod's request.
+Both `chart/values.yaml` and the repo-owned local overrides therefore request `0.5` CPU for the
+BookKeeper and Pulsar metadata setup jobs and for the broker, and give both jobs 300 seconds
+overall.
+
+Keycloak's first start imports its realm and migrates the database, which on a busy node outlasts
+any fixed liveness delay and leaves the kubelet restarting it indefinitely. Its Deployment
+therefore carries a startup probe that holds liveness off for up to 15 minutes, and requests `500m`
+CPU.
+
+## Harness Run Isolation
+
+Before the harness tears down a cluster it owns, it lists the requests its broker has not
+acknowledged, then discards that cluster's retained broker state once no writer remains. This
+happens when the harness takes the cluster slot and when it releases it, whether the run passed or
+failed. When the broker cannot be asked, the harness says so and still discards the state. Object,
+database and registry state are kept, as is any state an operator-owned cluster recorded.
+
 ## Teardown
 
 - run `infernix cluster down`

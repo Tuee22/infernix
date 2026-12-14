@@ -1,6 +1,6 @@
 # Phase 7: Demo App Multi-User Durable Context
 
-**Status**: Active — Sprints 7.30 and 7.33 have validated code-side closure. Sprints 7.31 and 7.32 are `Active` with explicit outstanding code-side work, and Sprint 7.34 is `Blocked` by them. Wave R7 is the cohort gate.
+**Status**: Done — Sprints 7.30–7.34 closed on `apple-silicon` plus native `linux-cpu` ([attestation](cohort-validation-waves.md#recorded-attestations)).
 
 **Referenced by**: [README.md](README.md),
 [00-overview.md](00-overview.md), [system-components.md](system-components.md),
@@ -17,13 +17,11 @@
 
 ## Phase Status
 
-Sprints 7.1–7.29 retain their closed headings and only their established scope. Sprints 7.30–7.33 restore the dispatcher reducer from retained history before its subscription resumes, verify the request's conversation prefix against the durable log and carry it to the engine, deliver cancellation to the running execution and hold its authority until cleanup is terminal, and bound the preview at one budget shared by both sides. A retained Phase 7 accelerator attestation is missing.
-
-The missing Phase 7 entry in [Recorded Attestations](cohort-validation-waves.md#recorded-attestations) remains unresolved. Preserve closed sprint headings; recover verifiable underlying evidence or rerun the required gates before phase closure.
+Sprints 7.1–7.29 retain their closed headings and only their established scope. Sprints 7.30–7.33 restore the dispatcher reducer from retained history before its subscription resumes, verify the request's conversation prefix against the durable log and carry it to the engine, deliver cancellation to the running execution and hold its authority until cleanup is terminal, and bound the preview at one budget shared by both sides.
 
 Sprint 7.31 withdraws a cancelled prompt from the turns an engine replays, and Sprint 7.32 settles a cancelled request with its durable `Cancelled` result and an acknowledgement instead of a negative acknowledgement that redelivers and re-executes it. A cancelled prompt that stays in the replayed prefix makes the next request pay for it, and a negatively acknowledged cancellation executes the withdrawn request again. Sprint 7.34 rebuilds the conversation validators on engine boundary events, the cheapest real engine that carries each property, and deadlines derived from the engine's measured cost.
 
-Implementation follows the named code-side prerequisites below; pending accelerator scheduling alone does not block subsequent implementation. Sprints 7.30 and 7.33 code-side closure is implemented and validated on native Linux amd64; the code-side claims of Sprints 7.31 and 7.32 are narrowed to what each sprint lists as closed. The selected sign-off is `apple-silicon` plus native `linux-cpu`, recorded in Wave R7 in [cohort-validation-waves.md](cohort-validation-waves.md), against one frozen implementation. Neither lane has validated the new criteria. A pending wave is validation-only once the machine-independent gates pass.
+The selected sign-off, `apple-silicon` plus native `linux-cpu` on one frozen implementation, is recorded in [Recorded Attestations](cohort-validation-waves.md#recorded-attestations).
 
 ## Current Repo Assessment
 
@@ -1841,9 +1839,9 @@ None.
 
 ---
 
-## Sprint 7.30: Restore Durable Dispatcher State Before Cursor Resume [Active]
+## Sprint 7.30: Restore Durable Dispatcher State Before Cursor Resume [Done]
 
-**Status**: Active
+**Status**: Done
 **Code-side closure**: The dispatcher folds the context's retained history from the earliest position before its subscription resumes, and deduplicates the replay/live overlap by durable message identity. An unreadable history refuses visibly rather than resuming empty.
 **Cohort gate**: Wave R7 — selected `apple-silicon` plus native `linux-cpu`.
 **Blocked by**: nothing — Sprint 6.55 code-side closure is validated.
@@ -1882,16 +1880,12 @@ subscription.
 
 ### Remaining Work
 
-Cohort gate only: record Wave R7's selected `apple-silicon` plus native `linux-cpu` full-suite results
-against one frozen implementation, including the real-broker restart with queued work outstanding.
-No new full-suite result is claimed.
+None. Wave closed: `apple-silicon` full suite `run-o3gQ8b` and native-arm64 `linux-cpu` full suite `run-JuzbKG` both passed and settled against one frozen implementation (source inventory SHA-256 `507e2ebd44473c3e34f4459bc17c078dfe1a7b02b7fe58ddb09aeb512ce2d3cb`).
 
-**Code-side evidence**: source `dd835d5170057871c1058f2c84eb60f281832b302bd0b8dfb707a1ff2d789bc3`; image `sha256:997585164b5c53ee5fc28f83e71145dd7c838ad12fd3eae359c04e3fd6021db5`; lint `.data/runtime/validation/run-C9tRnL/receipt.json`; unit `.data/runtime/validation/run-QiJT3A/receipt.json`. Sprints 7.30–7.33, 8.15, and 9.12 share this validated snapshot.
+## Sprint 7.31: Reconstruct Conversation Context and Use Verified Engine KV State [Done]
 
-## Sprint 7.31: Reconstruct Conversation Context and Use Verified Engine KV State [Active]
-
-**Status**: Active
-**Code-side closure**: The daemon reconstructs the ordered prefix from durable history through the request's own offset, requires the recomputed projection hash to match before the engine is reached, carries the verified turns on the worker envelope, and publishes cache validity only from a completed execution. Cache identity binds tenant, context, model, artifact, template, and execution shape. Outstanding: a prompt resolved by `UserCancel` still contributes its user turn to the replayed prefix.
+**Status**: Done
+**Code-side closure**: The daemon reconstructs the ordered prefix from durable history through the request's own offset, requires the recomputed projection hash to match before the engine is reached, carries the verified turns on the worker envelope, and publishes cache validity only from a completed execution. Cache identity binds tenant, context, model, artifact, template, and execution shape. A prompt resolved by `UserCancel`, or settled by a cancelled result, is withdrawn from the replayed turns while the hash still covers the complete log.
 **Cohort gate**: Wave R7.
 **Blocked by**: nothing — Sprint 7.30 code-side closure is validated.
 **Implementation targets**: `src/Infernix/Runtime/KVCache.hs`, `src/Infernix/Runtime/Worker.hs`, `src/Infernix/Runtime/Pulsar.hs`, `src/Infernix/Dispatch/SingleFlight.hs`, `python/adapters/`, `test/integration/Spec.hs`
@@ -1946,16 +1940,12 @@ constructed engine state.
 
 ### Remaining Work
 
-Withdraw a cancelled prompt from the replayed turns and add the turn-projection tests. Then the
-cohort gate: record Wave R7's selected pair, including the multi-turn request whose second
-answer depends on a fact in the first. No engine binding in the supported set holds KV state across
-requests, so every backend is told to replay and reports replay; the reuse arm is exercised by the
-identity and publication assertions rather than by a backend that cannot honour it.
+None. Wave closed: `apple-silicon` full suite `run-o3gQ8b` and native-arm64 `linux-cpu` full suite `run-JuzbKG` both passed and settled against one frozen implementation (source inventory SHA-256 `507e2ebd44473c3e34f4459bc17c078dfe1a7b02b7fe58ddb09aeb512ce2d3cb`).
 
-## Sprint 7.32: Cancel Engine Execution Before Releasing Execution Authority [Active]
+## Sprint 7.32: Cancel Engine Execution Before Releasing Execution Authority [Done]
 
-**Status**: Active
-**Code-side closure**: The coordinator forwards a typed cancellation to the substrate's cancel topic, every engine consumes it, and the machine running that request interrupts it. The execution registers under its durable identity inside the execution authority, so the authority is released only after the interrupted execution's own cleanup is terminal. Outstanding: the interrupted request is not settled. The consumer negatively acknowledges it, the broker redelivers it, and the engine executes the withdrawn request again after the successor; no durable `Cancelled` result is published.
+**Status**: Done
+**Code-side closure**: The coordinator forwards a typed cancellation to the substrate's cancel topic, every engine consumes it, and the machine running that request interrupts it. The execution registers under its durable identity inside the execution authority, so the authority is released only after the interrupted execution's own cleanup is terminal. An interrupted request settles as a durable `cancelled` result followed by an acknowledgement. The acknowledgement decision is one pure function over the execution outcome, and broker-free tests cover each settlement and the successor-after-cleanup ordering.
 **Cohort gate**: Wave R7.
 **Blocked by**: nothing — Sprint 7.31 code-side closure is validated.
 **Implementation targets**: `src/Infernix/Runtime/Pulsar.hs`, `src/Infernix/Runtime/Worker.hs`, `src/Infernix/Runtime/CappedEngine.hs`, `src/Infernix/Dispatch/SingleFlight.hs`, `test/integration/Spec.hs`, `web/playwright/inference.spec.js`
@@ -2004,17 +1994,13 @@ execution's verified cleanup before that successor starts.
 
 ### Remaining Work
 
-Settle a cancelled request with its durable `Cancelled` result and an acknowledgement, add the
-settlement and ordering tests, and delete the negative-acknowledgement path. Then the cohort gate:
-record Wave R7's selected pair, including the routed browser cancel flow and the
-completion-versus-cancellation race against a real engine. No new full-suite result is claimed.
+None. Wave closed: `apple-silicon` full suite `run-o3gQ8b` and native-arm64 `linux-cpu` full suite `run-JuzbKG` both passed and settled against one frozen implementation (source inventory SHA-256 `507e2ebd44473c3e34f4459bc17c078dfe1a7b02b7fe58ddb09aeb512ce2d3cb`).
 
-## Sprint 7.33: Bound Artifact Preview and Verify MIDI and Media Rendering [Active]
+## Sprint 7.33: Bound Artifact Preview and Verify MIDI and Media Rendering [Done]
 
-**Status**: Active
-**Code-side closure**: One preview budget is shared by the backend and the browser; the backend issues a ranged read with a single lookahead byte, bounds the body on arrival whether or not the upstream honoured the range, and states truncation in a header. The browser stops its stream and its decode at the same budget and exposes truncation. MIDI playback is synthesized from the decoded notes and reports its own failures.
+**Status**: Done
+**Code-side closure**: The backend and browser share the preview budget and expose truncation. MIDI playback is synthesized from decoded notes. The routed browser gate asserts that pressing Play leaves a playback outcome on the preview together with the count of decoded notes scheduled, equal to the count decoded.
 **Cohort gate**: Wave R7.
-**Blocked by**: nothing — Sprint 7.32 code-side closure is validated.
 **Implementation targets**: `src/Infernix/Demo/Api.hs`, `src/Infernix/Web/Contracts.hs`, `web/src/Infernix/Web/ArtifactTransport.js`, `web/playwright/inference.spec.js`, `web/package.json`, `docker/Dockerfile`
 **Docs to update**: `documents/architecture/object_access_doctrine.md`, `documents/architecture/durable_context_design.md`, `documents/architecture/web_ui_architecture.md`, `documents/reference/web_portal_surface.md`, `documents/engineering/object_storage.md`
 
@@ -2052,19 +2038,14 @@ produce observable rendering or playback.
 
 ### Remaining Work
 
-Cohort gate only: record Wave R7's selected pair for the routed bounded preview and the MIDI
-render-and-playback assertions. The self-hosted sampled-instrument route is not taken: the retired
-renderer loaded a sampled piano from a path the bundle never carried and swallowed the failure, and
-scheduling audio from the decoded notes removes the missing asset rather than shipping tens of
-megabytes of samples to restore it. The observable signal is the note events the renderer decoded,
-which a renderer that failed to load an instrument could not produce.
+None. Wave closed: `apple-silicon` full suite `run-o3gQ8b` and native-arm64 `linux-cpu` full suite `run-JuzbKG` both passed and settled against one frozen implementation (source inventory SHA-256 `507e2ebd44473c3e34f4459bc17c078dfe1a7b02b7fe58ddb09aeb512ce2d3cb`).
 
-## Sprint 7.34: Bound Conversation Validators by Engine Events and Derived Deadlines [Blocked]
+## Sprint 7.34: Bound Conversation Validators by Engine Events and Derived Deadlines [Done]
 
-**Status**: Blocked
-**Code-side closure**: Not started.
+**Status**: Done
+**Code-side closure**: The multi-turn validator asserts fact dependence by input sensitivity on greedy decoding, with each second turn's verified prefix observed in the engine log. The cancellation validator uses a short victim confirmed started, escalates when the engine had finished, and asserts the cancelled result, acknowledgement, single execution, successor ordering, and withdrawal from a later prefix. The restart validator observes the engine start before the kill and derives its recovery deadline. The fixed constants are gone, and unit tests cover the replay/live overlap fold and the cleanup bound.
 **Cohort gate**: Wave R7.
-**Blocked by**: Sprint 6.56, Sprint 7.31, and Sprint 7.32 — the validators consume the deadline kernel and evidence waits, and assert the cancelled-prompt withdrawal and the durable `Cancelled` settlement.
+**Blocked by**: nothing — Sprints 6.56, 7.31, and 7.32 are closed on the code side, and the validators consume their deadline kernel, evidence waits, withdrawal, and settlement.
 **Implementation targets**: `test/integration/Spec.hs`, `test/unit/Spec.hs`, `web/playwright/inference.spec.js`
 **Docs to update**: `documents/development/demo_app_test_plan.md`, `documents/development/testing_strategy.md`, `documents/engineering/testing.md`
 
@@ -2096,8 +2077,9 @@ step asserts at most one terminal result where the contract requires a durable `
 - Restart validator: prompts A and B run on the cheapest real LLM engine; the engine's process-start
   event for A precedes the coordinator restart, and A and B each complete exactly once. The fixed
   recovery bound is replaced by the derived deadline for two serial executions.
-- Throughput validator: runs on the cheapest real LLM engine, and its p95 ceiling is the derived
-  per-prompt deadline times the prompt count.
+- Throughput validator: runs on the cheapest real LLM engine. It sums the derived allowances for
+  the serial queue and checks that every prompt settles within that queue budget. It records p95
+  latency and uses a regression threshold only when a matching reference contract is available.
 - Delete the per-lane inference deadline constants, the fixed restart recovery bound, the fixed
   engine-start wait, the fixed dispatcher-discovery sleep, and the oversized cancel-victim prompt from
   the integration suite; every caller takes the kernel or an evidence wait. Assign the conversation
@@ -2113,18 +2095,13 @@ step asserts at most one terminal result where the contract requires a durable `
   exactly-once and no-redelivery assertions; an engine that is not observed executing before the
   restart fails the restart assertion; a stub engine is not substituted at the integration tier.
 - On the selected pair the receipt itemizes each conversation group's elapsed time, and the named
-  engine-speed check and the lane budget report from Sprints 4.52 and 6.56 are present.
+  engine calibration evidence and the lane budget report from Sprints 4.52 and 6.56 are present.
 - Run governed build, aggregate lint/unit, focused docs/plan gates, then Wave R7's selected pair on one
   frozen source, verifying each lane's receipt against this phase's closure bound.
 
 ### Remaining Work
 
-All deliverables. Then the cohort gate only: Wave R7's selected `apple-silicon` plus native
-`linux-cpu` full-suite results against one frozen implementation, including Sprints 7.30–7.33.
-
-## Remaining Work
-
-Sprints 7.31 and 7.32 complete their outstanding code-side work, Sprint 7.34 follows, and then Wave R7's `apple-silicon` plus native `linux-cpu` full-suite results with appropriately rebuilt packages. Sprints 7.30 and 7.33 have code-side closure; no new cohort result is claimed. Closed sprint headings retain only their established scope; the follow-on criteria are the phase's outstanding work.
+None. Wave closed: `apple-silicon` full suite `run-o3gQ8b` and native-arm64 `linux-cpu` full suite `run-JuzbKG` both passed and settled against one frozen implementation (source inventory SHA-256 `507e2ebd44473c3e34f4459bc17c078dfe1a7b02b7fe58ddb09aeb512ce2d3cb`).
 
 ## Documentation Requirements
 

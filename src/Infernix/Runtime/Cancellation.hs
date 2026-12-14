@@ -27,25 +27,40 @@
 module Infernix.Runtime.Cancellation
   ( CancellationOutcome (..),
     CancellationRegistry,
+    ExecutionOutcome (..),
+    MessageDisposition (..),
+    Settlement (..),
+    ExecutionCancelled (..),
     ExecutionIdentity (..),
     cancellationOutcomeLabel,
     newCancellationRegistry,
     registeredExecutionCount,
+    settleExecution,
     requestCancellation,
+    requestCancellationWithin,
     withCancellableExecution,
   )
 where
 
-import Control.Concurrent (ThreadId, forkIO, myThreadId, throwTo)
-import Control.Concurrent.MVar (MVar, newEmptyMVar, putMVar, readMVar)
-import Control.Exception (AsyncException (ThreadKilled))
+import Control.Concurrent (ThreadId, forkIO, killThread, throwTo)
+import Control.Concurrent.MVar (MVar, newEmptyMVar, putMVar, readMVar, takeMVar)
+import Control.Exception
+  ( Exception (fromException, toException),
+    SomeException,
+    asyncExceptionFromException,
+    asyncExceptionToException,
+    mask,
+    onException,
+    throwIO,
+    try,
+    uninterruptibleMask_,
+  )
 import Data.Aeson (FromJSON, ToJSON)
 import Data.IORef (IORef, atomicModifyIORef', newIORef, readIORef)
 import Data.Map.Strict (Map)
 import Data.Map.Strict qualified as Map
 import Data.Text (Text)
 import GHC.Generics (Generic)
-import Infernix.Error (finallyPreservingPrimary)
 import System.Timeout (timeout)
 
 -- | Which execution a cancellation names. The user-prompt message id is the
@@ -61,6 +76,16 @@ data ExecutionIdentity = ExecutionIdentity
 instance ToJSON ExecutionIdentity
 
 instance FromJSON ExecutionIdentity
+
+-- | The interrupt a cancellation delivers. It propagates out of
+-- 'withCancellableExecution', so the consumer can tell a withdrawn request from
+-- a failed one and settle it instead of asking for redelivery.
+data ExecutionCancelled = ExecutionCancelled
+  deriving (Eq, Show)
+
+instance Exception ExecutionCancelled where
+  toException = asyncExceptionToException
+  fromException = asyncExceptionFromException
 
 -- | One registered execution: the thread running it and the signal it posts
 -- when its own cleanup is complete.
@@ -108,19 +133,34 @@ registeredExecutionCount (CancellationRegistry registryRef) =
 -- interrupt to have been delivered.
 withCancellableExecution :: CancellationRegistry -> ExecutionIdentity -> IO a -> IO a
 withCancellableExecution (CancellationRegistry registryRef) identity action = do
-  threadId <- myThreadId
+  -- The execution runs on its own thread, so an interrupt that arrives after it
+  -- has finished lands on a finished thread and cannot interrupt the caller
+  -- while it publishes the result.
+  gate <- newEmptyMVar
+  result <- newEmptyMVar
   terminal <- newEmptyMVar
-  let registration = RegisteredExecution threadId terminal
-  atomicModifyIORef' registryRef (\registry -> (Map.insert identity registration registry, ()))
-  action
-    `finallyPreservingPrimary` ( do
-                                   atomicModifyIORef' registryRef (\registry -> (Map.delete identity registry, ()))
-                                   putMVar terminal ()
-                               )
+  mask $ \restore -> do
+    child <- forkIO (try @SomeException (restore (takeMVar gate >> action)) >>= putMVar result)
+    atomicModifyIORef' registryRef (\registry -> (Map.insert identity (RegisteredExecution child terminal) registry, ()))
+    putMVar gate ()
+    let release = do
+          atomicModifyIORef' registryRef (\registry -> (Map.delete identity registry, ()))
+          putMVar terminal ()
+    outcome <-
+      restore (takeMVar result)
+        `onException` uninterruptibleMask_ (killThread child >> takeMVar result >> release)
+    release
+    either throwIO pure outcome
 
 -- | Interrupt the named execution and wait for its cleanup to be terminal.
 requestCancellation :: CancellationRegistry -> ExecutionIdentity -> IO CancellationOutcome
-requestCancellation (CancellationRegistry registryRef) identity = do
+requestCancellation = requestCancellationWithin cancellationCleanupBoundMicroseconds
+
+-- | 'requestCancellation' with the cleanup bound stated by the caller, so a
+-- cleanup that never reports terminal can be exercised without waiting out the
+-- production bound.
+requestCancellationWithin :: Int -> CancellationRegistry -> ExecutionIdentity -> IO CancellationOutcome
+requestCancellationWithin cleanupBoundMicroseconds (CancellationRegistry registryRef) identity = do
   registry <- readIORef registryRef
   case Map.lookup identity registry of
     Nothing -> pure NoRunningExecution
@@ -128,10 +168,10 @@ requestCancellation (CancellationRegistry registryRef) identity = do
       -- Delivering the interrupt from a separate thread keeps a target that
       -- masks exceptions from blocking the canceller indefinitely; the bounded
       -- wait below is what decides the outcome either way.
-      _ <- forkIO (throwTo (registeredThread registration) ThreadKilled)
+      _ <- forkIO (throwTo (registeredThread registration) ExecutionCancelled)
       settled <-
         timeout
-          cancellationCleanupBoundMicroseconds
+          cleanupBoundMicroseconds
           (readMVar (registeredTerminal registration))
       pure (cleanupOutcome settled)
 
@@ -148,3 +188,53 @@ cleanupOutcome settled =
 -- unconfirmed cleanup is reported rather than waited on forever.
 cancellationCleanupBoundMicroseconds :: Int
 cancellationCleanupBoundMicroseconds = 60 * 1000000
+
+-- | How an engine's attempt at one pool message ended, as far as the broker is
+-- concerned.
+data ExecutionOutcome
+  = -- | The engine produced a result for the request.
+    OutcomeCompleted
+  | -- | The engine produced a terminal rejection or failure result.
+    OutcomeFailed
+  | -- | The user's cancellation interrupted the execution.
+    OutcomeCancelled
+  | -- | The consumer was stopped before the execution reached a terminal state.
+    OutcomeShutDown
+  | -- | The handler itself failed, so no terminal result was published.
+    OutcomeFaulted
+  deriving (Eq, Show)
+
+-- | What the consumer does with the pool message.
+data MessageDisposition
+  = -- | Settle the message: its outcome is final.
+    AcknowledgeMessage
+  | -- | Ask the broker to deliver the message again.
+    RedeliverMessage
+  | -- | Say nothing; the broker redelivers after the consumer is gone.
+    LeaveUnacknowledged
+  deriving (Eq, Show)
+
+data Settlement = Settlement
+  { -- | Whether a result is published to the result topic first.
+    settlementPublishesResult :: Bool,
+    settlementDisposition :: MessageDisposition
+  }
+  deriving (Eq, Show)
+
+-- | The one decision between an execution's outcome and the broker.
+--
+-- A terminal outcome publishes its result and is then acknowledged, so the
+-- result is durable before the request can no longer be redelivered. A
+-- cancellation is terminal: redelivering it would execute the request the user
+-- withdrew, so it never negatively acknowledges. A fault publishes nothing and
+-- asks for redelivery, because no outcome exists yet. A shutdown publishes
+-- nothing and leaves the message alone, because the consumer that would decide
+-- is the one being stopped.
+settleExecution :: ExecutionOutcome -> Settlement
+settleExecution outcome =
+  case outcome of
+    OutcomeCompleted -> Settlement True AcknowledgeMessage
+    OutcomeFailed -> Settlement True AcknowledgeMessage
+    OutcomeCancelled -> Settlement True AcknowledgeMessage
+    OutcomeShutDown -> Settlement False LeaveUnacknowledged
+    OutcomeFaulted -> Settlement False RedeliverMessage

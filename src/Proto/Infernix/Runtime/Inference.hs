@@ -17,9 +17,9 @@ module Proto.Infernix.Runtime.Inference (
         RequestField(), ResultPayload(), ResultPayload'Output(..),
         _ResultPayload'InlineOutput, _ResultPayload'ObjectRef,
         _ResultPayload'InferenceError, WorkerCpuExecution(),
-        WorkerExecutionCost(), WorkerRequest(), WorkerResponse(),
-        WorkerWeightPrecision(..), WorkerWeightPrecision(),
-        WorkerWeightPrecision'UnrecognizedValue
+        WorkerExecutionCost(), WorkerExecutionStages(), WorkerRequest(),
+        WorkerResponse(), WorkerWeightPrecision(..),
+        WorkerWeightPrecision(), WorkerWeightPrecision'UnrecognizedValue
     ) where
 import qualified Data.ProtoLens.Runtime.Control.DeepSeq as Control.DeepSeq
 import qualified Data.ProtoLens.Runtime.Data.ProtoLens.Prism as Data.ProtoLens.Prism
@@ -5710,10 +5710,13 @@ instance Control.DeepSeq.NFData WorkerCpuExecution where
 {- | Fields :
      
          * 'Proto.Infernix.Runtime.Inference_Fields.positions' @:: Lens' WorkerExecutionCost Data.Word.Word64@
-         * 'Proto.Infernix.Runtime.Inference_Fields.elapsedNanoseconds' @:: Lens' WorkerExecutionCost Data.Word.Word64@ -}
+         * 'Proto.Infernix.Runtime.Inference_Fields.elapsedNanoseconds' @:: Lens' WorkerExecutionCost Data.Word.Word64@
+         * 'Proto.Infernix.Runtime.Inference_Fields.stages' @:: Lens' WorkerExecutionCost WorkerExecutionStages@
+         * 'Proto.Infernix.Runtime.Inference_Fields.maybe'stages' @:: Lens' WorkerExecutionCost (Prelude.Maybe WorkerExecutionStages)@ -}
 data WorkerExecutionCost
   = WorkerExecutionCost'_constructor {_WorkerExecutionCost'positions :: !Data.Word.Word64,
                                       _WorkerExecutionCost'elapsedNanoseconds :: !Data.Word.Word64,
+                                      _WorkerExecutionCost'stages :: !(Prelude.Maybe WorkerExecutionStages),
                                       _WorkerExecutionCost'_unknownFields :: !Data.ProtoLens.FieldSet}
   deriving stock (Prelude.Eq, Prelude.Ord)
 instance Prelude.Show WorkerExecutionCost where
@@ -5736,6 +5739,20 @@ instance Data.ProtoLens.Field.HasField WorkerExecutionCost "elapsedNanoseconds" 
            _WorkerExecutionCost'elapsedNanoseconds
            (\ x__ y__ -> x__ {_WorkerExecutionCost'elapsedNanoseconds = y__}))
         Prelude.id
+instance Data.ProtoLens.Field.HasField WorkerExecutionCost "stages" WorkerExecutionStages where
+  fieldOf _
+    = (Prelude..)
+        (Lens.Family2.Unchecked.lens
+           _WorkerExecutionCost'stages
+           (\ x__ y__ -> x__ {_WorkerExecutionCost'stages = y__}))
+        (Data.ProtoLens.maybeLens Data.ProtoLens.defMessage)
+instance Data.ProtoLens.Field.HasField WorkerExecutionCost "maybe'stages" (Prelude.Maybe WorkerExecutionStages) where
+  fieldOf _
+    = (Prelude..)
+        (Lens.Family2.Unchecked.lens
+           _WorkerExecutionCost'stages
+           (\ x__ y__ -> x__ {_WorkerExecutionCost'stages = y__}))
+        Prelude.id
 instance Data.ProtoLens.Message WorkerExecutionCost where
   messageName _
     = Data.Text.pack "infernix.runtime.WorkerExecutionCost"
@@ -5743,7 +5760,8 @@ instance Data.ProtoLens.Message WorkerExecutionCost where
     = "\n\
       \\DC3WorkerExecutionCost\DC2\FS\n\
       \\tpositions\CAN\SOH \SOH(\EOTR\tpositions\DC2/\n\
-      \\DC3elapsed_nanoseconds\CAN\STX \SOH(\EOTR\DC2elapsedNanoseconds"
+      \\DC3elapsed_nanoseconds\CAN\STX \SOH(\EOTR\DC2elapsedNanoseconds\DC2?\n\
+      \\ACKstages\CAN\ETX \SOH(\v2'.infernix.runtime.WorkerExecutionStagesR\ACKstages"
   packedFileDescriptor _ = packedFileDescriptor
   fieldsByTag
     = let
@@ -5765,10 +5783,19 @@ instance Data.ProtoLens.Message WorkerExecutionCost where
                  Data.ProtoLens.Optional
                  (Data.ProtoLens.Field.field @"elapsedNanoseconds")) ::
               Data.ProtoLens.FieldDescriptor WorkerExecutionCost
+        stages__field_descriptor
+          = Data.ProtoLens.FieldDescriptor
+              "stages"
+              (Data.ProtoLens.MessageField Data.ProtoLens.MessageType ::
+                 Data.ProtoLens.FieldTypeDescriptor WorkerExecutionStages)
+              (Data.ProtoLens.OptionalField
+                 (Data.ProtoLens.Field.field @"maybe'stages")) ::
+              Data.ProtoLens.FieldDescriptor WorkerExecutionCost
       in
         Data.Map.fromList
           [(Data.ProtoLens.Tag 1, positions__field_descriptor),
-           (Data.ProtoLens.Tag 2, elapsedNanoseconds__field_descriptor)]
+           (Data.ProtoLens.Tag 2, elapsedNanoseconds__field_descriptor),
+           (Data.ProtoLens.Tag 3, stages__field_descriptor)]
   unknownFields
     = Lens.Family2.Unchecked.lens
         _WorkerExecutionCost'_unknownFields
@@ -5777,6 +5804,7 @@ instance Data.ProtoLens.Message WorkerExecutionCost where
     = WorkerExecutionCost'_constructor
         {_WorkerExecutionCost'positions = Data.ProtoLens.fieldDefault,
          _WorkerExecutionCost'elapsedNanoseconds = Data.ProtoLens.fieldDefault,
+         _WorkerExecutionCost'stages = Prelude.Nothing,
          _WorkerExecutionCost'_unknownFields = []}
   parseMessage
     = let
@@ -5811,6 +5839,13 @@ instance Data.ProtoLens.Message WorkerExecutionCost where
                                 loop
                                   (Lens.Family2.set
                                      (Data.ProtoLens.Field.field @"elapsedNanoseconds") y x)
+                        26
+                          -> do y <- (Data.ProtoLens.Encoding.Bytes.<?>)
+                                       (do len <- Data.ProtoLens.Encoding.Bytes.getVarInt
+                                           Data.ProtoLens.Encoding.Bytes.isolate
+                                             (Prelude.fromIntegral len) Data.ProtoLens.parseMessage)
+                                       "stages"
+                                loop (Lens.Family2.set (Data.ProtoLens.Field.field @"stages") y x)
                         wire
                           -> do !y <- Data.ProtoLens.Encoding.Wire.parseTaggedValueFromWire
                                         wire
@@ -5844,8 +5879,23 @@ instance Data.ProtoLens.Message WorkerExecutionCost where
                        (Data.Monoid.<>)
                          (Data.ProtoLens.Encoding.Bytes.putVarInt 16)
                          (Data.ProtoLens.Encoding.Bytes.putVarInt _v))
-                (Data.ProtoLens.Encoding.Wire.buildFieldSet
-                   (Lens.Family2.view Data.ProtoLens.unknownFields _x)))
+                ((Data.Monoid.<>)
+                   (case
+                        Lens.Family2.view (Data.ProtoLens.Field.field @"maybe'stages") _x
+                    of
+                      Prelude.Nothing -> Data.Monoid.mempty
+                      (Prelude.Just _v)
+                        -> (Data.Monoid.<>)
+                             (Data.ProtoLens.Encoding.Bytes.putVarInt 26)
+                             ((Prelude..)
+                                (\ bs
+                                   -> (Data.Monoid.<>)
+                                        (Data.ProtoLens.Encoding.Bytes.putVarInt
+                                           (Prelude.fromIntegral (Data.ByteString.length bs)))
+                                        (Data.ProtoLens.Encoding.Bytes.putBytes bs))
+                                Data.ProtoLens.encodeMessage _v))
+                   (Data.ProtoLens.Encoding.Wire.buildFieldSet
+                      (Lens.Family2.view Data.ProtoLens.unknownFields _x))))
 instance Control.DeepSeq.NFData WorkerExecutionCost where
   rnf
     = \ x__
@@ -5854,7 +5904,287 @@ instance Control.DeepSeq.NFData WorkerExecutionCost where
              (Control.DeepSeq.deepseq
                 (_WorkerExecutionCost'positions x__)
                 (Control.DeepSeq.deepseq
-                   (_WorkerExecutionCost'elapsedNanoseconds x__) ()))
+                   (_WorkerExecutionCost'elapsedNanoseconds x__)
+                   (Control.DeepSeq.deepseq (_WorkerExecutionCost'stages x__) ())))
+{- | Fields :
+     
+         * 'Proto.Infernix.Runtime.Inference_Fields.setupNanoseconds' @:: Lens' WorkerExecutionStages Data.Word.Word64@
+         * 'Proto.Infernix.Runtime.Inference_Fields.promptPositions' @:: Lens' WorkerExecutionStages Data.Word.Word64@
+         * 'Proto.Infernix.Runtime.Inference_Fields.promptNanoseconds' @:: Lens' WorkerExecutionStages Data.Word.Word64@
+         * 'Proto.Infernix.Runtime.Inference_Fields.generationPositions' @:: Lens' WorkerExecutionStages Data.Word.Word64@
+         * 'Proto.Infernix.Runtime.Inference_Fields.generationNanoseconds' @:: Lens' WorkerExecutionStages Data.Word.Word64@ -}
+data WorkerExecutionStages
+  = WorkerExecutionStages'_constructor {_WorkerExecutionStages'setupNanoseconds :: !Data.Word.Word64,
+                                        _WorkerExecutionStages'promptPositions :: !Data.Word.Word64,
+                                        _WorkerExecutionStages'promptNanoseconds :: !Data.Word.Word64,
+                                        _WorkerExecutionStages'generationPositions :: !Data.Word.Word64,
+                                        _WorkerExecutionStages'generationNanoseconds :: !Data.Word.Word64,
+                                        _WorkerExecutionStages'_unknownFields :: !Data.ProtoLens.FieldSet}
+  deriving stock (Prelude.Eq, Prelude.Ord)
+instance Prelude.Show WorkerExecutionStages where
+  showsPrec _ __x __s
+    = Prelude.showChar
+        '{'
+        (Prelude.showString
+           (Data.ProtoLens.showMessageShort __x) (Prelude.showChar '}' __s))
+instance Data.ProtoLens.Field.HasField WorkerExecutionStages "setupNanoseconds" Data.Word.Word64 where
+  fieldOf _
+    = (Prelude..)
+        (Lens.Family2.Unchecked.lens
+           _WorkerExecutionStages'setupNanoseconds
+           (\ x__ y__ -> x__ {_WorkerExecutionStages'setupNanoseconds = y__}))
+        Prelude.id
+instance Data.ProtoLens.Field.HasField WorkerExecutionStages "promptPositions" Data.Word.Word64 where
+  fieldOf _
+    = (Prelude..)
+        (Lens.Family2.Unchecked.lens
+           _WorkerExecutionStages'promptPositions
+           (\ x__ y__ -> x__ {_WorkerExecutionStages'promptPositions = y__}))
+        Prelude.id
+instance Data.ProtoLens.Field.HasField WorkerExecutionStages "promptNanoseconds" Data.Word.Word64 where
+  fieldOf _
+    = (Prelude..)
+        (Lens.Family2.Unchecked.lens
+           _WorkerExecutionStages'promptNanoseconds
+           (\ x__ y__
+              -> x__ {_WorkerExecutionStages'promptNanoseconds = y__}))
+        Prelude.id
+instance Data.ProtoLens.Field.HasField WorkerExecutionStages "generationPositions" Data.Word.Word64 where
+  fieldOf _
+    = (Prelude..)
+        (Lens.Family2.Unchecked.lens
+           _WorkerExecutionStages'generationPositions
+           (\ x__ y__
+              -> x__ {_WorkerExecutionStages'generationPositions = y__}))
+        Prelude.id
+instance Data.ProtoLens.Field.HasField WorkerExecutionStages "generationNanoseconds" Data.Word.Word64 where
+  fieldOf _
+    = (Prelude..)
+        (Lens.Family2.Unchecked.lens
+           _WorkerExecutionStages'generationNanoseconds
+           (\ x__ y__
+              -> x__ {_WorkerExecutionStages'generationNanoseconds = y__}))
+        Prelude.id
+instance Data.ProtoLens.Message WorkerExecutionStages where
+  messageName _
+    = Data.Text.pack "infernix.runtime.WorkerExecutionStages"
+  packedMessageDescriptor _
+    = "\n\
+      \\NAKWorkerExecutionStages\DC2+\n\
+      \\DC1setup_nanoseconds\CAN\SOH \SOH(\EOTR\DLEsetupNanoseconds\DC2)\n\
+      \\DLEprompt_positions\CAN\STX \SOH(\EOTR\SIpromptPositions\DC2-\n\
+      \\DC2prompt_nanoseconds\CAN\ETX \SOH(\EOTR\DC1promptNanoseconds\DC21\n\
+      \\DC4generation_positions\CAN\EOT \SOH(\EOTR\DC3generationPositions\DC25\n\
+      \\SYNgeneration_nanoseconds\CAN\ENQ \SOH(\EOTR\NAKgenerationNanoseconds"
+  packedFileDescriptor _ = packedFileDescriptor
+  fieldsByTag
+    = let
+        setupNanoseconds__field_descriptor
+          = Data.ProtoLens.FieldDescriptor
+              "setup_nanoseconds"
+              (Data.ProtoLens.ScalarField Data.ProtoLens.UInt64Field ::
+                 Data.ProtoLens.FieldTypeDescriptor Data.Word.Word64)
+              (Data.ProtoLens.PlainField
+                 Data.ProtoLens.Optional
+                 (Data.ProtoLens.Field.field @"setupNanoseconds")) ::
+              Data.ProtoLens.FieldDescriptor WorkerExecutionStages
+        promptPositions__field_descriptor
+          = Data.ProtoLens.FieldDescriptor
+              "prompt_positions"
+              (Data.ProtoLens.ScalarField Data.ProtoLens.UInt64Field ::
+                 Data.ProtoLens.FieldTypeDescriptor Data.Word.Word64)
+              (Data.ProtoLens.PlainField
+                 Data.ProtoLens.Optional
+                 (Data.ProtoLens.Field.field @"promptPositions")) ::
+              Data.ProtoLens.FieldDescriptor WorkerExecutionStages
+        promptNanoseconds__field_descriptor
+          = Data.ProtoLens.FieldDescriptor
+              "prompt_nanoseconds"
+              (Data.ProtoLens.ScalarField Data.ProtoLens.UInt64Field ::
+                 Data.ProtoLens.FieldTypeDescriptor Data.Word.Word64)
+              (Data.ProtoLens.PlainField
+                 Data.ProtoLens.Optional
+                 (Data.ProtoLens.Field.field @"promptNanoseconds")) ::
+              Data.ProtoLens.FieldDescriptor WorkerExecutionStages
+        generationPositions__field_descriptor
+          = Data.ProtoLens.FieldDescriptor
+              "generation_positions"
+              (Data.ProtoLens.ScalarField Data.ProtoLens.UInt64Field ::
+                 Data.ProtoLens.FieldTypeDescriptor Data.Word.Word64)
+              (Data.ProtoLens.PlainField
+                 Data.ProtoLens.Optional
+                 (Data.ProtoLens.Field.field @"generationPositions")) ::
+              Data.ProtoLens.FieldDescriptor WorkerExecutionStages
+        generationNanoseconds__field_descriptor
+          = Data.ProtoLens.FieldDescriptor
+              "generation_nanoseconds"
+              (Data.ProtoLens.ScalarField Data.ProtoLens.UInt64Field ::
+                 Data.ProtoLens.FieldTypeDescriptor Data.Word.Word64)
+              (Data.ProtoLens.PlainField
+                 Data.ProtoLens.Optional
+                 (Data.ProtoLens.Field.field @"generationNanoseconds")) ::
+              Data.ProtoLens.FieldDescriptor WorkerExecutionStages
+      in
+        Data.Map.fromList
+          [(Data.ProtoLens.Tag 1, setupNanoseconds__field_descriptor),
+           (Data.ProtoLens.Tag 2, promptPositions__field_descriptor),
+           (Data.ProtoLens.Tag 3, promptNanoseconds__field_descriptor),
+           (Data.ProtoLens.Tag 4, generationPositions__field_descriptor),
+           (Data.ProtoLens.Tag 5, generationNanoseconds__field_descriptor)]
+  unknownFields
+    = Lens.Family2.Unchecked.lens
+        _WorkerExecutionStages'_unknownFields
+        (\ x__ y__ -> x__ {_WorkerExecutionStages'_unknownFields = y__})
+  defMessage
+    = WorkerExecutionStages'_constructor
+        {_WorkerExecutionStages'setupNanoseconds = Data.ProtoLens.fieldDefault,
+         _WorkerExecutionStages'promptPositions = Data.ProtoLens.fieldDefault,
+         _WorkerExecutionStages'promptNanoseconds = Data.ProtoLens.fieldDefault,
+         _WorkerExecutionStages'generationPositions = Data.ProtoLens.fieldDefault,
+         _WorkerExecutionStages'generationNanoseconds = Data.ProtoLens.fieldDefault,
+         _WorkerExecutionStages'_unknownFields = []}
+  parseMessage
+    = let
+        loop ::
+          WorkerExecutionStages
+          -> Data.ProtoLens.Encoding.Bytes.Parser WorkerExecutionStages
+        loop x
+          = do end <- Data.ProtoLens.Encoding.Bytes.atEnd
+               if end then
+                   do (let missing = []
+                       in
+                         if Prelude.null missing then
+                             Prelude.return ()
+                         else
+                             Prelude.fail
+                               ((Prelude.++)
+                                  "Missing required fields: "
+                                  (Prelude.show (missing :: [Prelude.String]))))
+                      Prelude.return
+                        (Lens.Family2.over
+                           Data.ProtoLens.unknownFields (\ !t -> Prelude.reverse t) x)
+               else
+                   do tag <- Data.ProtoLens.Encoding.Bytes.getVarInt
+                      case tag of
+                        8 -> do y <- (Data.ProtoLens.Encoding.Bytes.<?>)
+                                       Data.ProtoLens.Encoding.Bytes.getVarInt "setup_nanoseconds"
+                                loop
+                                  (Lens.Family2.set
+                                     (Data.ProtoLens.Field.field @"setupNanoseconds") y x)
+                        16
+                          -> do y <- (Data.ProtoLens.Encoding.Bytes.<?>)
+                                       Data.ProtoLens.Encoding.Bytes.getVarInt "prompt_positions"
+                                loop
+                                  (Lens.Family2.set
+                                     (Data.ProtoLens.Field.field @"promptPositions") y x)
+                        24
+                          -> do y <- (Data.ProtoLens.Encoding.Bytes.<?>)
+                                       Data.ProtoLens.Encoding.Bytes.getVarInt "prompt_nanoseconds"
+                                loop
+                                  (Lens.Family2.set
+                                     (Data.ProtoLens.Field.field @"promptNanoseconds") y x)
+                        32
+                          -> do y <- (Data.ProtoLens.Encoding.Bytes.<?>)
+                                       Data.ProtoLens.Encoding.Bytes.getVarInt
+                                       "generation_positions"
+                                loop
+                                  (Lens.Family2.set
+                                     (Data.ProtoLens.Field.field @"generationPositions") y x)
+                        40
+                          -> do y <- (Data.ProtoLens.Encoding.Bytes.<?>)
+                                       Data.ProtoLens.Encoding.Bytes.getVarInt
+                                       "generation_nanoseconds"
+                                loop
+                                  (Lens.Family2.set
+                                     (Data.ProtoLens.Field.field @"generationNanoseconds") y x)
+                        wire
+                          -> do !y <- Data.ProtoLens.Encoding.Wire.parseTaggedValueFromWire
+                                        wire
+                                loop
+                                  (Lens.Family2.over
+                                     Data.ProtoLens.unknownFields (\ !t -> (:) y t) x)
+      in
+        (Data.ProtoLens.Encoding.Bytes.<?>)
+          (do loop Data.ProtoLens.defMessage) "WorkerExecutionStages"
+  buildMessage
+    = \ _x
+        -> (Data.Monoid.<>)
+             (let
+                _v
+                  = Lens.Family2.view
+                      (Data.ProtoLens.Field.field @"setupNanoseconds") _x
+              in
+                if (Prelude.==) _v Data.ProtoLens.fieldDefault then
+                    Data.Monoid.mempty
+                else
+                    (Data.Monoid.<>)
+                      (Data.ProtoLens.Encoding.Bytes.putVarInt 8)
+                      (Data.ProtoLens.Encoding.Bytes.putVarInt _v))
+             ((Data.Monoid.<>)
+                (let
+                   _v
+                     = Lens.Family2.view
+                         (Data.ProtoLens.Field.field @"promptPositions") _x
+                 in
+                   if (Prelude.==) _v Data.ProtoLens.fieldDefault then
+                       Data.Monoid.mempty
+                   else
+                       (Data.Monoid.<>)
+                         (Data.ProtoLens.Encoding.Bytes.putVarInt 16)
+                         (Data.ProtoLens.Encoding.Bytes.putVarInt _v))
+                ((Data.Monoid.<>)
+                   (let
+                      _v
+                        = Lens.Family2.view
+                            (Data.ProtoLens.Field.field @"promptNanoseconds") _x
+                    in
+                      if (Prelude.==) _v Data.ProtoLens.fieldDefault then
+                          Data.Monoid.mempty
+                      else
+                          (Data.Monoid.<>)
+                            (Data.ProtoLens.Encoding.Bytes.putVarInt 24)
+                            (Data.ProtoLens.Encoding.Bytes.putVarInt _v))
+                   ((Data.Monoid.<>)
+                      (let
+                         _v
+                           = Lens.Family2.view
+                               (Data.ProtoLens.Field.field @"generationPositions") _x
+                       in
+                         if (Prelude.==) _v Data.ProtoLens.fieldDefault then
+                             Data.Monoid.mempty
+                         else
+                             (Data.Monoid.<>)
+                               (Data.ProtoLens.Encoding.Bytes.putVarInt 32)
+                               (Data.ProtoLens.Encoding.Bytes.putVarInt _v))
+                      ((Data.Monoid.<>)
+                         (let
+                            _v
+                              = Lens.Family2.view
+                                  (Data.ProtoLens.Field.field @"generationNanoseconds") _x
+                          in
+                            if (Prelude.==) _v Data.ProtoLens.fieldDefault then
+                                Data.Monoid.mempty
+                            else
+                                (Data.Monoid.<>)
+                                  (Data.ProtoLens.Encoding.Bytes.putVarInt 40)
+                                  (Data.ProtoLens.Encoding.Bytes.putVarInt _v))
+                         (Data.ProtoLens.Encoding.Wire.buildFieldSet
+                            (Lens.Family2.view Data.ProtoLens.unknownFields _x))))))
+instance Control.DeepSeq.NFData WorkerExecutionStages where
+  rnf
+    = \ x__
+        -> Control.DeepSeq.deepseq
+             (_WorkerExecutionStages'_unknownFields x__)
+             (Control.DeepSeq.deepseq
+                (_WorkerExecutionStages'setupNanoseconds x__)
+                (Control.DeepSeq.deepseq
+                   (_WorkerExecutionStages'promptPositions x__)
+                   (Control.DeepSeq.deepseq
+                      (_WorkerExecutionStages'promptNanoseconds x__)
+                      (Control.DeepSeq.deepseq
+                         (_WorkerExecutionStages'generationPositions x__)
+                         (Control.DeepSeq.deepseq
+                            (_WorkerExecutionStages'generationNanoseconds x__) ())))))
 {- | Fields :
      
          * 'Proto.Infernix.Runtime.Inference_Fields.requestModelId' @:: Lens' WorkerRequest Data.Text.Text@
@@ -8046,10 +8376,17 @@ packedFileDescriptor
     \\CANstream_weights_to_device\CAN\ENQ \SOH(\bR\NAKstreamWeightsToDevice\"\146\SOH\n\
     \\DC2WorkerCpuExecution\DC2R\n\
     \\DLEweight_precision\CAN\SOH \SOH(\SO2'.infernix.runtime.WorkerWeightPrecisionR\SIweightPrecision\DC2(\n\
-    \\DLEintra_op_threads\CAN\STX \SOH(\rR\SOintraOpThreads\"d\n\
+    \\DLEintra_op_threads\CAN\STX \SOH(\rR\SOintraOpThreads\"\165\SOH\n\
     \\DC3WorkerExecutionCost\DC2\FS\n\
     \\tpositions\CAN\SOH \SOH(\EOTR\tpositions\DC2/\n\
-    \\DC3elapsed_nanoseconds\CAN\STX \SOH(\EOTR\DC2elapsedNanoseconds\"\159\ETX\n\
+    \\DC3elapsed_nanoseconds\CAN\STX \SOH(\EOTR\DC2elapsedNanoseconds\DC2?\n\
+    \\ACKstages\CAN\ETX \SOH(\v2'.infernix.runtime.WorkerExecutionStagesR\ACKstages\"\136\STX\n\
+    \\NAKWorkerExecutionStages\DC2+\n\
+    \\DC1setup_nanoseconds\CAN\SOH \SOH(\EOTR\DLEsetupNanoseconds\DC2)\n\
+    \\DLEprompt_positions\CAN\STX \SOH(\EOTR\SIpromptPositions\DC2-\n\
+    \\DC2prompt_nanoseconds\CAN\ETX \SOH(\EOTR\DC1promptNanoseconds\DC21\n\
+    \\DC4generation_positions\CAN\EOT \SOH(\EOTR\DC3generationPositions\DC25\n\
+    \\SYNgeneration_nanoseconds\CAN\ENQ \SOH(\EOTR\NAKgenerationNanoseconds\"\159\ETX\n\
     \\SOWorkerResponse\DC2\US\n\
     \\voutput_text\CAN\SOH \SOH(\tR\n\
     \outputText\DC2\GS\n\
@@ -8111,8 +8448,8 @@ packedFileDescriptor
     \#WORKER_WEIGHT_PRECISION_UNSPECIFIED\DLE\NUL\DC2#\n\
     \\USWORKER_WEIGHT_PRECISION_FLOAT32\DLE\SOH\DC2#\n\
     \\USWORKER_WEIGHT_PRECISION_FLOAT16\DLE\STX\DC2$\n\
-    \ WORKER_WEIGHT_PRECISION_BFLOAT16\DLE\ETXJ\249p\n\
-    \\a\DC2\ENQ\NUL\NUL\175\STX\SOH\n\
+    \ WORKER_WEIGHT_PRECISION_BFLOAT16\DLE\ETXJ\150u\n\
+    \\a\DC2\ENQ\NUL\NUL\186\STX\SOH\n\
     \\b\n\
     \\SOH\f\DC2\ETX\NUL\NUL\DC2\n\
     \\b\n\
@@ -8992,7 +9329,7 @@ packedFileDescriptor
     \\r\n\
     \\ENQ\EOT\v\STX\SOH\ETX\DC2\EOT\190\SOH\FS\GS\n\
     \\158\SOH\n\
-    \\STX\EOT\f\DC2\ACK\195\SOH\NUL\198\SOH\SOH\SUB\143\SOH Measurements use a monotonic clock in the executing engine and count model\n\
+    \\STX\EOT\f\DC2\ACK\195\SOH\NUL\199\SOH\SOH\SUB\143\SOH Measurements use a monotonic clock in the executing engine and count model\n\
     \ positions, including the verified replay prefix fed to the model.\n\
     \\n\
     \\v\n\
@@ -9014,35 +9351,89 @@ packedFileDescriptor
     \\r\n\
     \\ENQ\EOT\f\STX\SOH\ETX\DC2\EOT\197\SOH\US \n\
     \\f\n\
-    \\STX\EOT\r\DC2\ACK\200\SOH\NUL\223\SOH\SOH\n\
+    \\EOT\EOT\f\STX\STX\DC2\EOT\198\SOH\STX#\n\
+    \\r\n\
+    \\ENQ\EOT\f\STX\STX\ACK\DC2\EOT\198\SOH\STX\ETB\n\
+    \\r\n\
+    \\ENQ\EOT\f\STX\STX\SOH\DC2\EOT\198\SOH\CAN\RS\n\
+    \\r\n\
+    \\ENQ\EOT\f\STX\STX\ETX\DC2\EOT\198\SOH!\"\n\
+    \\171\SOH\n\
+    \\STX\EOT\r\DC2\ACK\203\SOH\NUL\209\SOH\SOH\SUB\156\SOH The first generated token belongs to prompt processing. Generation positions\n\
+    \ count the additional decode steps; a one-token response has zero such steps.\n\
+    \\n\
     \\v\n\
-    \\ETX\EOT\r\SOH\DC2\EOT\200\SOH\b\SYN\n\
+    \\ETX\EOT\r\SOH\DC2\EOT\203\SOH\b\GS\n\
     \\f\n\
-    \\EOT\EOT\r\STX\NUL\DC2\EOT\201\SOH\STX\EM\n\
+    \\EOT\EOT\r\STX\NUL\DC2\EOT\204\SOH\STX\US\n\
     \\r\n\
-    \\ENQ\EOT\r\STX\NUL\ENQ\DC2\EOT\201\SOH\STX\b\n\
+    \\ENQ\EOT\r\STX\NUL\ENQ\DC2\EOT\204\SOH\STX\b\n\
     \\r\n\
-    \\ENQ\EOT\r\STX\NUL\SOH\DC2\EOT\201\SOH\t\DC4\n\
+    \\ENQ\EOT\r\STX\NUL\SOH\DC2\EOT\204\SOH\t\SUB\n\
     \\r\n\
-    \\ENQ\EOT\r\STX\NUL\ETX\DC2\EOT\201\SOH\ETB\CAN\n\
+    \\ENQ\EOT\r\STX\NUL\ETX\DC2\EOT\204\SOH\GS\RS\n\
     \\f\n\
-    \\EOT\EOT\r\STX\SOH\DC2\EOT\202\SOH\STX\CAN\n\
+    \\EOT\EOT\r\STX\SOH\DC2\EOT\205\SOH\STX\RS\n\
     \\r\n\
-    \\ENQ\EOT\r\STX\SOH\ENQ\DC2\EOT\202\SOH\STX\b\n\
+    \\ENQ\EOT\r\STX\SOH\ENQ\DC2\EOT\205\SOH\STX\b\n\
     \\r\n\
-    \\ENQ\EOT\r\STX\SOH\SOH\DC2\EOT\202\SOH\t\DC3\n\
+    \\ENQ\EOT\r\STX\SOH\SOH\DC2\EOT\205\SOH\t\EM\n\
     \\r\n\
-    \\ENQ\EOT\r\STX\SOH\ETX\DC2\EOT\202\SOH\SYN\ETB\n\
+    \\ENQ\EOT\r\STX\SOH\ETX\DC2\EOT\205\SOH\FS\GS\n\
     \\f\n\
-    \\EOT\EOT\r\STX\STX\DC2\EOT\203\SOH\STX\ESC\n\
+    \\EOT\EOT\r\STX\STX\DC2\EOT\206\SOH\STX \n\
     \\r\n\
-    \\ENQ\EOT\r\STX\STX\ENQ\DC2\EOT\203\SOH\STX\b\n\
+    \\ENQ\EOT\r\STX\STX\ENQ\DC2\EOT\206\SOH\STX\b\n\
     \\r\n\
-    \\ENQ\EOT\r\STX\STX\SOH\DC2\EOT\203\SOH\t\SYN\n\
+    \\ENQ\EOT\r\STX\STX\SOH\DC2\EOT\206\SOH\t\ESC\n\
     \\r\n\
-    \\ENQ\EOT\r\STX\STX\ETX\DC2\EOT\203\SOH\EM\SUB\n\
+    \\ENQ\EOT\r\STX\STX\ETX\DC2\EOT\206\SOH\RS\US\n\
+    \\f\n\
+    \\EOT\EOT\r\STX\ETX\DC2\EOT\207\SOH\STX\"\n\
+    \\r\n\
+    \\ENQ\EOT\r\STX\ETX\ENQ\DC2\EOT\207\SOH\STX\b\n\
+    \\r\n\
+    \\ENQ\EOT\r\STX\ETX\SOH\DC2\EOT\207\SOH\t\GS\n\
+    \\r\n\
+    \\ENQ\EOT\r\STX\ETX\ETX\DC2\EOT\207\SOH !\n\
+    \\f\n\
+    \\EOT\EOT\r\STX\EOT\DC2\EOT\208\SOH\STX$\n\
+    \\r\n\
+    \\ENQ\EOT\r\STX\EOT\ENQ\DC2\EOT\208\SOH\STX\b\n\
+    \\r\n\
+    \\ENQ\EOT\r\STX\EOT\SOH\DC2\EOT\208\SOH\t\US\n\
+    \\r\n\
+    \\ENQ\EOT\r\STX\EOT\ETX\DC2\EOT\208\SOH\"#\n\
+    \\f\n\
+    \\STX\EOT\SO\DC2\ACK\211\SOH\NUL\234\SOH\SOH\n\
+    \\v\n\
+    \\ETX\EOT\SO\SOH\DC2\EOT\211\SOH\b\SYN\n\
+    \\f\n\
+    \\EOT\EOT\SO\STX\NUL\DC2\EOT\212\SOH\STX\EM\n\
+    \\r\n\
+    \\ENQ\EOT\SO\STX\NUL\ENQ\DC2\EOT\212\SOH\STX\b\n\
+    \\r\n\
+    \\ENQ\EOT\SO\STX\NUL\SOH\DC2\EOT\212\SOH\t\DC4\n\
+    \\r\n\
+    \\ENQ\EOT\SO\STX\NUL\ETX\DC2\EOT\212\SOH\ETB\CAN\n\
+    \\f\n\
+    \\EOT\EOT\SO\STX\SOH\DC2\EOT\213\SOH\STX\CAN\n\
+    \\r\n\
+    \\ENQ\EOT\SO\STX\SOH\ENQ\DC2\EOT\213\SOH\STX\b\n\
+    \\r\n\
+    \\ENQ\EOT\SO\STX\SOH\SOH\DC2\EOT\213\SOH\t\DC3\n\
+    \\r\n\
+    \\ENQ\EOT\SO\STX\SOH\ETX\DC2\EOT\213\SOH\SYN\ETB\n\
+    \\f\n\
+    \\EOT\EOT\SO\STX\STX\DC2\EOT\214\SOH\STX\ESC\n\
+    \\r\n\
+    \\ENQ\EOT\SO\STX\STX\ENQ\DC2\EOT\214\SOH\STX\b\n\
+    \\r\n\
+    \\ENQ\EOT\SO\STX\STX\SOH\DC2\EOT\214\SOH\t\SYN\n\
+    \\r\n\
+    \\ENQ\EOT\SO\STX\STX\ETX\DC2\EOT\214\SOH\EM\SUB\n\
     \\224\STX\n\
-    \\EOT\EOT\r\STX\ETX\DC2\EOT\210\SOH\STX\CAN\SUB\209\STX Phase 4 Sprint 4.15: artifact families (source separation,\n\
+    \\EOT\EOT\SO\STX\ETX\DC2\EOT\221\SOH\STX\CAN\SUB\209\STX Phase 4 Sprint 4.15: artifact families (source separation,\n\
     \ audio-to-MIDI, music transcription, image, video, audio generation,\n\
     \ OMR) write their generated bytes to the infernix-demo-objects MinIO\n\
     \ bucket and return the object reference (bucket/key) here. Text\n\
@@ -9050,13 +9441,13 @@ packedFileDescriptor
     \ output_text.\n\
     \\n\
     \\r\n\
-    \\ENQ\EOT\r\STX\ETX\ENQ\DC2\EOT\210\SOH\STX\b\n\
+    \\ENQ\EOT\SO\STX\ETX\ENQ\DC2\EOT\221\SOH\STX\b\n\
     \\r\n\
-    \\ENQ\EOT\r\STX\ETX\SOH\DC2\EOT\210\SOH\t\DC3\n\
+    \\ENQ\EOT\SO\STX\ETX\SOH\DC2\EOT\221\SOH\t\DC3\n\
     \\r\n\
-    \\ENQ\EOT\r\STX\ETX\ETX\DC2\EOT\210\SOH\SYN\ETB\n\
+    \\ENQ\EOT\SO\STX\ETX\ETX\DC2\EOT\221\SOH\SYN\ETB\n\
     \\154\EOT\n\
-    \\EOT\EOT\r\STX\EOT\DC2\EOT\220\SOH\STX5\SUB\139\EOT Phase 4 Sprint 4.42: the conformance acknowledgement.\n\
+    \\EOT\EOT\SO\STX\EOT\DC2\EOT\231\SOH\STX5\SUB\139\EOT Phase 4 Sprint 4.42: the conformance acknowledgement.\n\
     \\n\
     \ A limit that was set and a limit the running image fits under are different\n\
     \ claims, and only the second is evidence that this execution is bounded. The\n\
@@ -9067,29 +9458,29 @@ packedFileDescriptor
     \ classify.\n\
     \\n\
     \\r\n\
-    \\ENQ\EOT\r\STX\EOT\ACK\DC2\EOT\220\SOH\STX\CAN\n\
+    \\ENQ\EOT\SO\STX\EOT\ACK\DC2\EOT\231\SOH\STX\CAN\n\
     \\r\n\
-    \\ENQ\EOT\r\STX\EOT\SOH\DC2\EOT\220\SOH\EM0\n\
+    \\ENQ\EOT\SO\STX\EOT\SOH\DC2\EOT\231\SOH\EM0\n\
     \\r\n\
-    \\ENQ\EOT\r\STX\EOT\ETX\DC2\EOT\220\SOH34\n\
+    \\ENQ\EOT\SO\STX\EOT\ETX\DC2\EOT\231\SOH34\n\
     \\f\n\
-    \\EOT\EOT\r\STX\ENQ\DC2\EOT\221\SOH\STX/\n\
+    \\EOT\EOT\SO\STX\ENQ\DC2\EOT\232\SOH\STX/\n\
     \\r\n\
-    \\ENQ\EOT\r\STX\ENQ\ACK\DC2\EOT\221\SOH\STX\DC4\n\
+    \\ENQ\EOT\SO\STX\ENQ\ACK\DC2\EOT\232\SOH\STX\DC4\n\
     \\r\n\
-    \\ENQ\EOT\r\STX\ENQ\SOH\DC2\EOT\221\SOH\NAK*\n\
+    \\ENQ\EOT\SO\STX\ENQ\SOH\DC2\EOT\232\SOH\NAK*\n\
     \\r\n\
-    \\ENQ\EOT\r\STX\ENQ\ETX\DC2\EOT\221\SOH-.\n\
+    \\ENQ\EOT\SO\STX\ENQ\ETX\DC2\EOT\232\SOH-.\n\
     \\f\n\
-    \\EOT\EOT\r\STX\ACK\DC2\EOT\222\SOH\STX)\n\
+    \\EOT\EOT\SO\STX\ACK\DC2\EOT\233\SOH\STX)\n\
     \\r\n\
-    \\ENQ\EOT\r\STX\ACK\ACK\DC2\EOT\222\SOH\STX\NAK\n\
+    \\ENQ\EOT\SO\STX\ACK\ACK\DC2\EOT\233\SOH\STX\NAK\n\
     \\r\n\
-    \\ENQ\EOT\r\STX\ACK\SOH\DC2\EOT\222\SOH\SYN$\n\
+    \\ENQ\EOT\SO\STX\ACK\SOH\DC2\EOT\233\SOH\SYN$\n\
     \\r\n\
-    \\ENQ\EOT\r\STX\ACK\ETX\DC2\EOT\222\SOH'(\n\
+    \\ENQ\EOT\SO\STX\ACK\ETX\DC2\EOT\233\SOH'(\n\
     \\241\ETX\n\
-    \\STX\EOT\SO\DC2\ACK\233\SOH\NUL\236\SOH\SOH\SUB\226\ETX Phase 4 Sprint 4.42: the two values the engine read back from inside the\n\
+    \\STX\EOT\SI\DC2\ACK\244\SOH\NUL\247\SOH\SOH\SUB\226\ETX Phase 4 Sprint 4.42: the two values the engine read back from inside the\n\
     \ process the limit binds, and deliberately nothing else.\n\
     \\n\
     \ The resource is not carried. The only consumer is the worker, which already\n\
@@ -9099,244 +9490,244 @@ packedFileDescriptor
     \ two-enumerations defect Sprint 4.38 deleted.\n\
     \\n\
     \\v\n\
-    \\ETX\EOT\SO\SOH\DC2\EOT\233\SOH\b\RS\n\
+    \\ETX\EOT\SI\SOH\DC2\EOT\244\SOH\b\RS\n\
     \\f\n\
-    \\EOT\EOT\SO\STX\NUL\DC2\EOT\234\SOH\STX\ETB\n\
+    \\EOT\EOT\SI\STX\NUL\DC2\EOT\245\SOH\STX\ETB\n\
     \\r\n\
-    \\ENQ\EOT\SO\STX\NUL\ENQ\DC2\EOT\234\SOH\STX\a\n\
+    \\ENQ\EOT\SI\STX\NUL\ENQ\DC2\EOT\245\SOH\STX\a\n\
     \\r\n\
-    \\ENQ\EOT\SO\STX\NUL\SOH\DC2\EOT\234\SOH\b\DC2\n\
+    \\ENQ\EOT\SI\STX\NUL\SOH\DC2\EOT\245\SOH\b\DC2\n\
     \\r\n\
-    \\ENQ\EOT\SO\STX\NUL\ETX\DC2\EOT\234\SOH\NAK\SYN\n\
+    \\ENQ\EOT\SI\STX\NUL\ETX\DC2\EOT\245\SOH\NAK\SYN\n\
     \\f\n\
-    \\EOT\EOT\SO\STX\SOH\DC2\EOT\235\SOH\STX\ETB\n\
+    \\EOT\EOT\SI\STX\SOH\DC2\EOT\246\SOH\STX\ETB\n\
     \\r\n\
-    \\ENQ\EOT\SO\STX\SOH\ENQ\DC2\EOT\235\SOH\STX\a\n\
+    \\ENQ\EOT\SI\STX\SOH\ENQ\DC2\EOT\246\SOH\STX\a\n\
     \\r\n\
-    \\ENQ\EOT\SO\STX\SOH\SOH\DC2\EOT\235\SOH\b\DC2\n\
+    \\ENQ\EOT\SI\STX\SOH\SOH\DC2\EOT\246\SOH\b\DC2\n\
     \\r\n\
-    \\ENQ\EOT\SO\STX\SOH\ETX\DC2\EOT\235\SOH\NAK\SYN\n\
+    \\ENQ\EOT\SI\STX\SOH\ETX\DC2\EOT\246\SOH\NAK\SYN\n\
     \\f\n\
-    \\STX\EOT\SI\DC2\ACK\238\SOH\NUL\244\SOH\SOH\n\
+    \\STX\EOT\DLE\DC2\ACK\249\SOH\NUL\255\SOH\SOH\n\
     \\v\n\
-    \\ETX\EOT\SI\SOH\DC2\EOT\238\SOH\b\NAK\n\
+    \\ETX\EOT\DLE\SOH\DC2\EOT\249\SOH\b\NAK\n\
     \\SO\n\
-    \\EOT\EOT\SI\b\NUL\DC2\ACK\239\SOH\STX\243\SOH\ETX\n\
+    \\EOT\EOT\DLE\b\NUL\DC2\ACK\250\SOH\STX\254\SOH\ETX\n\
     \\r\n\
-    \\ENQ\EOT\SI\b\NUL\SOH\DC2\EOT\239\SOH\b\SO\n\
+    \\ENQ\EOT\DLE\b\NUL\SOH\DC2\EOT\250\SOH\b\SO\n\
     \\f\n\
-    \\EOT\EOT\SI\STX\NUL\DC2\EOT\240\SOH\EOT\GS\n\
+    \\EOT\EOT\DLE\STX\NUL\DC2\EOT\251\SOH\EOT\GS\n\
     \\r\n\
-    \\ENQ\EOT\SI\STX\NUL\ENQ\DC2\EOT\240\SOH\EOT\n\
+    \\ENQ\EOT\DLE\STX\NUL\ENQ\DC2\EOT\251\SOH\EOT\n\
     \\n\
     \\r\n\
-    \\ENQ\EOT\SI\STX\NUL\SOH\DC2\EOT\240\SOH\v\CAN\n\
+    \\ENQ\EOT\DLE\STX\NUL\SOH\DC2\EOT\251\SOH\v\CAN\n\
     \\r\n\
-    \\ENQ\EOT\SI\STX\NUL\ETX\DC2\EOT\240\SOH\ESC\FS\n\
+    \\ENQ\EOT\DLE\STX\NUL\ETX\DC2\EOT\251\SOH\ESC\FS\n\
     \\f\n\
-    \\EOT\EOT\SI\STX\SOH\DC2\EOT\241\SOH\EOT\SUB\n\
+    \\EOT\EOT\DLE\STX\SOH\DC2\EOT\252\SOH\EOT\SUB\n\
     \\r\n\
-    \\ENQ\EOT\SI\STX\SOH\ENQ\DC2\EOT\241\SOH\EOT\n\
+    \\ENQ\EOT\DLE\STX\SOH\ENQ\DC2\EOT\252\SOH\EOT\n\
     \\n\
     \\r\n\
-    \\ENQ\EOT\SI\STX\SOH\SOH\DC2\EOT\241\SOH\v\NAK\n\
+    \\ENQ\EOT\DLE\STX\SOH\SOH\DC2\EOT\252\SOH\v\NAK\n\
     \\r\n\
-    \\ENQ\EOT\SI\STX\SOH\ETX\DC2\EOT\241\SOH\CAN\EM\n\
+    \\ENQ\EOT\DLE\STX\SOH\ETX\DC2\EOT\252\SOH\CAN\EM\n\
     \\f\n\
-    \\EOT\EOT\SI\STX\STX\DC2\EOT\242\SOH\EOT'\n\
+    \\EOT\EOT\DLE\STX\STX\DC2\EOT\253\SOH\EOT'\n\
     \\r\n\
-    \\ENQ\EOT\SI\STX\STX\ACK\DC2\EOT\242\SOH\EOT\DC2\n\
+    \\ENQ\EOT\DLE\STX\STX\ACK\DC2\EOT\253\SOH\EOT\DC2\n\
     \\r\n\
-    \\ENQ\EOT\SI\STX\STX\SOH\DC2\EOT\242\SOH\DC3\"\n\
+    \\ENQ\EOT\DLE\STX\STX\SOH\DC2\EOT\253\SOH\DC3\"\n\
     \\r\n\
-    \\ENQ\EOT\SI\STX\STX\ETX\DC2\EOT\242\SOH%&\n\
+    \\ENQ\EOT\DLE\STX\STX\ETX\DC2\EOT\253\SOH%&\n\
     \\f\n\
-    \\STX\EOT\DLE\DC2\ACK\246\SOH\NUL\255\SOH\SOH\n\
+    \\STX\EOT\DC1\DC2\ACK\129\STX\NUL\138\STX\SOH\n\
     \\v\n\
-    \\ETX\EOT\DLE\SOH\DC2\EOT\246\SOH\b\SYN\n\
+    \\ETX\EOT\DC1\SOH\DC2\EOT\129\STX\b\SYN\n\
     \\SO\n\
-    \\EOT\EOT\DLE\b\NUL\DC2\ACK\247\SOH\STX\254\SOH\ETX\n\
+    \\EOT\EOT\DC1\b\NUL\DC2\ACK\130\STX\STX\137\STX\ETX\n\
     \\r\n\
-    \\ENQ\EOT\DLE\b\NUL\SOH\DC2\EOT\247\SOH\b\r\n\
+    \\ENQ\EOT\DC1\b\NUL\SOH\DC2\EOT\130\STX\b\r\n\
     \\f\n\
-    \\EOT\EOT\DLE\STX\NUL\DC2\EOT\248\SOH\EOT=\n\
+    \\EOT\EOT\DC1\STX\NUL\DC2\EOT\131\STX\EOT=\n\
     \\r\n\
-    \\ENQ\EOT\DLE\STX\NUL\ACK\DC2\EOT\248\SOH\EOT\FS\n\
+    \\ENQ\EOT\DC1\STX\NUL\ACK\DC2\EOT\131\STX\EOT\FS\n\
     \\r\n\
-    \\ENQ\EOT\DLE\STX\NUL\SOH\DC2\EOT\248\SOH\GS8\n\
+    \\ENQ\EOT\DC1\STX\NUL\SOH\DC2\EOT\131\STX\GS8\n\
     \\r\n\
-    \\ENQ\EOT\DLE\STX\NUL\ETX\DC2\EOT\248\SOH;<\n\
+    \\ENQ\EOT\DC1\STX\NUL\ETX\DC2\EOT\131\STX;<\n\
     \\151\STX\n\
-    \\EOT\EOT\DLE\STX\SOH\DC2\EOT\253\SOH\EOTB\SUB\136\STX Phase 4 Sprint 4.39: a model whose memory requirement could not be\n\
+    \\EOT\EOT\DC1\STX\SOH\DC2\EOT\136\STX\EOTB\SUB\136\STX Phase 4 Sprint 4.39: a model whose memory requirement could not be\n\
     \ derived from its own artifact is a distinct terminal outcome from one\n\
     \ whose requirement exceeded a limit. It carries no quantity, because the\n\
     \ quantity is exactly what could not be established.\n\
     \\n\
     \\r\n\
-    \\ENQ\EOT\DLE\STX\SOH\ACK\DC2\EOT\253\SOH\EOT\US\n\
+    \\ENQ\EOT\DC1\STX\SOH\ACK\DC2\EOT\136\STX\EOT\US\n\
     \\r\n\
-    \\ENQ\EOT\DLE\STX\SOH\SOH\DC2\EOT\253\SOH =\n\
+    \\ENQ\EOT\DC1\STX\SOH\SOH\DC2\EOT\136\STX =\n\
     \\r\n\
-    \\ENQ\EOT\DLE\STX\SOH\ETX\DC2\EOT\253\SOH@A\n\
+    \\ENQ\EOT\DC1\STX\SOH\ETX\DC2\EOT\136\STX@A\n\
     \\f\n\
-    \\STX\EOT\DC1\DC2\ACK\129\STX\NUL\133\STX\SOH\n\
+    \\STX\EOT\DC2\DC2\ACK\140\STX\NUL\144\STX\SOH\n\
     \\v\n\
-    \\ETX\EOT\DC1\SOH\DC2\EOT\129\STX\b#\n\
+    \\ETX\EOT\DC2\SOH\DC2\EOT\140\STX\b#\n\
     \\f\n\
-    \\EOT\EOT\DC1\STX\NUL\DC2\EOT\130\STX\STX\SYN\n\
+    \\EOT\EOT\DC2\STX\NUL\DC2\EOT\141\STX\STX\SYN\n\
     \\r\n\
-    \\ENQ\EOT\DC1\STX\NUL\ENQ\DC2\EOT\130\STX\STX\b\n\
+    \\ENQ\EOT\DC2\STX\NUL\ENQ\DC2\EOT\141\STX\STX\b\n\
     \\r\n\
-    \\ENQ\EOT\DC1\STX\NUL\SOH\DC2\EOT\130\STX\t\DC1\n\
+    \\ENQ\EOT\DC2\STX\NUL\SOH\DC2\EOT\141\STX\t\DC1\n\
     \\r\n\
-    \\ENQ\EOT\DC1\STX\NUL\ETX\DC2\EOT\130\STX\DC4\NAK\n\
+    \\ENQ\EOT\DC2\STX\NUL\ETX\DC2\EOT\141\STX\DC4\NAK\n\
     \\f\n\
-    \\EOT\EOT\DC1\STX\SOH\DC2\EOT\131\STX\STX\ESC\n\
+    \\EOT\EOT\DC2\STX\SOH\DC2\EOT\142\STX\STX\ESC\n\
     \\r\n\
-    \\ENQ\EOT\DC1\STX\SOH\ENQ\DC2\EOT\131\STX\STX\b\n\
+    \\ENQ\EOT\DC2\STX\SOH\ENQ\DC2\EOT\142\STX\STX\b\n\
     \\r\n\
-    \\ENQ\EOT\DC1\STX\SOH\SOH\DC2\EOT\131\STX\t\SYN\n\
+    \\ENQ\EOT\DC2\STX\SOH\SOH\DC2\EOT\142\STX\t\SYN\n\
     \\r\n\
-    \\ENQ\EOT\DC1\STX\SOH\ETX\DC2\EOT\131\STX\EM\SUB\n\
+    \\ENQ\EOT\DC2\STX\SOH\ETX\DC2\EOT\142\STX\EM\SUB\n\
     \\f\n\
-    \\EOT\EOT\DC1\STX\STX\DC2\EOT\132\STX\STX\DC4\n\
+    \\EOT\EOT\DC2\STX\STX\DC2\EOT\143\STX\STX\DC4\n\
     \\r\n\
-    \\ENQ\EOT\DC1\STX\STX\ENQ\DC2\EOT\132\STX\STX\b\n\
+    \\ENQ\EOT\DC2\STX\STX\ENQ\DC2\EOT\143\STX\STX\b\n\
     \\r\n\
-    \\ENQ\EOT\DC1\STX\STX\SOH\DC2\EOT\132\STX\t\SI\n\
+    \\ENQ\EOT\DC2\STX\STX\SOH\DC2\EOT\143\STX\t\SI\n\
     \\r\n\
-    \\ENQ\EOT\DC1\STX\STX\ETX\DC2\EOT\132\STX\DC2\DC3\n\
+    \\ENQ\EOT\DC2\STX\STX\ETX\DC2\EOT\143\STX\DC2\DC3\n\
     \\f\n\
-    \\STX\EOT\DC2\DC2\ACK\135\STX\NUL\141\STX\SOH\n\
+    \\STX\EOT\DC3\DC2\ACK\146\STX\NUL\152\STX\SOH\n\
     \\v\n\
-    \\ETX\EOT\DC2\SOH\DC2\EOT\135\STX\b \n\
+    \\ETX\EOT\DC3\SOH\DC2\EOT\146\STX\b \n\
     \\f\n\
-    \\EOT\EOT\DC2\STX\NUL\DC2\EOT\136\STX\STX\SYN\n\
+    \\EOT\EOT\DC3\STX\NUL\DC2\EOT\147\STX\STX\SYN\n\
     \\r\n\
-    \\ENQ\EOT\DC2\STX\NUL\ENQ\DC2\EOT\136\STX\STX\b\n\
+    \\ENQ\EOT\DC3\STX\NUL\ENQ\DC2\EOT\147\STX\STX\b\n\
     \\r\n\
-    \\ENQ\EOT\DC2\STX\NUL\SOH\DC2\EOT\136\STX\t\DC1\n\
+    \\ENQ\EOT\DC3\STX\NUL\SOH\DC2\EOT\147\STX\t\DC1\n\
     \\r\n\
-    \\ENQ\EOT\DC2\STX\NUL\ETX\DC2\EOT\136\STX\DC4\NAK\n\
+    \\ENQ\EOT\DC3\STX\NUL\ETX\DC2\EOT\147\STX\DC4\NAK\n\
     \\f\n\
-    \\EOT\EOT\DC2\STX\SOH\DC2\EOT\137\STX\STX\EM\n\
+    \\EOT\EOT\DC3\STX\SOH\DC2\EOT\148\STX\STX\EM\n\
     \\r\n\
-    \\ENQ\EOT\DC2\STX\SOH\ENQ\DC2\EOT\137\STX\STX\a\n\
+    \\ENQ\EOT\DC3\STX\SOH\ENQ\DC2\EOT\148\STX\STX\a\n\
     \\r\n\
-    \\ENQ\EOT\DC2\STX\SOH\SOH\DC2\EOT\137\STX\b\DC4\n\
+    \\ENQ\EOT\DC3\STX\SOH\SOH\DC2\EOT\148\STX\b\DC4\n\
     \\r\n\
-    \\ENQ\EOT\DC2\STX\SOH\ETX\DC2\EOT\137\STX\ETB\CAN\n\
+    \\ENQ\EOT\DC3\STX\SOH\ETX\DC2\EOT\148\STX\ETB\CAN\n\
     \\f\n\
-    \\EOT\EOT\DC2\STX\STX\DC2\EOT\138\STX\STX\SUB\n\
+    \\EOT\EOT\DC3\STX\STX\DC2\EOT\149\STX\STX\SUB\n\
     \\r\n\
-    \\ENQ\EOT\DC2\STX\STX\ENQ\DC2\EOT\138\STX\STX\a\n\
+    \\ENQ\EOT\DC3\STX\STX\ENQ\DC2\EOT\149\STX\STX\a\n\
     \\r\n\
-    \\ENQ\EOT\DC2\STX\STX\SOH\DC2\EOT\138\STX\b\NAK\n\
+    \\ENQ\EOT\DC3\STX\STX\SOH\DC2\EOT\149\STX\b\NAK\n\
     \\r\n\
-    \\ENQ\EOT\DC2\STX\STX\ETX\DC2\EOT\138\STX\CAN\EM\n\
+    \\ENQ\EOT\DC3\STX\STX\ETX\DC2\EOT\149\STX\CAN\EM\n\
     \\f\n\
-    \\EOT\EOT\DC2\STX\ETX\DC2\EOT\139\STX\STX\SYN\n\
+    \\EOT\EOT\DC3\STX\ETX\DC2\EOT\150\STX\STX\SYN\n\
     \\r\n\
-    \\ENQ\EOT\DC2\STX\ETX\ENQ\DC2\EOT\139\STX\STX\b\n\
+    \\ENQ\EOT\DC3\STX\ETX\ENQ\DC2\EOT\150\STX\STX\b\n\
     \\r\n\
-    \\ENQ\EOT\DC2\STX\ETX\SOH\DC2\EOT\139\STX\t\DC1\n\
+    \\ENQ\EOT\DC3\STX\ETX\SOH\DC2\EOT\150\STX\t\DC1\n\
     \\r\n\
-    \\ENQ\EOT\DC2\STX\ETX\ETX\DC2\EOT\139\STX\DC4\NAK\n\
+    \\ENQ\EOT\DC3\STX\ETX\ETX\DC2\EOT\150\STX\DC4\NAK\n\
     \\f\n\
-    \\EOT\EOT\DC2\STX\EOT\DC2\EOT\140\STX\STX\DC4\n\
+    \\EOT\EOT\DC3\STX\EOT\DC2\EOT\151\STX\STX\DC4\n\
     \\r\n\
-    \\ENQ\EOT\DC2\STX\EOT\ENQ\DC2\EOT\140\STX\STX\b\n\
+    \\ENQ\EOT\DC3\STX\EOT\ENQ\DC2\EOT\151\STX\STX\b\n\
     \\r\n\
-    \\ENQ\EOT\DC2\STX\EOT\SOH\DC2\EOT\140\STX\t\SI\n\
+    \\ENQ\EOT\DC3\STX\EOT\SOH\DC2\EOT\151\STX\t\SI\n\
     \\r\n\
-    \\ENQ\EOT\DC2\STX\EOT\ETX\DC2\EOT\140\STX\DC2\DC3\n\
+    \\ENQ\EOT\DC3\STX\EOT\ETX\DC2\EOT\151\STX\DC2\DC3\n\
     \\f\n\
-    \\STX\EOT\DC3\DC2\ACK\143\STX\NUL\170\STX\SOH\n\
+    \\STX\EOT\DC4\DC2\ACK\154\STX\NUL\181\STX\SOH\n\
     \\v\n\
-    \\ETX\EOT\DC3\SOH\DC2\EOT\143\STX\b\ETB\n\
+    \\ETX\EOT\DC4\SOH\DC2\EOT\154\STX\b\ETB\n\
     \\f\n\
-    \\EOT\EOT\DC3\STX\NUL\DC2\EOT\144\STX\STX\CAN\n\
+    \\EOT\EOT\DC4\STX\NUL\DC2\EOT\155\STX\STX\CAN\n\
     \\r\n\
-    \\ENQ\EOT\DC3\STX\NUL\ENQ\DC2\EOT\144\STX\STX\b\n\
+    \\ENQ\EOT\DC4\STX\NUL\ENQ\DC2\EOT\155\STX\STX\b\n\
     \\r\n\
-    \\ENQ\EOT\DC3\STX\NUL\SOH\DC2\EOT\144\STX\t\DC3\n\
+    \\ENQ\EOT\DC4\STX\NUL\SOH\DC2\EOT\155\STX\t\DC3\n\
     \\r\n\
-    \\ENQ\EOT\DC3\STX\NUL\ETX\DC2\EOT\144\STX\SYN\ETB\n\
+    \\ENQ\EOT\DC4\STX\NUL\ETX\DC2\EOT\155\STX\SYN\ETB\n\
     \\f\n\
-    \\EOT\EOT\DC3\STX\SOH\DC2\EOT\145\STX\STX\GS\n\
+    \\EOT\EOT\DC4\STX\SOH\DC2\EOT\156\STX\STX\GS\n\
     \\r\n\
-    \\ENQ\EOT\DC3\STX\SOH\ENQ\DC2\EOT\145\STX\STX\b\n\
+    \\ENQ\EOT\DC4\STX\SOH\ENQ\DC2\EOT\156\STX\STX\b\n\
     \\r\n\
-    \\ENQ\EOT\DC3\STX\SOH\SOH\DC2\EOT\145\STX\t\CAN\n\
+    \\ENQ\EOT\DC4\STX\SOH\SOH\DC2\EOT\156\STX\t\CAN\n\
     \\r\n\
-    \\ENQ\EOT\DC3\STX\SOH\ETX\DC2\EOT\145\STX\ESC\FS\n\
+    \\ENQ\EOT\DC4\STX\SOH\ETX\DC2\EOT\156\STX\ESC\FS\n\
     \\f\n\
-    \\EOT\EOT\DC3\STX\STX\DC2\EOT\146\STX\STX\ESC\n\
+    \\EOT\EOT\DC4\STX\STX\DC2\EOT\157\STX\STX\ESC\n\
     \\r\n\
-    \\ENQ\EOT\DC3\STX\STX\ENQ\DC2\EOT\146\STX\STX\b\n\
+    \\ENQ\EOT\DC4\STX\STX\ENQ\DC2\EOT\157\STX\STX\b\n\
     \\r\n\
-    \\ENQ\EOT\DC3\STX\STX\SOH\DC2\EOT\146\STX\t\SYN\n\
+    \\ENQ\EOT\DC4\STX\STX\SOH\DC2\EOT\157\STX\t\SYN\n\
     \\r\n\
-    \\ENQ\EOT\DC3\STX\STX\ETX\DC2\EOT\146\STX\EM\SUB\n\
+    \\ENQ\EOT\DC4\STX\STX\ETX\DC2\EOT\157\STX\EM\SUB\n\
     \\f\n\
-    \\EOT\EOT\DC3\STX\ETX\DC2\EOT\147\STX\STX\SUB\n\
+    \\EOT\EOT\DC4\STX\ETX\DC2\EOT\158\STX\STX\SUB\n\
     \\r\n\
-    \\ENQ\EOT\DC3\STX\ETX\ENQ\DC2\EOT\147\STX\STX\b\n\
+    \\ENQ\EOT\DC4\STX\ETX\ENQ\DC2\EOT\158\STX\STX\b\n\
     \\r\n\
-    \\ENQ\EOT\DC3\STX\ETX\SOH\DC2\EOT\147\STX\t\NAK\n\
+    \\ENQ\EOT\DC4\STX\ETX\SOH\DC2\EOT\158\STX\t\NAK\n\
     \\r\n\
-    \\ENQ\EOT\DC3\STX\ETX\ETX\DC2\EOT\147\STX\CAN\EM\n\
+    \\ENQ\EOT\DC4\STX\ETX\ETX\DC2\EOT\158\STX\CAN\EM\n\
     \\f\n\
-    \\EOT\EOT\DC3\STX\EOT\DC2\EOT\148\STX\STX\GS\n\
+    \\EOT\EOT\DC4\STX\EOT\DC2\EOT\159\STX\STX\GS\n\
     \\r\n\
-    \\ENQ\EOT\DC3\STX\EOT\ENQ\DC2\EOT\148\STX\STX\b\n\
+    \\ENQ\EOT\DC4\STX\EOT\ENQ\DC2\EOT\159\STX\STX\b\n\
     \\r\n\
-    \\ENQ\EOT\DC3\STX\EOT\SOH\DC2\EOT\148\STX\t\CAN\n\
+    \\ENQ\EOT\DC4\STX\EOT\SOH\DC2\EOT\159\STX\t\CAN\n\
     \\r\n\
-    \\ENQ\EOT\DC3\STX\EOT\ETX\DC2\EOT\148\STX\ESC\FS\n\
+    \\ENQ\EOT\DC4\STX\EOT\ETX\DC2\EOT\159\STX\ESC\FS\n\
     \\246\SOH\n\
-    \\EOT\EOT\DC3\STX\ENQ\DC2\EOT\153\STX\STX\DC4\SUB\231\SOH Supported status values: \"Completed\", \"Failed\", \"Cancelled\" (Phase 7\n\
+    \\EOT\EOT\DC4\STX\ENQ\DC2\EOT\164\STX\STX\DC4\SUB\231\SOH Supported status values: \"Completed\", \"Failed\", \"Cancelled\" (Phase 7\n\
     \ Sprint 7.8 adds Cancelled). Engine emits Cancelled when the bridge\n\
     \ observes a ConversationCancelEvent in the conversation log before the\n\
     \ inference completes.\n\
     \\n\
     \\r\n\
-    \\ENQ\EOT\DC3\STX\ENQ\ENQ\DC2\EOT\153\STX\STX\b\n\
+    \\ENQ\EOT\DC4\STX\ENQ\ENQ\DC2\EOT\164\STX\STX\b\n\
     \\r\n\
-    \\ENQ\EOT\DC3\STX\ENQ\SOH\DC2\EOT\153\STX\t\SI\n\
+    \\ENQ\EOT\DC4\STX\ENQ\SOH\DC2\EOT\164\STX\t\SI\n\
     \\r\n\
-    \\ENQ\EOT\DC3\STX\ENQ\ETX\DC2\EOT\153\STX\DC2\DC3\n\
+    \\ENQ\EOT\DC4\STX\ENQ\ETX\DC2\EOT\164\STX\DC2\DC3\n\
     \\f\n\
-    \\EOT\EOT\DC3\STX\ACK\DC2\EOT\154\STX\STX\FS\n\
+    \\EOT\EOT\DC4\STX\ACK\DC2\EOT\165\STX\STX\FS\n\
     \\r\n\
-    \\ENQ\EOT\DC3\STX\ACK\ACK\DC2\EOT\154\STX\STX\SI\n\
+    \\ENQ\EOT\DC4\STX\ACK\ACK\DC2\EOT\165\STX\STX\SI\n\
     \\r\n\
-    \\ENQ\EOT\DC3\STX\ACK\SOH\DC2\EOT\154\STX\DLE\ETB\n\
+    \\ENQ\EOT\DC4\STX\ACK\SOH\DC2\EOT\165\STX\DLE\ETB\n\
     \\r\n\
-    \\ENQ\EOT\DC3\STX\ACK\ETX\DC2\EOT\154\STX\SUB\ESC\n\
+    \\ENQ\EOT\DC4\STX\ACK\ETX\DC2\EOT\165\STX\SUB\ESC\n\
     \\f\n\
-    \\EOT\EOT\DC3\STX\a\DC2\EOT\155\STX\STX\CAN\n\
+    \\EOT\EOT\DC4\STX\a\DC2\EOT\166\STX\STX\CAN\n\
     \\r\n\
-    \\ENQ\EOT\DC3\STX\a\ENQ\DC2\EOT\155\STX\STX\b\n\
+    \\ENQ\EOT\DC4\STX\a\ENQ\DC2\EOT\166\STX\STX\b\n\
     \\r\n\
-    \\ENQ\EOT\DC3\STX\a\SOH\DC2\EOT\155\STX\t\DC3\n\
+    \\ENQ\EOT\DC4\STX\a\SOH\DC2\EOT\166\STX\t\DC3\n\
     \\r\n\
-    \\ENQ\EOT\DC3\STX\a\ETX\DC2\EOT\155\STX\SYN\ETB\n\
+    \\ENQ\EOT\DC4\STX\a\ETX\DC2\EOT\166\STX\SYN\ETB\n\
     \\186\STX\n\
-    \\EOT\EOT\DC3\STX\b\DC2\EOT\161\STX\STX\CAN\SUB\171\STX Phase 7 Sprint 7.8: causal reference back to the user prompt message id\n\
+    \\EOT\EOT\DC4\STX\b\DC2\EOT\172\STX\STX\CAN\SUB\171\STX Phase 7 Sprint 7.8: causal reference back to the user prompt message id\n\
     \ that this result resolves. Used by the result-bridge to write a\n\
     \ ConversationInferenceResultEvent back to the per-context conversation\n\
     \ topic; producer-side dedup on the inference.result.<mode> topic is keyed\n\
     \ by this value.\n\
     \\n\
     \\r\n\
-    \\ENQ\EOT\DC3\STX\b\ENQ\DC2\EOT\161\STX\STX\b\n\
+    \\ENQ\EOT\DC4\STX\b\ENQ\DC2\EOT\172\STX\STX\b\n\
     \\r\n\
-    \\ENQ\EOT\DC3\STX\b\SOH\DC2\EOT\161\STX\t\DC3\n\
+    \\ENQ\EOT\DC4\STX\b\SOH\DC2\EOT\172\STX\t\DC3\n\
     \\r\n\
-    \\ENQ\EOT\DC3\STX\b\ETX\DC2\EOT\161\STX\SYN\ETB\n\
+    \\ENQ\EOT\DC4\STX\b\ETX\DC2\EOT\172\STX\SYN\ETB\n\
     \\252\STX\n\
-    \\EOT\EOT\DC3\STX\t\DC2\EOT\168\STX\STX\SYN\SUB\237\STX Phase 7 Sprint 7.8: per-context routing for the result-bridge. The\n\
+    \\EOT\EOT\DC4\STX\t\DC2\EOT\179\STX\STX\SYN\SUB\237\STX Phase 7 Sprint 7.8: per-context routing for the result-bridge. The\n\
     \ bridge consumes inference.result.<mode> with a Failover subscription\n\
     \ and writes a ConversationInferenceResultEvent to the per-context\n\
     \ conversation topic; user_id + context_id are the fields the bridge\n\
@@ -9344,40 +9735,40 @@ packedFileDescriptor
     \ separate request-id cache.\n\
     \\n\
     \\r\n\
-    \\ENQ\EOT\DC3\STX\t\ENQ\DC2\EOT\168\STX\STX\b\n\
+    \\ENQ\EOT\DC4\STX\t\ENQ\DC2\EOT\179\STX\STX\b\n\
     \\r\n\
-    \\ENQ\EOT\DC3\STX\t\SOH\DC2\EOT\168\STX\t\DLE\n\
+    \\ENQ\EOT\DC4\STX\t\SOH\DC2\EOT\179\STX\t\DLE\n\
     \\r\n\
-    \\ENQ\EOT\DC3\STX\t\ETX\DC2\EOT\168\STX\DC3\NAK\n\
+    \\ENQ\EOT\DC4\STX\t\ETX\DC2\EOT\179\STX\DC3\NAK\n\
     \\f\n\
-    \\EOT\EOT\DC3\STX\n\
-    \\DC2\EOT\169\STX\STX\EM\n\
+    \\EOT\EOT\DC4\STX\n\
+    \\DC2\EOT\180\STX\STX\EM\n\
     \\r\n\
-    \\ENQ\EOT\DC3\STX\n\
-    \\ENQ\DC2\EOT\169\STX\STX\b\n\
+    \\ENQ\EOT\DC4\STX\n\
+    \\ENQ\DC2\EOT\180\STX\STX\b\n\
     \\r\n\
-    \\ENQ\EOT\DC3\STX\n\
-    \\SOH\DC2\EOT\169\STX\t\DC3\n\
+    \\ENQ\EOT\DC4\STX\n\
+    \\SOH\DC2\EOT\180\STX\t\DC3\n\
     \\r\n\
-    \\ENQ\EOT\DC3\STX\n\
-    \\ETX\DC2\EOT\169\STX\SYN\CAN\n\
+    \\ENQ\EOT\DC4\STX\n\
+    \\ETX\DC2\EOT\180\STX\SYN\CAN\n\
     \\f\n\
-    \\STX\EOT\DC4\DC2\ACK\172\STX\NUL\175\STX\SOH\n\
+    \\STX\EOT\NAK\DC2\ACK\183\STX\NUL\186\STX\SOH\n\
     \\v\n\
-    \\ETX\EOT\DC4\SOH\DC2\EOT\172\STX\b\NAK\n\
+    \\ETX\EOT\NAK\SOH\DC2\EOT\183\STX\b\NAK\n\
     \\f\n\
-    \\EOT\EOT\DC4\STX\NUL\DC2\EOT\173\STX\STX\CAN\n\
+    \\EOT\EOT\NAK\STX\NUL\DC2\EOT\184\STX\STX\CAN\n\
     \\r\n\
-    \\ENQ\EOT\DC4\STX\NUL\ENQ\DC2\EOT\173\STX\STX\b\n\
+    \\ENQ\EOT\NAK\STX\NUL\ENQ\DC2\EOT\184\STX\STX\b\n\
     \\r\n\
-    \\ENQ\EOT\DC4\STX\NUL\SOH\DC2\EOT\173\STX\t\DC3\n\
+    \\ENQ\EOT\NAK\STX\NUL\SOH\DC2\EOT\184\STX\t\DC3\n\
     \\r\n\
-    \\ENQ\EOT\DC4\STX\NUL\ETX\DC2\EOT\173\STX\SYN\ETB\n\
+    \\ENQ\EOT\NAK\STX\NUL\ETX\DC2\EOT\184\STX\SYN\ETB\n\
     \\f\n\
-    \\EOT\EOT\DC4\STX\SOH\DC2\EOT\174\STX\STX\NAK\n\
+    \\EOT\EOT\NAK\STX\SOH\DC2\EOT\185\STX\STX\NAK\n\
     \\r\n\
-    \\ENQ\EOT\DC4\STX\SOH\ENQ\DC2\EOT\174\STX\STX\b\n\
+    \\ENQ\EOT\NAK\STX\SOH\ENQ\DC2\EOT\185\STX\STX\b\n\
     \\r\n\
-    \\ENQ\EOT\DC4\STX\SOH\SOH\DC2\EOT\174\STX\t\DLE\n\
+    \\ENQ\EOT\NAK\STX\SOH\SOH\DC2\EOT\185\STX\t\DLE\n\
     \\r\n\
-    \\ENQ\EOT\DC4\STX\SOH\ETX\DC2\EOT\174\STX\DC3\DC4b\ACKproto3"
+    \\ENQ\EOT\NAK\STX\SOH\ETX\DC2\EOT\185\STX\DC3\DC4b\ACKproto3"

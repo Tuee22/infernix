@@ -9,7 +9,7 @@
 ## Current Execution State
 
 [README.md](README.md#current-phase-overview) owns the single phase-status table.
-[Waves R7–R9](cohort-validation-waves.md#wave-table)
+[Waves R6–R9](cohort-validation-waves.md#wave-table)
 hold the separate chosen-accelerator plus CPU sign-off obligations.
 Component existence is not proof that its target contract or new validation criteria are satisfied.
 
@@ -100,7 +100,7 @@ still-existing shortcuts; [governed documents](../documents/README.md) own the t
 | Demo UI runtime | `infernix service --role webapp` | Demo-only routed HTTP/WS/static host. |
 | Frontend contract generation | `infernix internal generate-purs-contracts` | Haskell-owned presentation ADTs generate PureScript. |
 | Unit validation | `infernix test unit` | Closed configured Haskell/PureScript suites; mandatory CUDA execution cannot be discharged by a skip ([6.55](phase-6-validation-and-e2e-hardening.md)). |
-| Integration validation | `infernix test integration` | Active-catalog real behavior, lifecycle and explicit refusals; and per-check evidence required. Every inventory entry carries an owner phase ([1.62](phase-1-repository-and-control-plane-foundation.md)); engine speed has a named check ([4.52](phase-4-inference-service-and-durable-runtime.md)); inference waits derive from measured engine cost ([6.56](phase-6-validation-and-e2e-hardening.md), [7.34](phase-7-demo-app-durable-context.md)). |
+| Integration validation | `infernix test integration` | Active-catalog real behavior, lifecycle and explicit refusals; and per-check evidence required. Every inventory entry carries an owner phase ([1.62](phase-1-repository-and-control-plane-foundation.md)); CPU conformance and lane-specific engine calibration have distinct evidence ([4.52](phase-4-inference-service-and-durable-runtime.md)); inference waits derive from measured engine cost ([6.56](phase-6-validation-and-e2e-hardening.md), [7.34](phase-7-demo-app-durable-context.md)). |
 | Routed E2E validation | `infernix test e2e` | Real Keycloak/Gateway/browser path; useful rendering, not just mounted containers. |
 | Single-accelerator phase closure | `infernix test all` on chosen accelerator plus native CPU | Scope-bound retained evidence in [waves](cohort-validation-waves.md); code-side closure is separate. |
 | Haskell style and manifest gates | `Infernix.Lint.HaskellStyle`; `test/haskell-style/`; `test/cabal-format/` | In-process Ormolu/HLint plus solver-isolated Cabal-format package; preserve exact generated-source exclusions. |

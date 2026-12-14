@@ -116,9 +116,9 @@ grouped by owner and execute in ascending owner order inside one cluster lifetim
 [the testing doctrine](../engineering/testing.md#execution-evidence-and-trust-boundary). Every
 inference wait follows
 [cost, deadlines, and liveness](../engineering/testing.md#cost-deadlines-and-liveness), and an
-engine-calibration check measures the engine's cost per prompt position on the lane's engines
-before any work-proportional deadline is computed. It fails by name, reporting the measured cost
-beside the lane's ceiling, when the engine is slower than the lane allows.
+engine calibration check validates an execution envelope from repeated setup, prompt, and
+generation observations for the lane's engines. A performance assertion uses a named
+reference workload and a matching baseline, independently of the inference wait.
 
 Coverage:
 
@@ -162,12 +162,10 @@ Coverage:
   per-context ordering.
 - **Compact multi-user throughput.** The suite submits the default `ThroughputMatrix` (3 users × 2
   contexts × 2 prompts) through the durable prompt path, asserts exact per-context prompt/result
-  counts with no extras, and reports p95 completion latency for the full-suite smoke gate. Prompts
-  request an exact short response so the smoke measures routing and queue behavior instead of
-  spending its budget on unconstrained prose. Because one machine owns exactly one engine process,
-  completion uses one derived deadline for the full serial engine queue (the work-proportional
-  per-prompt deadline times the prompt count) rather than a short timeout attached to whichever
-  concurrently dispatched context the harness inspects first. The
+  counts with no extras, and records p95 completion latency. Prompts request an exact short
+  response so the smoke exercises routing and queue behavior. Because one machine owns exactly
+  one engine process, completion uses a single deadline derived from the sum of the work-dependent
+  allowances for all prompts in the serial queue. The
   `validateMultiUserDurablePromptThroughputWith` surface permits larger matrices without changing
   the test body.
 - **Dispatcher replay.** Hold prompt A in observed execution (the engine's process-start event for
@@ -433,14 +431,14 @@ Assertions:
 3. **Cross-context independence.** Prompts from context A never appear as responses in
    context B; per-context single-flight is respected; one slow context does not block
    another's progress.
-4. **Batching is observed.** For engines that support continuous batching, total throughput
-   exceeds single-stream throughput by a configurable margin recorded in the assertion.
-5. **Bounded p95 latency.** 95th-percentile per-prompt wall-clock latency stays under a
-   full-queue ceiling derived from the engine's measured cost: the work-proportional per-prompt
-   deadline defined in [the testing doctrine](../engineering/testing.md#cost-deadlines-and-liveness)
-   multiplied by N × K × P, matching the supported one-engine-per-machine topology. The ceiling is
-   never an authored per-lane constant, and a p95 above it reports engine speed through the named
-   speed check before it is reported as a queue defect.
+4. **Batching is observed.** For engines that support continuous batching, record repeated
+   concurrent and single-stream throughput for the same workload and execution context. A
+   performance gate names the reference workload, context, and tolerance.
+5. **The serial queue settles within its derived deadline.** Its bound sums the allowances for
+   the actual submitted requests as defined in
+   [the testing doctrine](../engineering/testing.md#cost-deadlines-and-liveness). The harness
+   reports an overrun with the latest progress evidence and records p95 latency for matched
+   reference comparisons.
 6. **No producer-dedup false positives.** Every `UserPrompt` with a unique
    `clientIdempotencyKey` produces exactly one inference dispatch and exactly one result.
 

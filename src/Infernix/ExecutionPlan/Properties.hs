@@ -8,10 +8,14 @@ module Infernix.ExecutionPlan.Properties
   )
 where
 
-import Control.Monad (when)
+import Control.Concurrent (forkIO)
+import Control.Concurrent.MVar (newEmptyMVar, putMVar, takeMVar)
+import Control.Exception (finally, try)
+import Control.Monad (unless, void, when)
 import Data.Bifunctor (first)
 import Data.ByteString qualified as ByteString
 import Data.Either (fromRight)
+import Data.IORef (atomicModifyIORef', newIORef, readIORef)
 import Data.List.NonEmpty (NonEmpty (..))
 import Data.List.NonEmpty qualified as NonEmpty
 import Data.Map.Strict (Map)
@@ -53,6 +57,7 @@ import Infernix.Models
     engineBindingForSelectedEngine,
   )
 import Infernix.Runtime (executeExecutableInferenceWithKVCache)
+import Infernix.Runtime.Cancellation qualified as Cancellation
 import Infernix.Runtime.CappedEngine qualified as CappedEngine
 import Infernix.Runtime.CappedEngine.Ceiling qualified as Ceiling
 import Infernix.Runtime.Pulsar qualified as Pulsar
@@ -94,12 +99,14 @@ import Lens.Family2 (view)
 import System.Directory (createDirectoryIfMissing, doesFileExist, doesPathExist, removeFile, removePathForcibly)
 import System.Exit (ExitCode (ExitFailure, ExitSuccess))
 import System.FilePath ((<.>), (</>))
+import System.Timeout (timeout)
 
 runExecutionPlanRefinementProperties :: IO ()
 runExecutionPlanRefinementProperties = do
   assertSuccessfulRefinements
   assertBreachPayloadFidelity
   assertDaemonTopicCapabilityProperties
+  assertCancelledExecutionHoldsAuthority
   assertRefinementFailure
     "duplicate observations"
     (DuplicatePlacementObservation sampleModelId)
@@ -246,6 +253,79 @@ assertUnderivableRequirementRefusal =
         ( "an underivable requirement produced unexpected refinement errors: "
             <> show (NonEmpty.toList errors)
         )
+
+-- | Phase 7 Sprint 7.32 — a cancelled execution holds the plan's authority
+-- until its own cleanup has run, so its successor starts afterwards.
+--
+-- This proves ordering and nothing else: the controlled child stands in for an
+-- engine process, so it says nothing about whether a real engine's process
+-- tree is reaped. The paired control runs the same successor under a second
+-- plan, which shares no authority with the victim; there the successor starts
+-- while the victim is still running, which is what the first assertion would
+-- have seen had the authority been released on the interrupt.
+assertCancelledExecutionHoldsAuthority :: IO ()
+assertCancelledExecutionHoldsAuthority = do
+  runtimePlan <- requireCapabilityRuntimePlan
+  sharedPlan <- CappedEngine.newEngineExecutionPlan runtimePlan
+  separatePlan <- CappedEngine.newEngineExecutionPlan runtimePlan
+  let identity name =
+        Cancellation.ExecutionIdentity
+          { Cancellation.executionTenant = "tenant-a",
+            Cancellation.executionContext = "context-a",
+            Cancellation.executionPromptMessageId = name
+          }
+      successorStartsOn successorPlan = do
+        events <- newIORef []
+        victimRunning <- newEmptyMVar
+        victimSettled <- newEmptyMVar
+        cleanupMayFinish <- newEmptyMVar
+        neverReleased <- newEmptyMVar
+        successorStarted <- newEmptyMVar
+        cancelSettled <- newEmptyMVar
+        let record event = atomicModifyIORef' events (\seen -> (seen <> [event], ()))
+            -- The victim runs until interrupted; its cleanup then waits for the
+            -- test to let it finish, so the interval in which the cancelled
+            -- execution still holds the authority is one the test controls.
+            victim =
+              (putMVar victimRunning () >> void (timeout 30000000 (takeMVar neverReleased)))
+                `finally` (takeMVar cleanupMayFinish >> record ("victim-cleanup" :: Text))
+        _ <-
+          forkIO
+            ( try @Cancellation.ExecutionCancelled
+                (CappedEngine.withIdentifiedEngineExecution sharedPlan (identity "victim") victim)
+                >>= putMVar victimSettled
+            )
+        takeMVar victimRunning
+        _ <-
+          forkIO
+            ( CappedEngine.withIdentifiedEngineExecution
+                successorPlan
+                (identity "successor")
+                (record "successor-start" >> putMVar successorStarted ())
+            )
+        _ <-
+          forkIO
+            ( Cancellation.requestCancellation
+                (CappedEngine.engineExecutionCancellations sharedPlan)
+                (identity "victim")
+                >>= putMVar cancelSettled
+            )
+        startedDuringCleanup <- timeout 300000 (takeMVar successorStarted)
+        putMVar cleanupMayFinish ()
+        stopped <- timeout 10000000 (takeMVar cancelSettled)
+        _ <- timeout 10000000 (takeMVar victimSettled)
+        when (isNothing startedDuringCleanup) . void $ timeout 10000000 (takeMVar successorStarted)
+        order <- readIORef events
+        putMVar neverReleased ()
+        pure (isJust startedDuringCleanup, stopped, order)
+  (sharedEarly, sharedStop, sharedOrder) <- successorStartsOn sharedPlan
+  when (sharedEarly || sharedStop /= Just Cancellation.CancelledRunningExecution) $
+    fail "a successor started before the cancelled execution's authority was released"
+  when (sharedOrder /= ["victim-cleanup", "successor-start"]) $
+    fail ("the successor did not follow the cancelled execution's cleanup: " <> show sharedOrder)
+  (separateEarly, _, _) <- successorStartsOn separatePlan
+  unless separateEarly $
+    fail "the ordering control did not observe a successor under a separate plan starting during the cleanup"
 
 assertDaemonTopicCapabilityProperties :: IO ()
 assertDaemonTopicCapabilityProperties = do

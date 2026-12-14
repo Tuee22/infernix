@@ -15,7 +15,8 @@ module Infernix.Validation
     EngineCostSample (..),
     EngineCalibration (..),
     deriveEngineCalibration,
-    engineCostPerPositionCeiling,
+    duplicateExecutionRegistrations,
+    verifyEngineCalibration,
     checkOwner,
     parseOwnerPhase,
     runIntegrationGroups,
@@ -43,15 +44,17 @@ where
 import Control.Exception (IOException, SomeAsyncException, SomeException, bracket, displayException, evaluate, fromException, mask, throwIO, try, tryJust)
 import Control.Monad (unless, void, when)
 import Crypto.Hash.SHA256 qualified as SHA256
-import Data.Aeson (FromJSON, ToJSON, eitherDecode, encode, object, withObject, (.:), (.=))
+import Data.Aeson (FromJSON (parseJSON), ToJSON, Value, eitherDecode, encode, object, withObject, (.:), (.=))
 import Data.Aeson.Types (parseEither)
 import Data.ByteString.Base16 qualified as Base16
 import Data.ByteString.Char8 qualified as Bytes
 import Data.ByteString.Lazy qualified as Lazy
 import Data.Char (isHexDigit)
 import Data.Either (fromRight)
-import Data.IORef (modifyIORef', newIORef, readIORef)
+import Data.Foldable (traverse_)
+import Data.IORef (modifyIORef', newIORef, readIORef, writeIORef)
 import Data.List (isPrefixOf, partition, sort, sortOn)
+import Data.Map.Strict qualified as Map
 import Data.Maybe (isJust)
 import Data.Ratio ((%))
 import Data.Text qualified as Text
@@ -68,7 +71,7 @@ import Infernix.Error (finallyPreservingPrimary)
 import Infernix.Types (DemoConfig (configRuntimeMode), RuntimeMode (..), runtimeModeId)
 import System.Directory (copyFile, createDirectoryIfMissing, doesDirectoryExist, doesFileExist, doesPathExist)
 import System.Environment (getExecutablePath)
-import System.FilePath (isAbsolute, normalise, splitDirectories, takeFileName, (</>))
+import System.FilePath (isAbsolute, normalise, splitDirectories, takeDirectory, takeFileName, (</>))
 import System.IO (IOMode (WriteMode), hClose, hFlush, stderr, stdout, withFile)
 import System.Info (arch, os)
 import System.Posix.Temp (mkdtemp)
@@ -260,45 +263,121 @@ runIntegrationGroups groups = do
         (lookup (IntegrationCheck group) [(executionCheck entry, entry) | entry <- completed])
 
 data EngineCostSample = EngineCostSample
-  { samplePositions :: Word64,
-    sampleElapsedNanoseconds :: Word64
+  { sampleContext :: Value,
+    sampleSetupNanoseconds :: Word64,
+    samplePromptPositions :: Word64,
+    samplePromptNanoseconds :: Word64,
+    sampleGenerationPositions :: Word64,
+    sampleGenerationNanoseconds :: Word64
   }
   deriving (Eq, Show)
+
+instance FromJSON EngineCostSample where
+  parseJSON = withObject "engine execution cost" $ \record -> do
+    provenance <- record .: "context"
+    context <- withObject "engine execution context" (const (pure provenance)) provenance
+    stages <- record .: "stages"
+    withObject
+      "engine execution stages"
+      ( \fields ->
+          EngineCostSample context
+            <$> fields .: "setupNanoseconds"
+            <*> fields .: "promptPositions"
+            <*> fields .: "promptNanoseconds"
+            <*> fields .: "generationPositions"
+            <*> fields .: "generationNanoseconds"
+      )
+      stages
 
 data EngineCalibration = EngineCalibration
-  { calibrationFixedNanoseconds :: Rational,
-    calibrationNanosecondsPerPosition :: Rational
+  { calibrationContext :: Value,
+    calibrationSetupNanoseconds :: Integer,
+    calibrationPromptNanosecondsPerPosition :: Rational,
+    calibrationGenerationNanosecondsPerPosition :: Rational,
+    calibrationMaxPromptPositions :: Word64,
+    calibrationMaxGenerationPositions :: Word64
   }
   deriving (Eq, Show)
 
-deriveEngineCalibration :: EngineCostSample -> EngineCostSample -> Either String EngineCalibration
-deriveEngineCalibration short long
-  | shortPositions <= 0 || longPositions <= shortPositions =
-      Left "calibration requires two positive, increasing position counts"
-  | shortElapsed <= 0 || longElapsed <= shortElapsed =
-      Left "calibration requires two positive, increasing engine timings"
-  | otherwise = Right (EngineCalibration (max 0 fixed) perPosition)
+deriveEngineCalibration :: [EngineCostSample] -> Either String EngineCalibration
+deriveEngineCalibration [] = Left "engine calibration has no observations"
+deriveEngineCalibration samples@(firstSample : _) = do
+  traverse_ validateEngineCostSample samples
+  unless (all ((== sampleContext firstSample) . sampleContext) samples) $
+    Left "engine calibration mixes execution contexts"
+  -- Callers repeat controlled requests. Generated counts can vary with the
+  -- sampler, so require distinct observed work without equating repeated
+  -- inputs with identical engine output lengths.
+  unless (length samples >= 4 && distinctCounts samplePromptPositions && distinctCounts sampleGenerationPositions) $
+    Left "engine calibration requires repeated requests with distinct work counts for both stages"
+  pure
+    EngineCalibration
+      { calibrationContext = sampleContext firstSample,
+        calibrationSetupNanoseconds = margin * maximum (map (toInteger . sampleSetupNanoseconds) samples),
+        calibrationPromptNanosecondsPerPosition = rate samplePromptNanoseconds samplePromptPositions,
+        calibrationGenerationNanosecondsPerPosition = rate sampleGenerationNanoseconds sampleGenerationPositions,
+        calibrationMaxPromptPositions = maximum (map samplePromptPositions samples),
+        calibrationMaxGenerationPositions = maximum (map sampleGenerationPositions samples)
+      }
   where
-    shortPositions = toInteger (samplePositions short)
-    longPositions = toInteger (samplePositions long)
-    shortElapsed = toInteger (sampleElapsedNanoseconds short)
-    longElapsed = toInteger (sampleElapsedNanoseconds long)
-    perPosition = (longElapsed - shortElapsed) % (longPositions - shortPositions)
-    fixed = fromInteger shortElapsed - fromInteger shortPositions * perPosition
+    margin = 2
+    rate time positions =
+      fromInteger margin * maximum [toInteger (time sample) % toInteger count | sample <- samples, let count = positions sample, count > 0]
+    distinctCounts positions = any ((/= positions firstSample) . positions) samples
 
--- The slow CPU baseline was 1.5 s per position, and the lowest measured
--- single-precision prefill improvement was 80x. Reserve 4x for the mixed
--- prefill and generation timing that the engine reports.
-engineCostPerPositionCeiling :: RuntimeMode -> Rational
-engineCostPerPositionCeiling runtimeMode =
-  case runtimeMode of
-    LinuxCpu -> cpuCeiling
-    AppleSilicon -> cpuCeiling
-    LinuxGpu -> cpuCeiling
+verifyEngineCalibration :: EngineCalibration -> EngineCostSample -> Either String ()
+verifyEngineCalibration calibration sample = do
+  validateEngineCostSample sample
+  unless (sampleContext sample == calibrationContext calibration) $
+    Left "engine execution context differs from the calibration"
+  unless
+    ( samplePromptPositions sample <= calibrationMaxPromptPositions calibration
+        && sampleGenerationPositions sample <= calibrationMaxGenerationPositions calibration
+    )
+    (Left "engine work exceeds the observed calibration range")
+  unless
+    ( toInteger (sampleSetupNanoseconds sample) <= calibrationSetupNanoseconds calibration
+        && withinRate samplePromptPositions samplePromptNanoseconds calibrationPromptNanosecondsPerPosition
+        && withinRate sampleGenerationPositions sampleGenerationNanoseconds calibrationGenerationNanosecondsPerPosition
+    )
+    (Left "engine stage duration exceeds the calibrated envelope")
   where
-    cpuCeiling = nativeCpuBaselineNanoseconds * calibrationTimingMargin
-    nativeCpuBaselineNanoseconds = 1500000000 % 80
-    calibrationTimingMargin = 4
+    withinRate positions time limit =
+      fromIntegral (time sample) <= fromIntegral (max shortStagePositionFloor (positions sample)) * limit calibration
+
+-- | A stage of only a few positions is dominated by its fixed cost, such as the
+-- first token over a full context, which a per-position rate does not describe.
+-- Such a stage is bounded as if it had this many positions.
+shortStagePositionFloor :: Word64
+shortStagePositionFloor = 8
+
+validateEngineCostSample :: EngineCostSample -> Either String ()
+validateEngineCostSample sample =
+  unless
+    ( samplePromptPositions sample > 0
+        && samplePromptNanoseconds sample > 0
+        && (sampleGenerationPositions sample == 0) == (sampleGenerationNanoseconds sample == 0)
+    )
+    (Left "invalid position count or duration in engine cost observation")
+
+-- | Phase 4 Sprint 4.53 — every request identity the engine registered more
+-- than once, with its registration count. The engine writes one
+-- @engineExecutionAccounted: request=<id> prompt=<id>@ line per execution.
+duplicateExecutionRegistrations :: Text.Text -> [(Text.Text, Int)]
+duplicateExecutionRegistrations logText =
+  [ (identity, count)
+  | (identity, count) <- Map.toList registrations,
+    count > 1
+  ]
+  where
+    registrations =
+      Map.fromListWith
+        (+)
+        [ (identity, 1 :: Int)
+        | line <- Text.lines logText,
+          Just rest <- [Text.stripPrefix "engineExecutionAccounted: request=" line],
+          let identity = Text.takeWhile (/= ' ') rest
+        ]
 
 data CheckOutcome = ExecutedPass | ExecutedFailure String | Skipped String | NotApplicable String
   deriving (Eq, Show, Generic)
@@ -443,6 +522,7 @@ withValidationDestination destination requestedScope action = do
     ioError (userError "validation configuration changed while retaining its input")
   outcomesRef <- newIORef []
   artifactsRef <- newIORef []
+  laneBudgetRef <- newIORef (Nothing :: Maybe Value)
   let reserveCheck check = do
         previous <- readIORef outcomesRef
         unless (check `elem` requiredChecks scope && check `notElem` map executionCheck previous) $
@@ -479,6 +559,10 @@ withValidationDestination destination requestedScope action = do
         runCheck Integration $ do
           result <- tryExecution (operation report)
           present <- doesFileExist report
+          let budgetReport = takeDirectory report </> "lane-budget.json"
+          budgetPresent <- doesFileExist budgetReport
+          when budgetPresent $
+            Lazy.readFile budgetReport >>= either (ioError . userError) (writeIORef laneBudgetRef . Just) . eitherDecode
           when present $ do
             entries <- either (ioError . userError) pure . eitherDecode =<< Lazy.readFile report
             unless (map executionCheck entries == map IntegrationCheck integrationGroups && all validExecutionOwner entries) $
@@ -501,6 +585,7 @@ withValidationDestination destination requestedScope action = do
         postConfigurationPaths <- configurationPaths paths scope
         postConfiguration <- mapM (\path -> (,) (takeFileName path) <$> fileDigest path) postConfigurationPaths
         artifacts <- readIORef artifactsRef
+        laneBudget <- readIORef laneBudgetRef
         artifactChecks <- mapM (artifactMatches receiptRoot) artifacts
         configurationChecks <- mapM (artifactMatches (receiptRoot </> "configuration")) configuration
         let stable = expected == postExpected && actual == postActual && retained == postRetained && binaryDigest == postBinary && configuration == postConfiguration && and artifactChecks && and configurationChecks
@@ -529,6 +614,7 @@ withValidationDestination destination requestedScope action = do
                           "configuration" .= configuration,
                           "requiredChecks" .= map (\check -> (check, checkOwner check)) (requiredChecks scope),
                           "outcomes" .= outcomes,
+                          "laneBudget" .= laneBudget,
                           "artifacts" .= artifacts,
                           "actionOutcome" .= actionOutcome,
                           "settled" .= settled,

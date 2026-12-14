@@ -466,7 +466,7 @@ keycloak:
   javaOptsHeap: "-XX:InitialRAMPercentage=10 -XX:MaxRAMPercentage=50"
   resources:
     requests:
-      cpu: 100m
+      cpu: 500m
       memory: 384Mi
     limits:
       memory: 768Mi
@@ -551,10 +551,13 @@ pulsar:
         size: 5Gi
   bookkeeper:
     metadata:
+      # The init script gives a JVM query 15 seconds to find existing metadata
+      # before trying to create it again; see cluster_bootstrap_runbook.md.
+      initTimeout: 300
       resources:
         requests:
           memory: 128Mi
-          cpu: 0.05
+          cpu: 0.5
         limits:
           memory: 256Mi
     replicaCount: 1
@@ -590,10 +593,11 @@ pulsar:
         storageClassName: infernix-manual
         size: 5Gi
   pulsar_metadata:
+    initTimeout: 300
     resources:
       requests:
         memory: 128Mi
-        cpu: 0.05
+        cpu: 0.5
       limits:
         memory: 256Mi
   broker:
@@ -605,7 +609,7 @@ pulsar:
     resources:
       requests:
         memory: 256Mi
-        cpu: 0.1
+        cpu: 0.5
       limits:
         # Pulsar 4.0.9 exceeds 1 GiB while restoring the retained single-broker
         # namespace/topic inventory even with its 256 MiB heap and 256 MiB direct

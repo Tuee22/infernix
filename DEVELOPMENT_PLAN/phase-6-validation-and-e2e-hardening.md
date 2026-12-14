@@ -1,6 +1,6 @@
 # Phase 6: Validation, E2E, and Hardening
 
-**Status**: Active — Sprint 6.56 is `Blocked`; Sprint 6.55 closed on `linux-gpu` plus native `linux-cpu` ([attestation](cohort-validation-waves.md#recorded-attestations)).
+**Status**: Done — Sprint 6.56 closed on `apple-silicon` plus native `linux-cpu`, and Sprint 6.55 closed on `linux-gpu` plus native `linux-cpu` ([attestation](cohort-validation-waves.md#recorded-attestations)).
 
 **Referenced by**: [README.md](README.md),
 [00-overview.md](00-overview.md), [system-components.md](system-components.md),
@@ -106,12 +106,12 @@ contracts, and generated-catalog logic, and put the validation doctrine in canon
 
 None. Wave R6 closed: `linux-gpu` full suite `run-9xWddG` and native-amd64 `linux-cpu` full suite `run-lxzVpV` both exited 0 against one frozen implementation, including the required real-output rows, Demucs/Torch/SoundFile provisioning on the CPU lane, and the NVIDIA validation stage on the GPU lane.
 
-## Sprint 6.56: Derive Inference Deadlines, Isolate Runs, and Budget the Lane [Blocked]
+## Sprint 6.56: Derive Inference Deadlines, Isolate Runs, and Budget the Lane [Done]
 
-**Status**: Blocked
-**Code-side closure**: Not started.
+**Status**: Done — the Phase 6 [attestation](cohort-validation-waves.md#recorded-attestations) records both full-suite passes.
+**Code-side closure**: Complete on native Apple Silicon. Durable-prompt deadlines come from the same run's calibration, engine and coordinator events are awaited by their boundary lines, expiry is classified, a harness-owned cluster's unanswered requests are listed and its broker state discarded on both slot acquisition and release, and the receipt carries the lane budget. The published-result wait keeps its bootstrap envelope, which covers cold artifact download. Aggregate lint and unit gates passed.
 **Cohort gate**: Wave R6 — selected `apple-silicon` plus native `linux-cpu`.
-**Blocked by**: Sprint 4.52 — its recorded engine calibration and engine boundary lines are the measurement the deadline kernel reads.
+**Blocked by**: nothing — Sprints 4.52 and 4.53 are closed; the harness uses the measured execution envelope and stays below the broker acknowledgement window.
 **Implementation targets**: `src/Infernix/Validation.hs`, `src/Infernix/Cluster/Internal.hs`, `test/integration/Spec.hs`, `test/unit/Spec.hs`
 **Docs to update**: `documents/engineering/testing.md`, `documents/development/testing_strategy.md`, `documents/operations/cluster_bootstrap_runbook.md`
 
@@ -128,9 +128,9 @@ not reported against any declared budget, so the cost of the cluster lifecycle (
 
 ### Deliverables
 
-- A deadline kernel. A client wait on an inference is the engine's calibrated fixed cost plus the
-  calibrated cost per position times the request's positions (verified prefix plus generation
-  bound), times a stated margin, capped strictly below the acknowledgement window. The calibration is
+- A deadline kernel. A client wait on an inference uses the engine's calibrated setup, prompt
+  processing, and generation allowances for the verified prefix and generation bound, with a
+  stated margin and a cap strictly below the acknowledgement window. The calibration is
   the record the engine-calibration group produced in the same run; an absent calibration fails
   closed and never falls back to a constant. The margin and cap are named constants beside the kernel.
 - Evidence waits. A typed wait observes an engine boundary line — request registration, verified
@@ -164,8 +164,7 @@ not reported against any declared budget, so the cost of the cluster lifecycle (
 
 ### Remaining Work
 
-All deliverables. Then the cohort gate only: Wave R6's selected `apple-silicon` plus native
-`linux-cpu` full-suite results, shared with the other open waves as Section Q allows.
+None.
 
 ## Documentation Requirements
 

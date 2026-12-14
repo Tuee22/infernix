@@ -10,6 +10,7 @@ module Infernix.Runtime.Worker
     cgroupObservationWorkerFailure,
     ensureContainedCacheDirectories,
     ensureNativeRunnerContractCacheReady,
+    llamaCompletionText,
     llamaExecutionCost,
     loadWorkerModelCacheConfig,
     nativeModelCacheRelativeKeys,
@@ -30,7 +31,7 @@ import Control.Concurrent (threadDelay)
 import Control.Exception (SomeAsyncException, SomeException, displayException, fromException, throwIO, try)
 import Control.Monad (filterM, forM_, unless, when)
 import Crypto.Hash.SHA256 qualified as SHA256
-import Data.Aeson (encode, object, (.=))
+import Data.Aeson (Value, encode, object, (.=))
 import Data.Bifunctor (first)
 import Data.Bits ((.|.))
 import Data.ByteString qualified as ByteString
@@ -49,6 +50,9 @@ import Data.Text qualified as Text
 import Data.Text.Encoding qualified as TextEncoding
 import Data.Time (defaultTimeLocale, formatTime, getCurrentTime)
 import Data.Word (Word64)
+import GHC.Clock (getMonotonicTimeNSec)
+import Infernix.Cluster.Command qualified as Command
+import Infernix.Cluster.Invoke qualified as Invoke
 import Infernix.Cluster.LifecycleLock (withKernelFileLock)
 import Infernix.Cluster.Subprocess qualified as Subprocess
 import Infernix.ClusterConfig qualified as Cluster
@@ -102,6 +106,8 @@ import Infernix.Runtime.CappedEngine
 import Infernix.Runtime.CappedEngine.Ceiling qualified as Ceiling
 import Infernix.Runtime.Enforcer.Internal
   ( CgroupObservationFailure (CgroupInsufficientHeadroom),
+    observeLinuxCpuContext,
+    parseDarwinCpuExecution,
     renderCgroupObservationFailure,
   )
 import Infernix.Runtime.KVCache qualified as KVCache
@@ -120,6 +126,7 @@ import System.Exit (ExitCode (ExitFailure, ExitSuccess))
 import System.FilePath (isRelative, makeRelative, splitDirectories, takeDirectory, takeExtension, (</>))
 import System.IO (Handle, IOMode (ReadMode), hClose, hFlush, hIsClosed, stdout, withBinaryFile)
 import System.IO.Error (catchIOError, isAlreadyExistsError, isDoesNotExistError)
+import System.Info (arch, os)
 import System.Posix.Files (fileSize, getSymbolicLinkStatus, isDirectory, isRegularFile, ownerReadMode, ownerWriteMode)
 import System.Posix.IO (OpenFileFlags (cloexec, creat, exclusive, nofollow), OpenMode (WriteOnly), closeFd, defaultFileFlags, fdToHandle, openFd)
 import System.Posix.Process (getProcessID)
@@ -404,15 +411,31 @@ runPythonWorker requestIdentity readAuthority paths maybeModelCacheConfig execut
   | usesCpuWorkerExecution model && isNothing (executionCpuParameters (modelExecutionShape model)) =
       pure (workerFailed (cpuConformanceFailure model "no CPU execution profile was admitted"))
   | otherwise = do
+      started <- getMonotonicTimeNSec
       let workerRequest = encodeMessage (buildWorkerRequest paths maybeModelCacheConfig executableModel request cacheObservation maybeVerifiedPrefix)
       workerResult <- runWorkerInvocation readAuthority paths executableModel model workerRequest
       case workerResultToOutput executableModel workerResult of
         Left failure -> pure (Left failure)
         Right (output, cost) -> do
-          forM_ cost (reportEngineCost requestIdentity model)
+          finished <- getMonotonicTimeNSec
+          forM_ (cost >>= completeWorkerCost (finished - started)) (reportEngineCost paths requestIdentity executableModel)
           pure (Right output)
   where
     model = executableModelDescriptor executableModel
+
+-- Include process startup and response transfer in the same residual measured
+-- for a native worker. The adapter's interval must fit inside our interval.
+completeWorkerCost :: Word64 -> ProtoInference.WorkerExecutionCost -> Maybe ProtoInference.WorkerExecutionCost
+completeWorkerCost elapsed cost = do
+  let inner = view (field @"elapsedNanoseconds") cost
+  if inner <= elapsed
+    then
+      let addOverhead stages =
+            set (field @"setupNanoseconds") (view (field @"setupNanoseconds") stages + (elapsed - inner)) stages
+       in Just $
+            set (field @"elapsedNanoseconds") elapsed $
+              set (field @"maybe'stages") (addOverhead <$> view (field @"maybe'stages") cost) cost
+    else Nothing
 
 workerResultToOutput ::
   ExecutableModel ->
@@ -434,6 +457,9 @@ decodedWorkerOutput executableModel encodedResponse = do
     Just measured
       | view (field @"positions") measured == 0 || view (field @"elapsedNanoseconds") measured == 0 ->
           Left ErrorResponse {errorCode = "worker_cost_invalid", message = "the adapter reported a nonpositive position count or elapsed time"}
+      | Just stages <- view (field @"maybe'stages") measured,
+        not (validExecutionStages measured stages) ->
+          Left ErrorResponse {errorCode = "worker_cost_invalid", message = "the adapter reported inconsistent execution stages"}
     _ -> Right (output, cost)
   where
     model = executableModelDescriptor executableModel
@@ -447,20 +473,84 @@ cpuConformanceFailure model reason =
       message = "inference for " <> modelId model <> ": " <> reason
     }
 
-reportEngineCost :: Text -> ModelDescriptor -> ProtoInference.WorkerExecutionCost -> IO ()
-reportEngineCost requestIdentity model cost = do
+validExecutionStages :: ProtoInference.WorkerExecutionCost -> ProtoInference.WorkerExecutionStages -> Bool
+validExecutionStages cost stages =
+  let prompt = view (field @"promptPositions") stages
+      decode = view (field @"generationPositions") stages
+      promptTime = view (field @"promptNanoseconds") stages
+      decodeTime = view (field @"generationNanoseconds") stages
+   in prompt > 0
+        && promptTime > 0
+        && (decode == 0) == (decodeTime == 0)
+        && toInteger prompt + toInteger decode == toInteger (view (field @"positions") cost)
+        && sum (map toInteger [view (field @"setupNanoseconds") stages, promptTime, decodeTime])
+          == toInteger (view (field @"elapsedNanoseconds") cost)
+
+reportEngineCost :: Paths -> Text -> ExecutableModel -> ProtoInference.WorkerExecutionCost -> IO ()
+reportEngineCost paths requestIdentity executableModel cost = do
+  hardware <- executionHardware
+  device <-
+    if runtimeLane model == KindLinuxGpuGpu
+      then either (const Nothing) (Just . Text.strip . Text.pack) <$> Invoke.tryClusterCommand paths Command.hostNvidiaSmiProbe
+      else pure Nothing
   LazyChar8.putStrLn
     ( "engineExecutionCost: "
         <> encode
           ( object
               [ "request" .= requestIdentity,
                 "model" .= modelId model,
+                "context" .= (context device <$> hardware),
                 "positions" .= view (field @"positions") cost,
-                "elapsedNanoseconds" .= view (field @"elapsedNanoseconds") cost
+                "elapsedNanoseconds" .= view (field @"elapsedNanoseconds") cost,
+                "stages" .= (executionStagesJson <$> view (field @"maybe'stages") cost)
               ]
           )
     )
   hFlush stdout
+  where
+    model = executableModelDescriptor executableModel
+    shape = modelExecutionShape model
+    context device (cpuModel, quota, threads) =
+      object
+        [ "lane" .= runtimeLaneId (runtimeLane model),
+          "engine" .= engineBindingAdapterId (executableModelEngine executableModel),
+          "model" .= modelId model,
+          "platform" .= (os <> "/" <> arch),
+          "cpuModel" .= cpuModel,
+          "cpuQuota" .= quota,
+          "availableCpuThreads" .= threads,
+          "device" .= device,
+          "precision" .= (show . cpuWeightPrecision <$> executionCpuParameters shape),
+          "threads" .= (cpuIntraOpThreads <$> executionCpuParameters shape),
+          "nativeThreads" .= executionNativeThreads shape,
+          "contextLength" .= executionContextLength shape,
+          "generationBound" .= executionGenerationBound shape,
+          "cache" .= ("fresh-engine-process, staged-weights, filesystem-cache-uncontrolled" :: Text)
+        ]
+    executionHardware :: IO (Maybe ([Text], String, Int))
+    executionHardware
+      | os == "linux" = do
+          observed <- observeLinuxCpuContext
+          pure $ case observed of
+            Right (cpu, quota, hardware@(_ : _)) -> Just (hardware, show quota, observedCpuThreads cpu)
+            _ -> Nothing
+      | os == "darwin" = do
+          cpuModel <- Invoke.tryClusterCommand paths Command.hostAppleCpuModel
+          capacity <- Invoke.tryClusterCommand paths Command.hostAppleCpuProbe
+          pure $ do
+            name <- either (const Nothing) (Just . Text.strip . Text.pack) cpuModel
+            observed <- either (const Nothing) (either (const Nothing) Just . parseDarwinCpuExecution . Text.pack) capacity
+            if Text.null name then Nothing else Just ([name], "host performance cores", observedCpuThreads observed)
+      | otherwise = pure Nothing
+    executionStagesJson :: ProtoInference.WorkerExecutionStages -> Value
+    executionStagesJson stages =
+      object
+        [ "setupNanoseconds" .= view (field @"setupNanoseconds") stages,
+          "promptPositions" .= view (field @"promptPositions") stages,
+          "promptNanoseconds" .= view (field @"promptNanoseconds") stages,
+          "generationPositions" .= view (field @"generationPositions") stages,
+          "generationNanoseconds" .= view (field @"generationNanoseconds") stages
+        ]
 
 -- | Phase 4 Sprint 4.42 — compare the engine's read-back against the quantity
 -- its plan installed.
@@ -566,6 +656,7 @@ runNativeWorker ::
   Maybe Prefix.VerifiedConversationPrefix ->
   IO (Either WorkerFailure Text)
 runNativeWorker requestIdentity paths maybeModelCacheConfig executableModel request _cacheObservation _maybeVerifiedPrefix = do
+  started <- getMonotonicTimeNSec
   preparation <- prepareNativeArtifactInvocation
   case preparation of
     Left preparationError -> pure (workerFailed preparationError)
@@ -683,8 +774,9 @@ runNativeWorker requestIdentity paths maybeModelCacheConfig executableModel requ
                 nativeRunnerResult model engineBinding request preparedCacheConfig exitCode stdoutOutput stderrOutput
               case result of
                 Right _
-                  | engineBindingAdapterId engineBinding == "llama-cpp-cli" ->
-                      forM_ (llamaExecutionCost stderrOutput) (reportEngineCost requestIdentity model)
+                  | engineBindingAdapterId engineBinding == "llama-cpp-cli" -> do
+                      finished <- getMonotonicTimeNSec
+                      forM_ (llamaExecutionCost (finished - started) stderrOutput) (reportEngineCost paths requestIdentity executableModel)
                 _ -> pure ()
               pure (first WorkerError result)
   where
@@ -1257,46 +1349,74 @@ nativeRunnerOutputDir model maybeModelCacheConfig =
           pure (Just outputDir)
     _ -> pure Nothing
 
--- The completion executable reports the sum of prompt and generation
--- positions through common_perf_print. Older runners use the same line from
--- llama_perf_context_print. Require one complete observation.
-llamaExecutionCost :: String -> Maybe ProtoInference.WorkerExecutionCost
-llamaExecutionCost stderrOutput =
-  case mapMaybe parse (lines stderrOutput) of
-    [cost] -> Just cost
-    _ -> Nothing
+-- Correlate one upstream timing block with the complete monotonic worker
+-- interval. The engine's total can start after the model has loaded.
+llamaExecutionCost :: Word64 -> String -> Maybe ProtoInference.WorkerExecutionCost
+llamaExecutionCost elapsed stderrOutput = do
+  (totalSource, totalTime, totalPositions) <- timing ["total", "time"] "tokens"
+  (promptSource, promptTime, promptPositions) <- timing ["prompt", "eval", "time"] "tokens"
+  (decodeSource, decodeTime, reportedDecodePositions) <- timing ["eval", "time"] "runs"
+  -- llama_perf_context clamps an empty counter to one for the displayed
+  -- rate. A request that stops on its first output has no decoded position.
+  let emptyDecode = decodeTime == 0 && reportedDecodePositions == 1
+      decodePositions = if emptyDecode then 0 else reportedDecodePositions
+      reportedPositions = toInteger promptPositions + toInteger reportedDecodePositions
+      stageTime = toInteger promptTime + toInteger decodeTime
+  if totalSource == promptSource
+    && totalSource == decodeSource
+    && toInteger totalPositions == reportedPositions
+    && stageTime <= toInteger totalTime
+    && totalTime <= elapsed
+    then do
+      let stages =
+            set (field @"setupNanoseconds") (elapsed - fromInteger stageTime) $
+              set (field @"promptPositions") promptPositions $
+                set (field @"promptNanoseconds") promptTime $
+                  set (field @"generationPositions") decodePositions $
+                    set (field @"generationNanoseconds") decodeTime defMessage
+          cost =
+            set (field @"positions") (promptPositions + decodePositions) $
+              set (field @"elapsedNanoseconds") elapsed $
+                set (field @"stages") stages defMessage
+      if validExecutionStages cost stages then Just cost else Nothing
+    else Nothing
   where
-    parse line =
+    records = map logEntry (lines stderrOutput)
+    timing label unit =
+      case mapMaybe (parseTiming label unit) records of
+        [sample] -> Just sample
+        _ -> Nothing
+    logEntry line =
       case words line of
         timestamp : "I" : entry
           | [minutes, seconds, milliseconds, microseconds] <- Text.splitOn "." (Text.pack timestamp),
             all (Text.all isDigit) [minutes, seconds, milliseconds, microseconds],
             not (Text.null minutes),
             map Text.length [seconds, milliseconds, microseconds] == [2, 3, 3] ->
-              parseTiming entry
-        "I" : entry -> parseTiming entry
-        entry -> parseTiming entry
-    parseTiming [source, "total", "time", "=", duration, "ms", "/", positions, "tokens"]
+              entry
+        "I" : entry -> entry
+        entry -> entry
+    parseTiming :: [String] -> String -> [String] -> Maybe (String, Word64, Word64)
+    parseTiming label unit (source : entry)
       | source `elem` ["common_perf_print:", "llama_perf_context_print:"],
+        (name, "=" : duration : "ms" : "/" : positions : countUnit : _) <- break (== "=") entry,
+        name == label,
+        countUnit == unit,
         Just milliseconds <- readMaybe duration :: Maybe Double,
-        milliseconds > 0,
+        milliseconds >= 0,
         milliseconds < fromIntegral (maxBound :: Word64) / 1000000,
         Just count <- readMaybe positions :: Maybe Integer,
-        let nanoseconds = round (milliseconds * 1000000),
-        validWord64 count,
-        validWord64 nanoseconds =
-          Just $
-            set (field @"positions") (fromInteger count) $
-              set (field @"elapsedNanoseconds") (fromInteger nanoseconds) defMessage
-    parseTiming _ = Nothing
-    validWord64 value = value > 0 && value <= toInteger (maxBound :: Word64)
+        count >= 0,
+        count <= toInteger (maxBound :: Word64) =
+          Just (source, round (milliseconds * 1000000), fromInteger count)
+    parseTiming _ _ _ = Nothing
 
 nativeRunnerResult :: ModelDescriptor -> EngineBinding -> InferenceRequest -> Maybe WorkerModelCacheConfig -> ExitCode -> String -> String -> IO (Either ErrorResponse Text)
 nativeRunnerResult model engineBinding request maybeModelCacheConfig exitCode stdoutOutput stderrOutput =
   case exitCode of
     ExitSuccess ->
-      case trimWhitespace stdoutOutput of
-        Just trimmed -> nativeRunnerSuccessOutput model request maybeModelCacheConfig (Text.pack trimmed)
+      case outputText of
+        Just trimmed -> nativeRunnerSuccessOutput model request maybeModelCacheConfig trimmed
         Nothing ->
           pure
             ( Left
@@ -1332,6 +1452,18 @@ nativeRunnerResult model engineBinding request maybeModelCacheConfig exitCode st
                     <> Text.pack (capturedStreamSuffix "stdout" stdoutOutput)
               }
         )
+  where
+    outputText
+      | engineBindingAdapterId engineBinding == "llama-cpp-cli" = llamaCompletionText (Text.pack stdoutOutput)
+      | otherwise = Text.pack <$> trimWhitespace stdoutOutput
+
+-- llama-completion writes its end-of-generation notice to stdout, including
+-- when the first generated token is end-of-text.
+llamaCompletionText :: Text -> Maybe Text
+llamaCompletionText output =
+  let trimmed = Text.strip output
+      completion = Text.stripEnd (fromMaybe trimmed (Text.stripSuffix "[end of text]" trimmed))
+   in if Text.null completion then Nothing else Just completion
 
 nativeArtifactOutputPrefix :: Text
 nativeArtifactOutputPrefix = "infernix-native-artifact-file:"

@@ -97,17 +97,24 @@ boundary; a historical attestation is not independent proof of execution. The de
 A validator proves a property, and it proves that property as cheaply as the real platform allows.
 Time is evidence about the engine and never a substitute for a property.
 
-- **Liveness and speed are separate checks.** A correctness assertion fails when the property is
-  false or when the engine demonstrably makes no progress. An engine that is progressing but slower
-  than a stated ceiling fails a distinct named speed check that reports the measured cost beside the
-  ceiling. A single fixed timeout never plays both roles, because it then reports a slow engine as a
-  stalled one.
-- **A deadline is derived from a measurement, and bounds work, not wall time.** Every client wait on
-  an inference is the engine's fixed per-request cost plus its measured per-position cost times the
-  positions the request carries (verified prefix plus generation bound), times a stated margin, and
-  is capped strictly below the broker acknowledgement window. The per-position cost is observed on the
-  engine under test in the same run, never authored beside the test. A constant sized for one request
-  shape does not gate another.
+- **Correctness checks the execution contract directly.** Required inference produces real output.
+  CPU adapters acknowledge the applied precision and thread bound, and admission accounts for the
+  resident bytes at that precision. Controlled negative cases catch a wrong precision, excess
+  parallelism, understated memory, and fabricated output.
+- **Performance evidence has a reference context.** Record repeated observations for a controlled
+  workload with hardware, execution context, delivered quota, engine and model identity, precision,
+  thread bound, and cache state. Measure setup, prompt processing, and generation separately,
+  recording actual prompt and generated positions. Compare like observations against an equivalent
+  baseline. An explicit performance gate names its workload, reference context, and tolerance.
+  Without that contract, report the measurements as diagnostic evidence.
+- **Deadline calibration bounds the work admitted on the measured context.** Derive a conservative
+  fixed allowance and separate prompt and generation allowances from repeated engine observations.
+  State the covered request shapes and margin, and check the envelope against independent real
+  samples, including the largest supported shape. Sampling supports an estimate within the measured
+  context. A runtime execution deadline is what enforces the bound. A harness wait uses the same-run
+  estimate for the request shape and stays below the broker acknowledgement window. Missing or
+  invalid evidence is a named calibration failure. A progressing request that exceeds its derived
+  wait reports a bound overrun, while a stalled request reports the last evidence of progress.
 - **A wait names the earliest observable event that proves the property.** The engine's
   request-registration, verified-prefix, process-start, and cancellation-outcome boundary events are
   observable within seconds of the engine reaching the request. A property that those events
@@ -276,9 +283,9 @@ Time is evidence about the engine and never a substitute for a property.
   quietly switching to another mode
 - an owner-scoped closure reads only the inventory entries owned by its phase or an earlier one,
   reports later-owned entries separately, and fails when an entry it names is absent or skipped
-- every inference wait derives from the engine's measured per-position cost and stays below the
-  acknowledgement window; the named engine-speed check fails with the measured cost and the ceiling
-  when the engine is slower than its lane allows
+- CPU execution conformance, matched-workload performance evidence, and deadline calibration have
+  distinct outcomes. Missing or mismatched evidence cannot support a comparison or mint a deadline.
+  Every inference wait stays below the broker acknowledgement window.
 - a run that begins with an unanswered request from an earlier run is refused or reset, and the
   report names which
 - the supported Node-based web validation paths stay warning-free by avoiding legacy

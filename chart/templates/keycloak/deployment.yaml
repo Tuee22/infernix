@@ -92,10 +92,19 @@ spec:
             periodSeconds: 10
             timeoutSeconds: 5
             failureThreshold: 30
+          # Keycloak's first start imports the realm and migrates the database; on
+          # a busy node that outlasts any fixed liveness delay and the kubelet
+          # would restart it forever. Liveness begins only once startup succeeds.
+          startupProbe:
+            tcpSocket:
+              port: 8080
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 90
           livenessProbe:
             tcpSocket:
               port: 8080
-            initialDelaySeconds: 60
+            initialDelaySeconds: 0
             periodSeconds: 30
             timeoutSeconds: 5
             failureThreshold: 6

@@ -1,16 +1,50 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from time import monotonic_ns
 from typing import Any, cast
 
 from adapters.common import (
     AdapterContext,
     ConversationTurn,
+    TextExecutionStages,
     TextResult,
     run_context_adapter,
     run_setup_from_argv,
 )
 from adapters.model_cache import get_model_path
+
+
+class GenerationTiming:
+    """Observe ready tokens yielded by Transformers' synchronous streamer."""
+
+    def __init__(self) -> None:
+        self.started = monotonic_ns()
+        self.tokens = 0
+        self.first_token = 0
+        self.last_token = 0
+
+    def put(self, value: Any) -> None:
+        # The initial put is the input tensor. The single-row greedy path
+        # subsequently puts each generated token after transferring it to CPU.
+        if self.tokens > 0:
+            self.last_token = monotonic_ns()
+            if self.tokens == 1:
+                self.first_token = self.last_token
+        self.tokens += 1
+
+    def end(self) -> None:
+        pass
+
+    def stages(self, prompt: int, generated: int) -> TextExecutionStages:
+        if generated <= 0 or self.tokens != generated + 1:
+            raise RuntimeError("Transformers omitted token timing evidence")
+        return TextExecutionStages(
+            prompt,
+            self.first_token - self.started,
+            generated - 1,
+            self.last_token - self.first_token,
+        )
 
 
 def transform(context: AdapterContext) -> TextResult:
@@ -57,19 +91,27 @@ def transform(context: AdapterContext) -> TextResult:
     # verified prefix is replayed in full rather than a reuse being claimed.
     inputs = _tokenize_prompt(tokenizer, context.prompt_turns())
     inputs = {key: value.to(device) for key, value in inputs.items()}
+    prompt_length = int(inputs["input_ids"].shape[1])
+    if prompt_length + context.generation_bound > context.context_length:
+        raise RuntimeError("Transformers prompt exceeds the admitted context length")
     with torch.no_grad():
+        timing = GenerationTiming()
         generated = model.generate(
             **inputs,
             max_new_tokens=context.generation_bound,
             do_sample=False,
             pad_token_id=tokenizer.eos_token_id,
+            streamer=timing,
         )
-    prompt_length = inputs["input_ids"].shape[1]
+    generated_length = int(generated.shape[1]) - prompt_length
     continuation: str = tokenizer.decode(
         generated[0][prompt_length:], skip_special_tokens=True
     )
     return TextResult(
-        continuation, positions=int(generated.shape[1]) - 1, weight_dtype=model.dtype
+        continuation,
+        positions=prompt_length + generated_length - 1,
+        weight_dtype=model.dtype,
+        stages=timing.stages(prompt_length, generated_length),
     )
 
 

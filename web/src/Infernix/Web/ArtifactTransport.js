@@ -111,9 +111,26 @@ function markRenderFailed(mount, message) {
   mount.dataset.previewStatus = "error";
 }
 
-async function renderMidiInto(mount, token, bytesUrl) {
+// The artifact list is redrawn while a preview plays, and a redraw replaces the
+// preview element. What pressing Play did is therefore kept on the retained
+// preview state rather than on the element: every element drawn for the object
+// is brought up to date, and an element drawn after Play was pressed starts from
+// the recorded outcome instead of from nothing.
+function publishMidiPlayback(playback) {
+  playback.mounts = playback.mounts.filter((mount) => mount.isConnected);
+  for (const mount of playback.mounts) {
+    mount.dataset.previewPlaybackOutcome = playback.outcome;
+    mount.dataset.previewPlaybackScheduledNotes = String(playback.scheduled);
+  }
+}
+
+async function renderMidiInto(mount, token, bytesUrl, playback) {
   if (!renderGuard(mount)) {
     return;
+  }
+  playback.mounts.push(mount);
+  if (playback.outcome !== null) {
+    publishMidiPlayback(playback);
   }
   try {
     mount.textContent = "";
@@ -164,6 +181,7 @@ async function renderMidiInto(mount, token, bytesUrl) {
           throw new Error(`audio context did not start: ${audioContext.state}`);
         }
         let scheduled = 0;
+        let lastOscillator = null;
         for (const note of notes) {
           const oscillator = audioContext.createOscillator();
           const gain = audioContext.createGain();
@@ -176,11 +194,29 @@ async function renderMidiInto(mount, token, bytesUrl) {
           oscillator.start(startAt);
           oscillator.stop(startAt + Math.max(note.duration, 0.05));
           scheduled += 1;
+          if (lastOscillator === null || startAt + note.duration >= lastOscillator.endsAt) {
+            lastOscillator = { node: oscillator, endsAt: startAt + Math.max(note.duration, 0.05) };
+          }
         }
+        // The outcome is retained on the preview itself, so what pressing Play
+        // did stays observable after the notes have sounded: how many of the
+        // decoded notes were scheduled, and that the last one has ended.
+        playback.scheduled = scheduled;
+        playback.outcome = scheduled > 0 ? "playing" : "empty";
+        publishMidiPlayback(playback);
         play.dataset.playbackScheduledNotes = String(scheduled);
         play.dataset.playbackStatus = scheduled > 0 ? "playing" : "empty";
+        if (lastOscillator !== null) {
+          lastOscillator.node.addEventListener("ended", () => {
+            playback.outcome = "finished";
+            publishMidiPlayback(playback);
+            play.dataset.playbackStatus = "finished";
+          });
+        }
       })().catch((error) => {
         play.dataset.playbackStatus = "error";
+        playback.outcome = "error";
+        publishMidiPlayback(playback);
         play.dataset.playbackError = String(error && error.message ? error.message : error);
       });
     });
@@ -358,7 +394,8 @@ async function applyPreviewState(scope, objectKey, state) {
         continue;
       }
       if (state.renderer === "midi") {
-        await renderMidiInto(mount, accessToken(), state.bytesUrl);
+        state.playback = state.playback || { outcome: null, scheduled: 0, mounts: [] };
+        await renderMidiInto(mount, accessToken(), state.bytesUrl, state.playback);
       } else if (state.renderer === "musicxml") {
         await renderMusicXmlInto(mount, accessToken(), state.bytesUrl);
       } else {

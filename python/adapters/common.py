@@ -180,10 +180,19 @@ def _decode_cpu_execution(request: inference_pb2.WorkerRequest) -> CpuExecution 
 
 
 @dataclass(frozen=True)
+class TextExecutionStages:
+    prompt_positions: int
+    prompt_nanoseconds: int
+    generation_positions: int
+    generation_nanoseconds: int
+
+
+@dataclass(frozen=True)
 class TextResult:
     text: str
     positions: int
     weight_dtype: Any = None
+    stages: TextExecutionStages | None = None
 
 
 @dataclass(frozen=True)
@@ -400,6 +409,19 @@ def run_context_adapter(transform: Callable[[AdapterContext], str | TextResult])
                 )
             response.execution_cost.positions = result.positions
             response.execution_cost.elapsed_nanoseconds = elapsed
+            if result.stages is not None:
+                stages = result.stages
+                response.execution_cost.stages.CopyFrom(
+                    inference_pb2.WorkerExecutionStages(
+                        setup_nanoseconds=elapsed
+                        - stages.prompt_nanoseconds
+                        - stages.generation_nanoseconds,
+                        prompt_positions=stages.prompt_positions,
+                        prompt_nanoseconds=stages.prompt_nanoseconds,
+                        generation_positions=stages.generation_positions,
+                        generation_nanoseconds=stages.generation_nanoseconds,
+                    )
+                )
         if context.cpu_execution is not None:
             if not isinstance(result, TextResult):
                 raise RuntimeError("CPU text adapter omitted its observed weight dtype")

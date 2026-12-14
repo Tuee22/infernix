@@ -48,6 +48,8 @@ module Infernix.ExecutionPlan
     compiledPlanRuntimeMode,
     compiledPlanWebappDaemon,
     compiledRuntimePlanPlacements,
+    poolAckWindowMillis,
+    modelExecutionDeadlineMillis,
     engineRouteMaxInflightPerMember,
     engineRouteMemberId,
     engineRoutePoolId,
@@ -112,6 +114,7 @@ import Infernix.ExecutionPlan.Internal
     UnavailableModel (..),
     enforcerBudgetMib,
   )
+import Infernix.ExecutionPlan.Window qualified as Window
 import Infernix.Types
   ( ConsumerSubscriptionType (ConsumerShared),
     DaemonConfig (..),
@@ -1017,6 +1020,32 @@ lookupCompiledPlacement modelIdValue = Map.lookup modelIdValue . compiledPlaceme
 
 compiledRuntimePlanPlacements :: CompiledRuntimePlan -> [CompiledPlacement]
 compiledRuntimePlanPlacements = Map.elems . compiledPlacements
+
+-- | Phase 4 Sprint 4.53 — the acknowledgement window for the engine pool that
+-- consumes one request topic: derived from the models the plan admitted on that
+-- topic, never a literal. A pool with no admitted model keeps the floor.
+poolAckWindowMillis :: RuntimeMode -> CompiledRuntimePlan -> Text -> Either String Int
+poolAckWindowMillis runtimeMode plan topic =
+  case Window.deriveAckWindowMillis runtimeMode poolModels of
+    Left refusal -> Left (show refusal)
+    Right window -> Right (fromInteger window)
+  where
+    poolModels =
+      [ placementDescriptor placement
+      | placement <- compiledRuntimePlanPlacements plan,
+        any ((== topic) . engineRouteTopic) (NonEmpty.toList (placementRoutes placement))
+      ]
+
+-- | The execution deadline for one model: its own admitted bound. An execution
+-- that overruns it settles as a typed failure rather than outliving the window.
+modelExecutionDeadlineMillis :: RuntimeMode -> CompiledRuntimePlan -> Text -> Either String Integer
+modelExecutionDeadlineMillis runtimeMode plan modelIdValue =
+  case [placementDescriptor placement | placement <- compiledRuntimePlanPlacements plan, modelId (placementDescriptor placement) == modelIdValue] of
+    [] -> Left ("no admitted model " <> Text.unpack modelIdValue)
+    model : _ ->
+      case Window.allowanceFor runtimeMode model of
+        Nothing -> Left ("missing execution envelope for " <> Text.unpack modelIdValue)
+        Just allowance -> either (Left . show) Right (Window.executionBoundMillis allowance (modelExecutionShape model))
 
 -- | How the machine that will execute this model is expected to admit it, from
 -- the budget this plan declares.

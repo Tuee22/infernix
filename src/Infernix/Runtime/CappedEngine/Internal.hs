@@ -3012,6 +3012,7 @@ parseResidentSample contents =
         Nothing -> Left "invalid RssAnon quantity"
     []
       | processHasTerminalStatus contents -> Right ResidentTerminal
+      | processReleasedAddressSpace contents -> Right ResidentTerminal
       | otherwise -> Right ResidentMissing
     _ -> Left "duplicate RssAnon"
 
@@ -3035,6 +3036,21 @@ processHasTerminalStatus contents =
        ] of
     [processState] -> processState == 'Z' || processState == 'X'
     _ -> False
+
+-- | A task that has released its address space reports no @Vm*@ or @Rss*@
+-- lines at all, while it finishes closing files and flushing task work before
+-- it becomes a zombie. On a loaded node that interval outlasts the bounded
+-- recheck. Such a task holds no resident memory the ceiling could charge, so
+-- it contributes zero. A block that still reports an address space but lacks
+-- @RssAnon@, and a block with no state line at all, remain failures.
+processReleasedAddressSpace :: ByteString -> Bool
+processReleasedAddressSpace contents =
+  hasLine "State:" && not (hasLine "VmSize:") && not (hasLine "VmRSS:")
+  where
+    hasLine label =
+      any
+        ((== Just label) . Maybe.listToMaybe . words . ByteString8.unpack)
+        (ByteString8.lines contents)
 
 processStateIsTerminal :: Char -> Bool
 processStateIsTerminal processState =

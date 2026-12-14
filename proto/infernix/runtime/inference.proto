@@ -196,6 +196,17 @@ message WorkerCpuExecution {
 message WorkerExecutionCost {
   uint64 positions = 1;
   uint64 elapsed_nanoseconds = 2;
+  WorkerExecutionStages stages = 3;
+}
+
+// The first generated token belongs to prompt processing. Generation positions
+// count the additional decode steps; a one-token response has zero such steps.
+message WorkerExecutionStages {
+  uint64 setup_nanoseconds = 1;
+  uint64 prompt_positions = 2;
+  uint64 prompt_nanoseconds = 3;
+  uint64 generation_positions = 4;
+  uint64 generation_nanoseconds = 5;
 }
 
 message WorkerResponse {

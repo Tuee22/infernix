@@ -30,7 +30,9 @@ module Infernix.Conversation.Prefix
     PrefixVerificationFailure (..),
     VerifiedConversationPrefix,
     prefixVerificationFailureText,
+    conversationTurnsFor,
     reconstructVerifiedPrefix,
+    replayedTurns,
     verifiedPrefixBytes,
     verifiedPrefixContext,
     verifiedPrefixHash,
@@ -39,6 +41,8 @@ module Infernix.Conversation.Prefix
 where
 
 import Data.ByteString qualified as ByteString
+import Data.Set (Set)
+import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Text.Encoding qualified as TextEncoding
@@ -46,9 +50,11 @@ import Infernix.Conversation.Hash (PrefixHash (..))
 import Infernix.Conversation.Reducer qualified as Reducer
 import Infernix.Web.Contracts
   ( ContextId (..),
+    ConversationCancelPayload (..),
     ConversationEvent (..),
     ConversationInferenceResultPayload (..),
     ConversationMessage (..),
+    MessageId,
     UserPromptPayload (..),
   )
 
@@ -140,7 +146,7 @@ reconstructVerifiedPrefix contextIdValue offset statedHash retained
     projected = foldr (:) [] (Reducer.reducerMessages (Reducer.foldEvents contextIdValue retained))
     prefixMessages = take (offset + 1) projected
     recomputed = Reducer.reducerPrefixHash (Reducer.foldEvents contextIdValue prefixMessages)
-    turns = concatMap conversationTurnsFor prefixMessages
+    turns = replayedTurns prefixMessages
 
 promptAt :: Int -> [ConversationMessage] -> Bool
 promptAt offset messages =
@@ -153,6 +159,43 @@ isPromptEvent event =
   case event of
     ConversationUserPromptEvent _ -> True
     _ -> False
+
+-- | The turns an engine replays for a retained prefix: those of every
+-- message except a withdrawn prompt and the result recorded for it.
+--
+-- A prompt is withdrawn when the user cancelled it before any completed result
+-- settled it, or when its settled result carries the @cancelled@ status. Only
+-- the replayed turns omit it. The projection and its hash still cover every
+-- retained event, so gap and tamper detection are unchanged, and the next
+-- request carries only what remains part of the conversation. A completion that
+-- settled before the cancel arrived keeps its pair: the user already has that
+-- answer and the cancel resolved nothing.
+replayedTurns :: [ConversationMessage] -> [ConversationTurn]
+replayedTurns messages =
+  concatMap conversationTurnsFor (filter (not . withdrawn) messages)
+  where
+    withdrawnIds = withdrawnPromptIds messages
+    withdrawn message =
+      case conversationMessageEvent message of
+        ConversationUserPromptEvent _ -> conversationMessageId message `Set.member` withdrawnIds
+        ConversationInferenceResultEvent payload ->
+          inferenceResultUserPromptMessageId payload `Set.member` withdrawnIds
+        _ -> False
+
+withdrawnPromptIds :: [ConversationMessage] -> Set MessageId
+withdrawnPromptIds = snd . foldl observe (Set.empty, Set.empty)
+  where
+    observe (completed, withdrawnSoFar) message =
+      case conversationMessageEvent message of
+        ConversationInferenceResultEvent payload
+          | inferenceResultStatus payload == "cancelled" ->
+              (completed, Set.insert (inferenceResultUserPromptMessageId payload) withdrawnSoFar)
+          | otherwise ->
+              (Set.insert (inferenceResultUserPromptMessageId payload) completed, withdrawnSoFar)
+        ConversationCancelEvent payload
+          | cancelUserPromptMessageId payload `Set.notMember` completed ->
+              (completed, Set.insert (cancelUserPromptMessageId payload) withdrawnSoFar)
+        _ -> (completed, withdrawnSoFar)
 
 -- | The turns an event contributes. Only prompts and completed results carry
 -- text an engine replays; the other durable event types are conversation

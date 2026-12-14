@@ -166,7 +166,7 @@ import Infernix.ProcessIdentity
     renderProcessNamespaceIdentity,
   )
 import Infernix.Routes (routeHelmValues)
-import Infernix.Runtime.Pulsar (WarmModelCacheOutcome (..), waitForEagerModelCacheReady)
+import Infernix.Runtime.Pulsar (WarmModelCacheOutcome (..), discoverPulsarTransport, unansweredRequests, waitForEagerModelCacheReady)
 import Infernix.Storage
 import Infernix.Types
 import Infernix.Workflow (platformCommandsAvailable)
@@ -196,6 +196,7 @@ import System.Info qualified
 import System.Posix.Files (fileGroup, fileOwner, getFileStatus, setOwnerAndGroup)
 import System.Posix.Process (createProcessGroupFor, getProcessGroupID, getProcessID)
 import System.Posix.Signals (nullSignal, signalProcessGroup)
+import System.Timeout (timeout)
 import Text.Read (readMaybe)
 
 clusterStatePath :: Paths -> FilePath
@@ -3206,13 +3207,14 @@ seizeHarnessClusterSlotAt paths maybeRuntimeMode = do
     ensureHarnessReservationAvailable paths
     preauthorizeHarnessClusterSlot paths maybeRuntimeMode
     reservationAccess <- createHarnessReservation paths
-    clusterDownForOwnerUnderLock
-      lifecycleLock
-      paths
-      "seize the cluster slot for the harness"
-      SHarnessOwned
-      reservationAccess
-      maybeRuntimeMode
+    withHarnessRunIsolation lifecycleLock paths $
+      clusterDownForOwnerUnderLock
+        lifecycleLock
+        paths
+        "seize the cluster slot for the harness"
+        SHarnessOwned
+        reservationAccess
+        maybeRuntimeMode
 
 preauthorizeHarnessClusterSlot :: Paths -> Maybe RuntimeMode -> IO ()
 preauthorizeHarnessClusterSlot paths maybeRuntimeMode = do
@@ -3269,13 +3271,14 @@ releaseHarnessClusterSlotAt paths maybeRuntimeMode = do
               "refusing to release the harness cluster slot while its config transaction is incomplete"
           )
       )
-    clusterDownForOwnerUnderLock
-      lifecycleLock
-      paths
-      "release the cluster slot held by the harness"
-      SHarnessOwned
-      reservationAccess
-      maybeRuntimeMode
+    withHarnessRunIsolation lifecycleLock paths $
+      clusterDownForOwnerUnderLock
+        lifecycleLock
+        paths
+        "release the cluster slot held by the harness"
+        SHarnessOwned
+        reservationAccess
+        maybeRuntimeMode
     Subprocess.withBoundedCommandActivitiesQuiescent
       paths
       (harnessReservationProcessGroup reservation)
@@ -3285,6 +3288,61 @@ releaseHarnessClusterSlotAt paths maybeRuntimeMode = do
             paths
             reservation
       )
+
+-- | Phase 6 Sprint 6.56 — run isolation around a harness teardown. Requests a
+-- harness-owned cluster has not answered are named while its broker is still
+-- up; once no writer remains, its retained broker state is discarded, so no
+-- later run executes them. State an operator cluster recorded is left alone.
+withHarnessRunIsolation :: Lease lock ClusterMutationLocked -> Paths -> IO () -> IO ()
+withHarnessRunIsolation lifecycleLock paths teardown = do
+  recorded <- loadClusterState paths
+  case recorded of
+    Just state | clusterOwner state == HarnessOwned -> do
+      when (clusterPresent state) (reportUnansweredHarnessRequests paths (clusterRuntimeMode state))
+      teardown
+      withAllClusterWritersQuiesced lifecycleLock paths $ \quiesced ->
+        discardRetainedBrokerState quiesced paths (clusterRuntimeMode state)
+    _ -> teardown
+
+-- | Best effort: a broker that cannot be asked is reported as such, and its
+-- retained state is discarded all the same.
+reportUnansweredHarnessRequests :: Paths -> RuntimeMode -> IO ()
+reportUnansweredHarnessRequests paths runtimeMode = do
+  outcome <-
+    try @SomeException . timeout (60 * 1000000) $ do
+      ensureOuterContainerKindNetworkAccess paths runtimeMode
+      transport <-
+        discoverPulsarTransport paths runtimeMode Nothing
+          >>= maybe (ioError (userError "no Pulsar endpoint was discovered")) pure
+      unansweredRequests transport
+  case outcome of
+    Left failure -> unavailable (displayException failure)
+    Right Nothing -> unavailable "the broker did not answer within 60 seconds"
+    Right (Just []) -> putStrLn "harness run isolation: no unanswered request"
+    Right (Just requests) ->
+      forM_ requests $ \(topicValue, identity) ->
+        putStrLn
+          ( "harness run isolation: clearing unanswered request "
+              <> Text.unpack identity
+              <> " on "
+              <> Text.unpack topicValue
+          )
+  where
+    unavailable reason =
+      putStrLn ("harness run isolation: unanswered requests could not be enumerated: " <> reason)
+
+discardRetainedBrokerState ::
+  Lease s AllClusterWritersQuiesced -> Paths -> RuntimeMode -> IO ()
+discardRetainedBrokerState quiesced paths runtimeMode =
+  case leasePayload quiesced of
+    AllClusterWritersQuiesced -> do
+      let claimRoot = kindRuntimeRoot paths runtimeMode </> "platform" </> "infernix"
+      present <- doesDirectoryExist claimRoot
+      when present $ do
+        brokerClaims <- filter ("pulsar-" `List.isPrefixOf`) <$> listDirectory claimRoot
+        forM_ brokerClaims $ \claim -> do
+          putStrLn ("harness run isolation: discarding retained broker state " <> claim)
+          removePathForcibly (claimRoot </> claim)
 
 -- | Recover an interrupted harness reservation without running the ordinary
 -- pre-dispatch reconciliation that would make this command unreachable for an
@@ -8204,12 +8262,16 @@ renderHelmValues paths controlPlane state demoConfigPayload fleetMachineContract
             "        cpu: 0.05",
             "      limits:",
             "        memory: 192Mi",
+            -- The chart's init scripts give a JVM query 15 seconds to find existing
+            -- metadata and otherwise try to create it again, so they need real CPU
+            -- weight to restart over retained state on a busy node.
             "  bookkeeper:",
             "    metadata:",
+            "      initTimeout: 300",
             "      resources:",
             "        requests:",
             "          memory: 128Mi",
-            "          cpu: 0.05",
+            "          cpu: 0.5",
             "        limits:",
             "          memory: 256Mi",
             "    configData:",
@@ -8226,17 +8288,18 @@ renderHelmValues paths controlPlane state demoConfigPayload fleetMachineContract
             "      limits:",
             "        memory: 512Mi",
             "  pulsar_metadata:",
+            "    initTimeout: 300",
             "    resources:",
             "      requests:",
             "        memory: 128Mi",
-            "        cpu: 0.05",
+            "        cpu: 0.5",
             "      limits:",
             "        memory: 256Mi",
             "  broker:",
             "    resources:",
             "      requests:",
             "        memory: 256Mi",
-            "        cpu: 0.1",
+            "        cpu: 0.5",
             "      limits:",
             "        memory: 768Mi",
             "    configData:",

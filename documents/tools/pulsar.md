@@ -62,7 +62,10 @@ redelivery and duplicate compute rather than an unanswered request, and producer
 the duplicate at the effect. Redelivery is the recovery path for already-published engine work, because request
 publishes carry a deduplicating sequence id that makes re-dispatch a no-op. The canonical statement
 and its rationale live in
-[../architecture/daemon_topology.md](../architecture/daemon_topology.md).
+[../architecture/daemon_topology.md](../architecture/daemon_topology.md). An engine pool consumer's
+acknowledgement window is derived from the models admitted on its topic and never falls below the
+floor in `Infernix.ExecutionPlan.Window`; an execution that overruns its derived deadline publishes a
+typed failed result and is then acknowledged.
 
 The active `.dhall` config carries the production inference fields consumed by `infernix service`:
 
@@ -173,8 +176,9 @@ Rules:
   result publication succeed, while failed materialization leaves the message unacked or negatively
   acknowledged for redelivery. A cancelled request is settled by its durable `Cancelled` result
   followed by acknowledgement, never by negative acknowledgement. The consumer's acknowledgement
-  timeout is derived from the admitted execution bound and exceeds it, so a healthy slow execution is
-  never redelivered by timeout
+  timeout exceeds the enforced execution and settlement bound, as defined by
+  [the daemon topology](../architecture/daemon_topology.md). A deadline overrun settles with a
+  terminal result before acknowledgement
 - cancellation is keyed to the canonical inference request and reaches the executing engine. The
   engine stops and reaps the owned computation and releases affected cache state before terminal
   `Cancelled` publication, then releases its serialized execution authority; a

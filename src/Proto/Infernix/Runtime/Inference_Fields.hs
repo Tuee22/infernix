@@ -259,6 +259,20 @@ generationBound ::
    Data.ProtoLens.Field.HasField s "generationBound" a) =>
   Lens.Family2.LensLike' f s a
 generationBound = Data.ProtoLens.Field.field @"generationBound"
+generationNanoseconds ::
+  forall f s a.
+  (Prelude.Functor f,
+   Data.ProtoLens.Field.HasField s "generationNanoseconds" a) =>
+  Lens.Family2.LensLike' f s a
+generationNanoseconds
+  = Data.ProtoLens.Field.field @"generationNanoseconds"
+generationPositions ::
+  forall f s a.
+  (Prelude.Functor f,
+   Data.ProtoLens.Field.HasField s "generationPositions" a) =>
+  Lens.Family2.LensLike' f s a
+generationPositions
+  = Data.ProtoLens.Field.field @"generationPositions"
 hardBytes ::
   forall f s a.
   (Prelude.Functor f,
@@ -444,6 +458,12 @@ maybe'payload ::
    Data.ProtoLens.Field.HasField s "maybe'payload" a) =>
   Lens.Family2.LensLike' f s a
 maybe'payload = Data.ProtoLens.Field.field @"maybe'payload"
+maybe'stages ::
+  forall f s a.
+  (Prelude.Functor f,
+   Data.ProtoLens.Field.HasField s "maybe'stages" a) =>
+  Lens.Family2.LensLike' f s a
+maybe'stages = Data.ProtoLens.Field.field @"maybe'stages"
 memoryBudget ::
   forall f s a.
   (Prelude.Functor f,
@@ -574,6 +594,18 @@ prefixHash ::
    Data.ProtoLens.Field.HasField s "prefixHash" a) =>
   Lens.Family2.LensLike' f s a
 prefixHash = Data.ProtoLens.Field.field @"prefixHash"
+promptNanoseconds ::
+  forall f s a.
+  (Prelude.Functor f,
+   Data.ProtoLens.Field.HasField s "promptNanoseconds" a) =>
+  Lens.Family2.LensLike' f s a
+promptNanoseconds = Data.ProtoLens.Field.field @"promptNanoseconds"
+promptPositions ::
+  forall f s a.
+  (Prelude.Functor f,
+   Data.ProtoLens.Field.HasField s "promptPositions" a) =>
+  Lens.Family2.LensLike' f s a
+promptPositions = Data.ProtoLens.Field.field @"promptPositions"
 pythonNative ::
   forall f s a.
   (Prelude.Functor f,
@@ -668,6 +700,12 @@ selectedEngine ::
    Data.ProtoLens.Field.HasField s "selectedEngine" a) =>
   Lens.Family2.LensLike' f s a
 selectedEngine = Data.ProtoLens.Field.field @"selectedEngine"
+setupNanoseconds ::
+  forall f s a.
+  (Prelude.Functor f,
+   Data.ProtoLens.Field.HasField s "setupNanoseconds" a) =>
+  Lens.Family2.LensLike' f s a
+setupNanoseconds = Data.ProtoLens.Field.field @"setupNanoseconds"
 softBytes ::
   forall f s a.
   (Prelude.Functor f,
@@ -679,6 +717,11 @@ source ::
   (Prelude.Functor f, Data.ProtoLens.Field.HasField s "source" a) =>
   Lens.Family2.LensLike' f s a
 source = Data.ProtoLens.Field.field @"source"
+stages ::
+  forall f s a.
+  (Prelude.Functor f, Data.ProtoLens.Field.HasField s "stages" a) =>
+  Lens.Family2.LensLike' f s a
+stages = Data.ProtoLens.Field.field @"stages"
 status ::
   forall f s a.
   (Prelude.Functor f, Data.ProtoLens.Field.HasField s "status" a) =>

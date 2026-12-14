@@ -661,12 +661,12 @@ Substrate-specific validation is explicit.
   CPU or Apple runs may mark an inapplicable GPU check not-applicable, recording the reason.
 - Every fixture process is owned through cleanup and reaping on success, failure, timeout, and
   cancellation. Aggregate exit status is checked alongside required-check execution records.
-- A client deadline on an inference is derived from the engine's measured cost for the work the
-  request carries, plus a stated margin, and is capped below the broker acknowledgement window. It
-  is not an authored per-lane constant. Engine speed is asserted by its own named check, so a slow
-  engine fails as slow and a stalled engine fails as stalled. A validator waits on the earliest
-  engine boundary event that proves its property and uses the cheapest real engine that can carry it;
-  the realness contract still bars stubs at the integration tier. The canonical rules live in
+- A client deadline on an inference derives from repeated engine measurements for the request
+  shape, plus a stated margin, and stays below the broker acknowledgement window. Performance gates
+  require a named workload and matching reference context. Correctness checks directly verify
+  execution behavior, and waits distinguish an overrun with progress from a stall. A validator
+  waits on the earliest engine boundary event that proves its property and uses the cheapest real
+  engine that can carry it. Integration requires real engines. The canonical rules live in
   [../documents/engineering/testing.md](../documents/engineering/testing.md#cost-deadlines-and-liveness).
 - Apple harness orchestration starts and cleans up its own host engine and proves the cluster
   coordinator-to-host Pulsar handoff. Operator instructions separately require an explicit host

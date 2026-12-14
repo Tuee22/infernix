@@ -202,8 +202,11 @@ Pulsar topics under `persistent://infernix/demo/`: `demo.user.<userId>.contexts`
   origin — never a presigned MinIO URL. See
   [../architecture/object_access_doctrine.md](../architecture/object_access_doctrine.md).
 - bounded text/JSON previews report truncation and independently limit backend reads, browser reads,
-  and rendered text. The full-download action streams separately. MIDI playback loads real
-  same-origin piano samples with bounded loading and visible errors; MusicXML/MXL renders notation
+  and rendered text. The full-download action streams separately. MIDI playback is
+  synthesized from the decoded notes, reports a failed audio context visibly, and leaves the
+  preview carrying its outcome and the count of notes it scheduled, kept with the retained
+  preview state so a redraw of the list that replaces the preview element does not discard it;
+  MusicXML/MXL renders notation
   and ZIP renders archive entries. A failed or empty renderer is not an inline-success state; see
   [../architecture/demo_app_design.md](../architecture/demo_app_design.md#artifacts-view-contract)
 - a `Files` view lists the authenticated user's artifacts and drives webapp-mediated upload and

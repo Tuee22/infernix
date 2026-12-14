@@ -30,10 +30,11 @@ The groups share the harness reservation and the demo-enabled cluster. Existing 
 exercise their explicit transitions inside that reservation. A failed prerequisite produces a
 skipped group with a reason, and each independent group still runs.
 
-The engine calibration group submits short and long inference inputs to the history-consuming
-LLM and the small native LLM. It reads the processed positions and monotonic elapsed time from the
-engine log by request identity. The measurements determine the fixed duration and per-position
-cost. A missing or duplicated measurement or a cost above the lane ceiling fails the group.
+The engine calibration group measures the history-consuming LLM and the small native LLM under
+controlled request shapes. It reads the engine's setup, prompt processing, and generation
+observations by request identity. Repeated measurements on the actual lane and independent
+validation samples support the deadline envelope. CPU execution correctness and performance
+comparisons follow [the testing doctrine](../engineering/testing.md#cost-deadlines-and-liveness).
 
 ## Lane Ownership
 
@@ -153,9 +154,9 @@ usage observations are unavailable. Local and remote artifact accounting exercis
 supported layout and explicitly refuse unsupported shards.
 
 Inference waits follow [cost, deadlines, and liveness](../engineering/testing.md#cost-deadlines-and-liveness):
-each deadline derives from the engine's measured per-position cost and the work the request carries,
-each wait names the earliest engine boundary event that proves its property, and engine speed is
-asserted by its own named check rather than by a shared timeout. Required checks are owner-scoped under
+each deadline derives from the measured engine envelope and the request shape, and each wait
+names the earliest engine boundary event that proves its property. A performance regression uses
+a matched baseline and a progressing overrun has a different outcome from a stall. Required checks are owner-scoped under
 [the testing doctrine](../engineering/testing.md#execution-evidence-and-trust-boundary).
 
 Focused regressions cover backend and routed path containment; queued-work replay after the owning
@@ -517,6 +518,34 @@ relationship to the existing entrypoints.
   again, resubscribing the session-stored active context, and verifying broker-backed draft
   replay restores the textarea. The routed browser flow submits a second prompt before the
   first unresolved prompt resolves and asserts the rendered `2 queued prompts` warning.
+
+## Calibration Envelope for Short Stages
+
+A prompt or generation stage of only a few positions is dominated by fixed cost, so the envelope
+bounds it as if it had at least eight positions. This allowance does not widen the per-position rate
+that bounds a longer stage.
+
+## Execution Accounting
+
+The engine writes one accounting line per execution, naming the request identity. Engine-using
+integration groups fail when one request is registered more than once. A deliberately killed engine
+holding an unacknowledged request is the positive control: its redelivery must appear as a second
+registration.
+
+## Harness Waits
+
+A durable-prompt wait uses the calibration the same run recorded: the margined cost of the admitted
+prompt and generation bounds, plus a delivery allowance, ending inside the model's acknowledgement
+window. A model without a recorded calibration refuses. The wait for a published result of an
+arbitrary catalog row also covers cold artifact download, which no engine calibration measures, and
+keeps its own bootstrap envelope.
+
+Waits on engine and coordinator events poll for the boundary line that records the event and, on
+expiry, name the last boundary seen. An expired prompt wait samples the engine twice and reports it
+as progressing, when a new boundary line appeared or the engine used CPU, or stalled.
+
+The integration receipt carries a lane budget: elapsed, cluster lifecycle and inference time per
+group against a declared per-lane total. An overrun is reported by name and changes no outcome.
 
 ## Cross-References
 

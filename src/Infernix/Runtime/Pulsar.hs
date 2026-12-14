@@ -8,6 +8,8 @@ module Infernix.Runtime.Pulsar
     PulsarTransport (..),
     PulsarWebSocketBase (..),
     RawTopicMessage (..),
+    PulsarEnvelope (..),
+    foldConversationEnvelopeIntoReducer,
     DaemonTopicCapability,
     ModelBootstrapRequestCapability,
     ModelBootstrapReady,
@@ -29,6 +31,7 @@ module Infernix.Runtime.Pulsar
     deleteDemoUserTopicsWithAttemptBudget,
     domainResultToProto,
     discoverPulsarTransport,
+    unansweredRequests,
     planDemoClientMessagePublications,
     publishDemoClientMessage,
     streamDemoContextConversation,
@@ -83,6 +86,7 @@ module Infernix.Runtime.Pulsar
     engineTopicCapabilities,
     buildServiceConsumerSocketPath,
     serviceConsumerAckTimeoutMillis,
+    buildServiceConsumerSocketPathWithWindow,
     requireTopicRef,
     runDispatcherLoop,
     runModelBootstrapLoop,
@@ -107,7 +111,7 @@ import Control.Applicative ((<|>))
 import Control.Concurrent (forkFinally, forkIO, killThread, myThreadId, threadDelay, throwTo)
 import Control.Concurrent.MVar (MVar, modifyMVar_, newEmptyMVar, newMVar, putMVar, takeMVar, tryPutMVar)
 import Control.Exception (Exception, SomeAsyncException, SomeException, displayException, finally, fromException, throwIO, toException, try)
-import Control.Monad (forM_, forever, unless, void, when)
+import Control.Monad (forM, forM_, forever, unless, void, when)
 import Crypto.Hash.SHA256 qualified as SHA256
 import Crypto.Random (getRandomBytes)
 import Data.Aeson
@@ -200,10 +204,13 @@ import Infernix.ExecutionPlan
     lookupCompiledPlacement,
     lookupExecutableModel,
     lookupRuntimeUnavailableModel,
+    modelExecutionDeadlineMillis,
+    poolAckWindowMillis,
     runtimePlanCompiledPlan,
     unavailableModelDescriptor,
     unavailableModelReason,
   )
+import Infernix.ExecutionPlan.Window qualified as Window
 import Infernix.HostConfig qualified as HostConfig
 import Infernix.MachineContract (SystemContractDigest, systemContractDigestText)
 import Infernix.Models (modelRequiresInputObject)
@@ -3009,15 +3016,25 @@ consumeTopicSession ::
 consumeTopicSession transport paths capability maybeEngineKVCache = do
   processLabel <- currentProcessLabel
   topicRef <- requireTopicRef requestTopicValue
+  ackWindowMillis <-
+    case capability of
+      EngineTopicCapability executionPlan _ _ _ ->
+        either
+          (ioError . userError . ("acknowledgement window refused: " <>))
+          pure
+          (poolAckWindowMillis runtimeMode (runtimePlanCompiledPlan (engineExecutionRuntimePlan executionPlan)) requestTopicValue)
+      CoordinatorTopicCapability {} -> pure serviceConsumerAckTimeoutMillis
   let subscriptionName = "infernix-service-" <> sanitizeTopic requestTopicValue
       consumerName = serviceConsumerName subscriptionName subscriptionType processLabel
       consumerPath =
-        buildServiceConsumerSocketPath
+        buildServiceConsumerSocketPathWithWindow
           (pulsarWebSocketBase transport)
           topicRef
+          ackWindowMillis
           subscriptionName
           consumerName
           subscriptionType
+  putStrLn ("serviceConsumerAckWindow: topic=" <> Text.unpack requestTopicValue <> " millis=" <> show ackWindowMillis)
   runPulsarWebSocketClient (pulsarWebSocketBase transport) consumerPath $ \connection ->
     forever $ do
       rawEnvelope <- receiveJsonFrame "Pulsar consumer message" connection
@@ -3026,7 +3043,14 @@ consumeTopicSession transport paths capability maybeEngineKVCache = do
       case handled of
         Right _ -> pure ()
         Left err -> do
-          sendNegativeAck connection (envelopeMessageId envelope)
+          -- A stop request is a shutdown, not a fault: the message stays
+          -- unacknowledged and the stop is not swallowed.
+          let shuttingDown = isJust (fromException err :: Maybe SomeAsyncException)
+              settlement =
+                Cancellation.settleExecution
+                  (if shuttingDown then Cancellation.OutcomeShutDown else Cancellation.OutcomeFaulted)
+          when (Cancellation.settlementDisposition settlement == Cancellation.RedeliverMessage) $
+            sendNegativeAck connection (envelopeMessageId envelope)
           hPutStrLn
             stderr
             ( "pulsar message handling failed for "
@@ -3034,8 +3058,15 @@ consumeTopicSession transport paths capability maybeEngineKVCache = do
                 <> ":\n"
                 <> displayException err
             )
+          when shuttingDown (throwIO err)
   where
     handleConsumerEnvelope connection envelope = do
+      outcome <- executeEnvelope envelope
+      case Cancellation.settlementDisposition (Cancellation.settleExecution outcome) of
+        Cancellation.AcknowledgeMessage -> sendAck connection (envelopeMessageId envelope)
+        Cancellation.RedeliverMessage -> sendNegativeAck connection (envelopeMessageId envelope)
+        Cancellation.LeaveUnacknowledged -> pure ()
+    executeEnvelope envelope =
       case decodeEnvelopePayloadEither "inference request" envelope of
         Left decodeError -> do
           publishMalformedInferenceRequest
@@ -3050,9 +3081,9 @@ consumeTopicSession transport paths capability maybeEngineKVCache = do
                 <> ": "
                 <> decodeError
             )
+          pure Cancellation.OutcomeFailed
         Right decodedRequest ->
           handleDecodedRequest decodedRequest
-      sendAck connection (envelopeMessageId envelope)
     handleDecodedRequest decodedRequest =
       -- Coordinator-role handoff routes through the validated engine-pool
       -- graph. Engine-role consumers execute the request and publish the
@@ -3066,6 +3097,7 @@ consumeTopicSession transport paths capability maybeEngineKVCache = do
                 coordinatorPlan
                 decodedRequest
                 rejection
+                >> pure Cancellation.OutcomeFailed
             Nothing -> do
               selectedBatchTopicValue <-
                 case batchTopicForRequest runtimeMode coordinatorPlan decodedRequest of
@@ -3088,6 +3120,7 @@ consumeTopicSession transport paths capability maybeEngineKVCache = do
                 batchOptions
                 (view ProtoInferenceFields.requestId decodedRequest)
                 (encodeMessage decodedRequest)
+              pure Cancellation.OutcomeCompleted
         EngineTopicCapability executionPlan compiledDaemon _ _ -> do
           -- The serialization that used to live here is now inside
           -- 'publishedResultFromRequest', so the spool path cannot reach engine
@@ -3113,7 +3146,33 @@ consumeTopicSession transport paths capability maybeEngineKVCache = do
                             decodedRequest
                         )
                     Right () ->
-                      publishedResultFromRequest (Just transport) paths runtimeMode executionPlan maybeEngineKVCache decodedRequest
+                      case modelExecutionDeadlineMillis runtimeMode (runtimePlanCompiledPlan runtimePlan) modelIdValue of
+                        Left err ->
+                          pure (modelNotExecutableRejectionResult runtimeMode (Text.pack err) decodedRequest)
+                        Right deadlineMillis -> do
+                          outcome <-
+                            try @Cancellation.ExecutionCancelled $
+                              timeout
+                                (fromInteger (deadlineMillis * 1000))
+                                (publishedResultFromRequest (Just transport) paths runtimeMode executionPlan maybeEngineKVCache decodedRequest)
+                          cancelledAt <- getCurrentTime
+                          pure $
+                            case outcome of
+                              -- A cancellation is terminal: it is published and
+                              -- acknowledged, never redelivered.
+                              Left Cancellation.ExecutionCancelled ->
+                                cancelledExecutionResult runtimeMode cancelledAt decodedRequest
+                              Right finished ->
+                                fromMaybe
+                                  ( modelNotExecutableRejectionResult
+                                      runtimeMode
+                                      ( "execution exceeded its derived deadline of "
+                                          <> Text.pack (show deadlineMillis)
+                                          <> " ms"
+                                      )
+                                      decodedRequest
+                                  )
+                                  finished
             -- Phase 7 Sprint 7.14 follow-on (2026-05-30): one-line trace per
             -- engine-side inference so the host daemon log surfaces the
             -- request id, resolved model id, and final status. Diagnoses
@@ -3143,7 +3202,7 @@ consumeTopicSession transport paths capability maybeEngineKVCache = do
               resultOptions
               (requestId publishedResult)
               (encodeMessage (domainResultToProto publishedResult))
-            pure ()
+            pure (executionOutcomeOfResult publishedResult)
     requestTopicValue = daemonTopicCapabilityTopic capability
     runtimeMode = daemonTopicCapabilityRuntimeMode capability
     subscriptionType = serviceConsumerSubscriptionType capability
@@ -3267,8 +3326,11 @@ authorizeEngineRequestRoute runtimePlan compiledDaemon requestTopicValue modelId
       engineRouteMemberId route == expectedMemberId
         && engineRouteTopic route == expectedTopic
 
+-- | Phase 4 Sprint 4.53 — the floor of every service consumer's acknowledgement
+-- window. Engine pool consumers derive a window from their admitted models
+-- through 'poolAckWindowMillis' and never fall below this floor.
 serviceConsumerAckTimeoutMillis :: Int
-serviceConsumerAckTimeoutMillis = 900000
+serviceConsumerAckTimeoutMillis = fromInteger Window.ackWindowFloorMillis
 
 serviceConsumerName :: String -> ConsumerSubscriptionType -> Text.Text -> String
 serviceConsumerName subscriptionName subscriptionType processLabel =
@@ -3803,6 +3865,52 @@ discoverAndStartDispatchers transport runtimeMode requestTopic topicNamespace ma
           contextModelMap
       Nothing -> pure ()
 
+-- | Every request still waiting for an acknowledgement on an inference topic,
+-- as @(topic, request identity)@. Peeked through the admin surface, so nothing
+-- is consumed.
+unansweredRequests :: PulsarTransport -> IO [(Text.Text, Text.Text)]
+unansweredRequests transport = do
+  adminBaseUrl <- requirePulsarAdminBaseUrl transport
+  manager <- newManager defaultManagerSettings
+  topics <- listNamespaceTopics manager adminBaseUrl (ConversationTopic.TopicNamespace "public" "default")
+  concat <$> mapM (topicBacklog manager adminBaseUrl) (filter isRequestTopic topics)
+  where
+    isRequestTopic topicValue =
+      any (`Text.isInfixOf` topicValue) ["/inference.request.", "/inference.batch."]
+    topicBacklog manager adminBaseUrl topicValue = do
+      topicRef <- requireTopicRef topicValue
+      let topicUrl =
+            adminBaseUrl
+              <> "/persistent/"
+              <> Text.unpack (topicTenant topicRef)
+              <> "/"
+              <> Text.unpack (topicNamespace topicRef)
+              <> "/"
+              <> Text.unpack (topicName topicRef)
+      statsRequest <- parseRequest (topicUrl <> "/stats")
+      statsResponse <- httpLbs statsRequest manager
+      let backlogs =
+            maybe [] Map.toList (decode (responseBody statsResponse) >>= parseMaybe parseBacklogs)
+      concat <$> mapM (subscriptionBacklog manager topicValue topicUrl) backlogs
+    parseBacklogs =
+      withObject "PulsarTopicStats" $ \stats -> do
+        subscriptions <- stats .: "subscriptions"
+        traverse (withObject "PulsarSubscriptionStats" (.: "msgBacklog")) (subscriptions :: Map.Map Text.Text Value)
+    subscriptionBacklog manager topicValue topicUrl (subscriptionName, backlog) =
+      forM [1 .. min peekLimit (backlog :: Int)] $ \position -> do
+        peekRequest <-
+          parseRequest
+            (topicUrl <> "/subscription/" <> Text.unpack subscriptionName <> "/position/" <> show position)
+        peekResponse <- httpLbs peekRequest manager
+        let identity =
+              case decodeMessage (Lazy.toStrict (responseBody peekResponse)) of
+                Right protoRequest
+                  | statusCode (responseStatus peekResponse) == 200 ->
+                      view ProtoInferenceFields.requestId (protoRequest :: ProtoInference.InferenceRequest)
+                _ -> "<unreadable position " <> Text.pack (show position) <> ">"
+        pure (topicValue, identity)
+    peekLimit = 100
+
 -- | List all non-partitioned topics in the supported demo namespace.
 -- Pulsar admin v2 returns the topic URLs as
 -- @persistent://<tenant>/<namespace>/<topic>@.
@@ -4076,7 +4184,9 @@ runDispatcherForContext transport runtimeMode requestTopic conversationTopic use
           (Text.unpack subscriptionName)
           (Text.unpack consumerName)
   retryCoordinatorStream transport conversationTopic ("dispatcher session for " <> conversationTopic) $
-    runPulsarWebSocketClient (pulsarWebSocketBase transport) consumerPath $ \connection ->
+    runPulsarWebSocketClient (pulsarWebSocketBase transport) consumerPath $ \connection -> do
+      putStrLn ("dispatcherSessionOpened: topic=" <> Text.unpack conversationTopic)
+      hFlush stdout
       forever
         ( handleDispatcherMessage
             transport
@@ -5730,6 +5840,27 @@ modelNotExecutableRejectionResult runtimeMode rejectionMessage protoRequest =
       resultCausalRef = view ProtoInferenceFields.userPromptMessageId protoRequest
     }
 
+-- | The terminal result of a request whose running execution was cancelled.
+-- | The settlement class of a result an engine published.
+executionOutcomeOfResult :: InferenceResult -> Cancellation.ExecutionOutcome
+executionOutcomeOfResult result =
+  case status result of
+    "cancelled" -> Cancellation.OutcomeCancelled
+    "failed" -> Cancellation.OutcomeFailed
+    _ -> Cancellation.OutcomeCompleted
+
+cancelledExecutionResult ::
+  RuntimeMode ->
+  UTCTime ->
+  ProtoInference.InferenceRequest ->
+  InferenceResult
+cancelledExecutionResult runtimeMode now protoRequest =
+  (modelNotExecutableRejectionResult runtimeMode "" protoRequest)
+    { status = "cancelled",
+      payload = ResultPayload {inlineOutput = Nothing, objectRef = Nothing, inferenceError = Nothing},
+      createdAt = now
+    }
+
 malformedInferenceRequestResult ::
   RuntimeMode ->
   Text.Text ->
@@ -5828,6 +5959,12 @@ publishedResultFromRequest maybeTransport paths runtimeMode executionPlan maybeE
   -- its cleanup has run.
   withIdentifiedEngineExecution executionPlan (executionIdentityFromProto protoRequest) $ do
     traceToken <- engineExecutionTraceToken
+    putStrLn
+      ( "engineExecutionAccounted: request="
+          <> Text.unpack (view ProtoInferenceFields.requestId protoRequest)
+          <> " prompt="
+          <> Text.unpack (view ProtoInferenceFields.userPromptMessageId protoRequest)
+      )
     putStrLn
       ( "engineExecutionRegistered: prompt="
           <> Text.unpack (view ProtoInferenceFields.userPromptMessageId protoRequest)
@@ -6671,7 +6808,11 @@ buildProducerSocketPath websocketBase topicRef producerName maybeSequenceId =
     )
 
 buildServiceConsumerSocketPath :: PulsarWebSocketBase -> TopicRef -> String -> String -> ConsumerSubscriptionType -> String
-buildServiceConsumerSocketPath websocketBase topicRef subscriptionName consumerName subscriptionType =
+buildServiceConsumerSocketPath websocketBase topicRef =
+  buildServiceConsumerSocketPathWithWindow websocketBase topicRef serviceConsumerAckTimeoutMillis
+
+buildServiceConsumerSocketPathWithWindow :: PulsarWebSocketBase -> TopicRef -> Int -> String -> String -> ConsumerSubscriptionType -> String
+buildServiceConsumerSocketPathWithWindow websocketBase topicRef ackWindowMillis subscriptionName consumerName subscriptionType =
   buildSocketPath
     websocketBase
     ("consumer/" <> renderTopicPath topicRef <> "/" <> subscriptionName)
@@ -6682,7 +6823,7 @@ buildServiceConsumerSocketPath websocketBase topicRef subscriptionName consumerN
     [ ("subscriptionType", pulsarConsumerSubscriptionTypeQueryValue subscriptionType),
       ("subscriptionInitialPosition", "Earliest"),
       ("receiverQueueSize", "1"),
-      ("ackTimeoutMillis", show serviceConsumerAckTimeoutMillis),
+      ("ackTimeoutMillis", show ackWindowMillis),
       ("consumerName", consumerName)
     ]
 

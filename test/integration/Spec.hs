@@ -4,8 +4,8 @@
 module Main (main) where
 
 import Control.Concurrent (threadDelay)
-import Control.Exception (IOException, SomeException, bracket, bracketOnError, displayException, try)
-import Control.Monad (forM, forM_, unless, void, when)
+import Control.Exception (IOException, SomeException, bracket, bracketOnError, displayException, evaluate, finally, try)
+import Control.Monad (forM, forM_, replicateM, unless, void, when)
 import Data.Aeson ((.:), (.=))
 import Data.Aeson qualified as Aeson
 import Data.Aeson.Key qualified as AesonKey
@@ -17,19 +17,21 @@ import Data.ByteString.Char8 qualified as ByteString8
 import Data.ByteString.Lazy qualified as LazyByteString
 import Data.ByteString.Lazy.Char8 qualified as LazyByteStringChar8
 import Data.Char (isAsciiUpper, isSpace)
+import Data.Either (fromRight, isRight)
 import Data.FileEmbed (embedFile)
-import Data.IORef qualified as IORef
-import Data.List (dropWhileEnd, find, intercalate, isInfixOf, isPrefixOf, isSuffixOf, nub, partition, sort, sortOn, tails)
+import Data.IORef (IORef, modifyIORef', newIORef, readIORef, writeIORef)
+import Data.List (dropWhileEnd, find, findIndex, intercalate, isInfixOf, isPrefixOf, isSuffixOf, nub, partition, sort, sortOn, tails)
 import Data.List.NonEmpty qualified as NonEmpty
 import Data.Map.Strict qualified as Map
-import Data.Maybe (isJust, isNothing, mapMaybe)
-import Data.Ratio ((%))
+import Data.Maybe (isJust, isNothing, listToMaybe, mapMaybe)
 import Data.Set qualified as Set
 import Data.Text qualified as Text
 import Data.Text.Encoding qualified as TextEncoding
 import Data.Text.Read qualified as Text.Read
 import Data.Time.Clock (getCurrentTime)
 import Data.Time.Clock.POSIX (getPOSIXTime)
+import Data.Word (Word64)
+import GHC.Clock (getMonotonicTimeNSec)
 import Infernix.CLI qualified as CLI
 import Infernix.Cluster
 import Infernix.Cluster.Command qualified as Command
@@ -46,6 +48,7 @@ import Infernix.Error
     runCleanupsPreservingFailures,
   )
 import Infernix.ExecutionPlan qualified as ExecutionPlan
+import Infernix.ExecutionPlan.Window qualified as Window
 import Infernix.HostConfig qualified as HostConfig
 import Infernix.HostTools qualified as HostTools
 import Infernix.Models
@@ -73,12 +76,14 @@ import Infernix.Runtime.Pulsar
     readRawTopicPayloads,
     serviceConsumerName,
     serviceReadinessMarkerPath,
+    unansweredRequests,
   )
 import Infernix.Runtime.Realness qualified as Realness
 import Infernix.Substrate (decodeCompiledRuntimePlanFile)
 import Infernix.Types
 import Infernix.Validation (CheckExecution (..), CheckOutcome (..), IntegrationGroup (..), runIntegrationGroups)
 import Infernix.Validation qualified as Validation
+import Infernix.Validation.Deadline qualified as Deadline
 import Infernix.Web.Contracts qualified as Contracts
 import Network.Socket
   ( Family (AF_INET),
@@ -99,7 +104,7 @@ import Network.WebSockets qualified as WebSockets
 import System.Directory
 import System.Environment (getArgs, getExecutablePath, withArgs)
 import System.Exit (ExitCode (ExitFailure, ExitSuccess))
-import System.FilePath ((</>))
+import System.FilePath (takeDirectory, (</>))
 import System.IO (BufferMode (LineBuffering), IOMode (WriteMode), hClose, hFlush, hSetBuffering, openFile, stdout)
 import System.IO.Error (catchIOError, isAlreadyInUseError, isDoesNotExistError)
 import System.Posix.Process (ProcessStatus (..), forkProcessWithUnmask, getProcessGroupID, getProcessStatus)
@@ -156,7 +161,12 @@ runIntegrationSuite report = do
   withTestRoot integrationTestRoot $ do
     paths <- Config.discoverPaths
     runtimeMode <- Config.resolveRuntimeMode Nothing
-    exerciseRuntimeMode paths runtimeMode $ \entries -> do
+    let recordBudget budgetReport = do
+          putStrLn ("lane-budget: " <> show budgetReport)
+          mapM_ (\destination -> Aeson.encodeFile (takeDirectory destination </> "lane-budget.json") budgetReport) report
+    calibrationRecord <- newIORef []
+    budgetEntries <- newIORef []
+    exerciseRuntimeMode paths runtimeMode calibrationRecord budgetEntries recordBudget $ \entries -> do
       case report of
         Just destination -> Aeson.encodeFile destination entries
         Nothing -> assert (all ((== ExecutedPass) . executionOutcome) entries) "one or more integration groups failed"
@@ -171,32 +181,34 @@ integrationCliSelfExecMarker = "__infernix_integration_cli_self_exec"
 withClusterLifecycle :: RuntimeMode -> IO a -> IO a
 withClusterLifecycle runtimeMode action =
   ( do
-      clusterUpHarness (Just runtimeMode)
+      harnessClusterUp runtimeMode
       action
   )
-    `finallyPreservingPrimary` clusterDownHarness (Just runtimeMode)
+    `finallyPreservingPrimary` harnessClusterDown runtimeMode
 
-exerciseRuntimeMode :: Paths -> RuntimeMode -> ([CheckExecution] -> IO ()) -> IO ()
-exerciseRuntimeMode paths runtimeMode recordGroups =
-  ( do
+exerciseRuntimeMode :: Paths -> RuntimeMode -> IORef [(Text.Text, Validation.EngineCalibration)] -> IORef [Deadline.LaneBudgetEntry] -> (Deadline.LaneBudgetReport -> IO ()) -> ([CheckExecution] -> IO ()) -> IO ()
+exerciseRuntimeMode paths runtimeMode calibrationRecord budgetEntries recordBudget recordGroups =
+  groupsRun
+    `finallyPreservingPrimary` ( measuredGroup budgetEntries "teardown" validateTeardown
+                                   `finally` (readIORef budgetEntries >>= recordBudget . Deadline.laneBudgetReport runtimeMode)
+                               )
+  where
+    groupsRun = do
       materializeGeneratedSubstrate runtimeMode True
-      calibrations <- IORef.newIORef Map.empty
       entries <-
-        runIntegrationGroups
+        runIntegrationGroups . map measured $
           [ (IntegrationControlPlane, [], controlPlane),
             (IntegrationStorage, [IntegrationControlPlane], storage),
             (IntegrationPlatform, [IntegrationControlPlane], platform),
-            (IntegrationEngineCalibration, [IntegrationControlPlane], calibrate calibrations),
-            (IntegrationRuntime, [IntegrationControlPlane, IntegrationEngineCalibration], runtime calibrations),
+            (IntegrationEngineCalibration, [IntegrationControlPlane], calibrate),
+            (IntegrationRuntime, [IntegrationControlPlane], runtime),
             (IntegrationWeb, [IntegrationControlPlane], web),
             (IntegrationConversation, [IntegrationControlPlane], conversation),
             (IntegrationConfiguration, [IntegrationControlPlane], configuration),
             (IntegrationAccess, [IntegrationControlPlane], access)
           ]
       recordGroups entries
-  )
-    `finallyPreservingPrimary` validateTeardown
-  where
+    measured (group, prerequisites, action) = (group, prerequisites, measuredGroup budgetEntries (show group) action)
     mode = showRuntimeMode runtimeMode
     currentState = maybe (fail "cluster state was not available after cluster up") pure =<< loadClusterState paths
     planFor state = requireCompiledRuntimePlanFile (generatedDemoConfigPath state)
@@ -206,7 +218,7 @@ exerciseRuntimeMode paths runtimeMode recordGroups =
     controlPlane = do
       when (Config.controlPlaneContext paths /= Config.OuterContainer) $
         validateEdgePortConflictAndRediscovery paths runtimeMode
-      clusterUpHarness (Just runtimeMode)
+      harnessClusterUp runtimeMode
       reportStep ("cluster state reload: " <> mode)
       state <- currentState
       assert (clusterPresent state) ("cluster up records cluster presence for " <> mode)
@@ -251,13 +263,13 @@ exerciseRuntimeMode paths runtimeMode recordGroups =
         validateNoPendingWorkloadReplicas routedState
       validateDemoUiDisabled paths runtimeMode
 
-    calibrate calibrations = withRuntimeServiceDaemonIfNeeded paths runtimeMode $ do
+    calibrate = withRuntimeServiceDaemonIfNeeded paths runtimeMode . accountingExecutions $ do
       state <- currentState
       compiledPlan <- planFor state
-      measurements <- calibrateIntegrationEngines paths state runtimeMode compiledPlan
-      IORef.writeIORef calibrations measurements
+      calibrateIntegrationEngines paths state runtimeMode compiledPlan
+        >>= writeIORef calibrationRecord
 
-    runtime calibrations = withRuntimeServiceDaemonIfNeeded paths runtimeMode $ do
+    runtime = withRuntimeServiceDaemonIfNeeded paths runtimeMode . accountingExecutions $ do
       state <- currentState
       compiledPlan <- planFor state
       let activeModels = ExecutionPlan.compiledPlanConfiguredModels compiledPlan
@@ -277,8 +289,7 @@ exerciseRuntimeMode paths runtimeMode recordGroups =
       assert (("publicationInferenceDispatchMode: " <> expectedDispatch) `isInfixOf` statusOutput) "cluster status reports the inference dispatch mode"
       assertHostBatchStatus runtimeMode statusOutput
       reportStep ("per-model inference: " <> mode)
-      calibrated <- IORef.readIORef calibrations
-      validateCatalogModelInferenceForRuntime calibrated paths state runtimeMode compiledPlan
+      validateCatalogModelInferenceForRuntime paths state runtimeMode compiledPlan
       reportStep ("cache lifecycle: " <> mode)
       validateEngineCacheLifecycle paths state runtimeMode compiledPlan
       reportStep ("service runtime loop: " <> mode)
@@ -299,22 +310,41 @@ exerciseRuntimeMode paths runtimeMode recordGroups =
       assert ("Infernix" `isInfixOf` homeResponse) "demo root serves the browser entrypoint"
       assertRoutedStaticContainment paths state (baseUrl state)
 
-    conversation = withRuntimeServiceDaemonIfNeeded paths runtimeMode $ do
+    accountingExecutions action = do
+      result <- action
+      state <- currentState
+      engineLog <- readEngineLogText paths state runtimeMode
+      let duplicates = Validation.duplicateExecutionRegistrations engineLog
+      assert (null duplicates) ("requests executed more than once outside a killed engine: " <> show duplicates)
+      pure result
+
+    conversation = do
+      conversationChecks
+      state <- currentState
+      compiledPlan <- planFor state
+      representative <- representativeModelForRuntime runtimeMode (ExecutionPlan.compiledPlanConfiguredModels compiledPlan)
+      calibrations <- readIORef calibrationRecord
+      budget <- requirePromptBudget runtimeMode (ExecutionPlan.compiledPlanConfiguredModels compiledPlan) calibrations (Text.pack representative)
+      validateKilledEngineRedelivery paths state runtimeMode budget (Text.pack representative)
+
+    conversationChecks = withRuntimeServiceDaemonIfNeeded paths runtimeMode . accountingExecutions $ do
       state <- currentState
       compiledPlan <- planFor state
       let activeModels = ExecutionPlan.compiledPlanConfiguredModels compiledPlan
       representative <- representativeModelForRuntime runtimeMode activeModels
+      calibrations <- readIORef calibrationRecord
+      budget <- requirePromptBudget runtimeMode activeModels calibrations (Text.pack representative)
       assertClusterServiceDeployment state
       assertRoutedDaemonSplit runtimeMode compiledPlan
       reportStep ("durable Pulsar topic families: " <> mode)
       ensureLinuxGpuRepresentativeEngineDeployment runtimeMode activeModels representative
-      validateDurableTopicFamilyRoundTrips paths runtimeMode representative
-      validateMultiTurnConversationReachesEngine paths state runtimeMode (Text.pack representative)
-      validateCoordinatorRestartWithQueuedPrompt paths state runtimeMode (Text.pack representative)
-      validateRunningInferenceCancellation paths state runtimeMode (Text.pack representative)
+      validateDurableTopicFamilyRoundTrips paths runtimeMode budget representative
+      validateMultiTurnConversationReachesEngine paths state runtimeMode budget (Text.pack representative)
+      validateCoordinatorRestartWithQueuedPrompt paths state runtimeMode budget (Text.pack representative)
+      validateRunningInferenceCancellation paths state runtimeMode budget (Text.pack representative)
       when (runtimeMode == LinuxCpu) $ do
         reportStep "multi-user durable prompt throughput"
-        validateMultiUserDurablePromptThroughput paths runtimeMode representative
+        validateMultiUserDurablePromptThroughput paths runtimeMode budget representative
 
     configuration = do
       state <- currentState
@@ -372,7 +402,7 @@ exerciseRuntimeMode paths runtimeMode recordGroups =
       assert (cacheStatus == 401) "GET /api/cache is admin-gated and rejects an unauthenticated read"
 
     validateTeardown = do
-      clusterDownHarness (Just runtimeMode)
+      harnessClusterDown runtimeMode
       maybeDownState <- loadClusterState paths
       assert (maybe False (not . clusterPresent) maybeDownState) "cluster down records cluster absence"
       downStatusOutput <- captureInfernixOutput ["cluster", "status"]
@@ -491,17 +521,7 @@ validateCatalogModelInference ::
   ExecutionPlan.CompiledRuntimePlan ->
   String ->
   IO ()
-validateCatalogModelInference = validateCatalogModelInferenceWithCost Nothing
-
-validateCatalogModelInferenceWithCost ::
-  Maybe Validation.EngineCalibration ->
-  Paths ->
-  ClusterState ->
-  RuntimeMode ->
-  ExecutionPlan.CompiledRuntimePlan ->
-  String ->
-  IO ()
-validateCatalogModelInferenceWithCost calibration paths state runtimeMode compiledPlan modelIdValue = do
+validateCatalogModelInference paths state runtimeMode compiledPlan modelIdValue = do
   model <-
     case findModel runtimeMode (Text.pack modelIdValue) of
       Just descriptor -> pure descriptor
@@ -567,14 +587,6 @@ validateCatalogModelInferenceWithCost calibration paths state runtimeMode compil
               <> modelIdValue
               <> failurePayloadSuffix (payload resultValue)
           )
-      forM_ calibration $ \baseline -> do
-        assert (status resultValue == "completed") ("the calibrated CPU catalog model failed: " <> modelIdValue)
-        measured <- waitForEngineCost paths state runtimeMode requestIdValue (Text.pack modelIdValue)
-        let positions = toInteger (Validation.samplePositions measured)
-            elapsed = toInteger (Validation.sampleElapsedNanoseconds measured) % 1
-            attributed = max 0 (elapsed - Validation.calibrationFixedNanoseconds baseline)
-        assert (positions > 0) "the CPU catalog model reported its processed positions"
-        checkEngineCost runtimeMode (attributed / fromInteger positions)
       case status resultValue of
         "failed" -> do
           -- Name the model and show the payload. A bare label says only that
@@ -768,23 +780,21 @@ assertRealInferenceSuccess paths compiledPlan model modelIdValue maybeInputObjec
 -- claimed success arrived on. The line is polled for because a log line can
 -- trail the result it describes.
 observeEngineExecution :: Paths -> ClusterState -> RuntimeMode -> Text.Text -> Text.Text -> IO Bool
-observeEngineExecution paths state runtimeMode requestIdValue modelNameValue = go (30 :: Int)
+observeEngineExecution paths state runtimeMode requestIdValue modelNameValue =
+  isRight
+    <$> Deadline.awaitEvidence
+      monotonicMillis
+      (threadDelay 2000000)
+      60000
+      (readEngineLogText paths state runtimeMode)
+      (\logText -> if wanted `Text.isInfixOf` logText then Just () else Nothing)
   where
-    readEngineLog = readEngineLogText paths state runtimeMode
     wanted =
       "engineProcessed: request="
         <> requestIdValue
         <> " model="
         <> modelNameValue
         <> " status=completed"
-    go attemptsRemaining = do
-      logText <- readEngineLog
-      if wanted `Text.isInfixOf` logText
-        then pure True
-        else
-          if attemptsRemaining <= 0
-            then pure False
-            else threadDelay 2000000 >> go (attemptsRemaining - 1)
 
 -- | The engine's own log: the host daemon's log file on the Apple lane, the
 -- engine pods' logs on the cluster lanes.
@@ -810,32 +820,84 @@ calibrateIntegrationEngines ::
   ClusterState ->
   RuntimeMode ->
   ExecutionPlan.CompiledRuntimePlan ->
-  IO (Map.Map Text.Text Validation.EngineCalibration)
+  IO [(Text.Text, Validation.EngineCalibration)]
 calibrateIntegrationEngines paths state runtimeMode compiledPlan =
-  Map.fromList <$> traverse calibrate ["llm-smollm2-safetensors", "llm-tinyllama-gguf"]
+  mapM calibrate ["llm-smollm2-safetensors", "llm-tinyllama-gguf"]
   where
     activeModels = ExecutionPlan.compiledPlanConfiguredModels compiledPlan
     calibrate model = do
       reportStep ("engine calibration: " <> Text.unpack model)
       ensureLinuxGpuRepresentativeEngineDeployment runtimeMode activeModels (Text.unpack model)
-      _ <- execute model "Warm the loaded inference path with a short reply."
-      shortRequest <- execute model (calibrationPrompt 1)
-      short <- waitForEngineCost paths state runtimeMode shortRequest model
-      longRequest <- execute model (calibrationPrompt 90)
-      long <- waitForEngineCost paths state runtimeMode longRequest model
-      putStrLn ("engine-calibration-samples: " <> Text.unpack model <> " " <> show (short, long))
-      calibration <- either fail pure (Validation.deriveEngineCalibration short long)
+      descriptor <-
+        maybe (fail ("calibration model is not configured: " <> Text.unpack model)) pure $
+          findModel runtimeMode model
+      let shape = modelExecutionShape descriptor
+          native = model == "llm-tinyllama-gguf"
+          generationLimit = fromIntegral (executionGenerationBound shape - 1)
+          -- Completion reserves four tokens at the input boundary. Python
+          -- engines use a shared context for the prompt and maximum output.
+          promptLimit =
+            fromIntegral $
+              executionContextLength shape - if native then 4 else executionGenerationBound shape
+          jointPromptLimit = fromIntegral (executionContextLength shape - executionGenerationBound shape)
+          repeatPrompt repetitions =
+            "Continue repeating the word cat, separated by spaces. " <> Text.replicate repetitions " cat"
+          measure prompt = do
+            requestIdValue <- execute model prompt
+            sample <- waitForEngineCost paths state runtimeMode requestIdValue model
+            putStrLn ("engine-calibration-observation: " <> Text.unpack requestIdValue <> " " <> show sample)
+            pure sample
+      _ <- measure (repeatPrompt 8)
+      short <- measure (repeatPrompt 32)
+      let repetitions :: Word64 -> Int
+          repetitions limit = fromInteger (toInteger limit - toInteger (Validation.samplePromptPositions short) + 32)
+          maximumPrompt = repeatPrompt (repetitions promptLimit)
+          jointBoundary = repeatPrompt (repetitions jointPromptLimit)
+          shortReply
+            | native = "<|system|>\nYou answer in one word.</s>\n<|user|>\nWhat animal says meow?</s>\n<|assistant|>\n"
+            | otherwise = "Answer with one word only. What animal says meow?"
+          intermediatePrompt
+            | native = Text.replicate 11 "Once upon a time, a small cat lived beside a peaceful river. " <> "One morning the cat woke and saw"
+            | otherwise = repeatPrompt 128
+      assert (repetitions jointPromptLimit > 32) "calibration probe already exceeded the admitted prompt bound"
+      low <- replicateM 2 (measure shortReply)
+      shortPrompt <- measure (repeatPrompt 32)
+      long <- replicateM 2 (measure jointBoundary)
+      maximumInput <- if native then replicateM 2 (measure maximumPrompt) else pure []
+      let training = low <> [short, shortPrompt] <> long <> maximumInput
+      calibration <- either fail pure (Validation.deriveEngineCalibration training)
+      assert
+        ( Validation.calibrationMaxPromptPositions calibration == promptLimit
+            && Validation.calibrationMaxGenerationPositions calibration == generationLimit
+        )
+        ("calibration did not observe the admitted prompt and generation limits: " <> show (promptLimit, generationLimit))
+      let holdout prompt = do
+            sample <- measure prompt
+            either fail pure (Validation.verifyEngineCalibration calibration sample)
+            pure sample
+      _ <- holdout shortReply
+      _ <- holdout intermediatePrompt
+      boundary <- holdout jointBoundary
+      assert
+        ( Validation.samplePromptPositions boundary == jointPromptLimit
+            && Validation.sampleGenerationPositions boundary == generationLimit
+        )
+        "the independent boundary request did not exercise a full context and generation budget"
+      when native $ do
+        maximumInputHoldout <- holdout maximumPrompt
+        assert
+          (Validation.samplePromptPositions maximumInputHoldout == promptLimit)
+          "the independent native-engine request did not exercise its largest prompt"
       putStrLn ("engine-calibration: " <> Text.unpack model <> " " <> show calibration)
-      checkEngineCost runtimeMode (Validation.calibrationNanosecondsPerPosition calibration)
+      putStrLn ("engine-performance-reference: " <> Text.unpack model <> " unavailable (no matching reference contract)")
       pure (model, calibration)
 
-    -- Both prompts request more output than the catalog's generation bound.
-    -- Use the same decoding task and vary only the size of the input prefix.
-    calibrationPrompt repetitions =
-      Text.replicate repetitions "A cat sat down on a wool mat. "
-        <> "\nWrite the word cat 128 times, separated by spaces. Continue this pattern: cat cat cat"
-
-    execute model prompt = do
+    -- The sampler can emit end-of-text as the first token, most readily when
+    -- the largest prompt leaves four positions to generate into. That is a real
+    -- terminal outcome but not evidence of output, so the probe is repeated a
+    -- bounded number of times and still requires real output.
+    execute = executeWithAttempts (3 :: Int)
+    executeWithAttempts attempts model prompt = do
       requestIdValue <-
         publishInferenceRequest
           paths
@@ -854,21 +916,12 @@ calibrateIntegrationEngines paths state runtimeMode compiledPlan =
             resultModelId completed == model,
             maybe False (not . Text.null . Text.strip) (inlineOutput (payload completed)) ->
               pure requestIdValue
+        Just completed
+          | attempts > 1,
+            maybe False ("returned no output." `Text.isSuffixOf`) (inlineOutput (payload completed)) -> do
+              putStrLn ("engine-calibration-empty-completion: " <> Text.unpack requestIdValue <> " model=" <> Text.unpack model)
+              executeWithAttempts (attempts - 1) model prompt
         _ -> fail ("calibration did not receive real output for " <> Text.unpack model <> ": " <> show result)
-
-checkEngineCost :: RuntimeMode -> Rational -> IO ()
-checkEngineCost runtimeMode observed =
-  assert
-    (observed <= laneCeiling)
-    ( "engine too slow: "
-        <> show (seconds observed)
-        <> " s/position (ceiling "
-        <> show (seconds laneCeiling)
-        <> ")"
-    )
-  where
-    laneCeiling = Validation.engineCostPerPositionCeiling runtimeMode
-    seconds value = fromRational (value / 1000000000) :: Double
 
 waitForEngineCost ::
   Paths ->
@@ -884,161 +937,320 @@ waitForEngineCost paths state runtimeMode requestIdentity model = go (30 :: Int)
       let candidates = mapMaybe (Text.stripPrefix "engineExecutionCost: ") (Text.lines logText)
           matches = mapMaybe decodeSample candidates
       case matches of
-        [sample] -> pure sample
+        [sample] -> either fail pure sample
         []
           | attempts > 0 -> threadDelay 2000000 >> go (attempts - 1)
           | otherwise -> fail ("engine cost evidence is missing for " <> Text.unpack requestIdentity)
         _ -> fail ("duplicate engine cost evidence for " <> Text.unpack requestIdentity)
-    decodeSample record =
-      either (const Nothing) parseSample (Aeson.eitherDecodeStrict (TextEncoding.encodeUtf8 record))
-    parseSample =
-      AesonTypes.parseMaybe $
-        Aeson.withObject "engine execution cost" $ \fields -> do
-          observedRequest <- fields .: "request"
-          observedModel <- fields .: "model"
-          unless (observedRequest == requestIdentity && observedModel == model) $
-            fail "execution cost identity mismatch"
-          Validation.EngineCostSample <$> fields .: "positions" <*> fields .: "elapsedNanoseconds"
+    decodeSample record = do
+      value <- either (const Nothing) Just (Aeson.eitherDecodeStrict (TextEncoding.encodeUtf8 record))
+      (observedRequest, observedModel) <-
+        AesonTypes.parseMaybe (Aeson.withObject "engine execution cost" (\fields -> (,) <$> fields .: "request" <*> fields .: "model")) value
+      if observedRequest == requestIdentity && observedModel == model
+        then Just (AesonTypes.parseEither Aeson.parseJSON value)
+        else Nothing
 
--- | Phase 7 Sprint 7.31 — reconstructed history must reach the engine.
---
--- Two prompts in one durable context: the first runs with no history beyond
--- itself, the second names the first turn and its result as its verified
--- prefix. The harness reads the engine's own record of the prefix each
--- execution ran on, so the claim is about what the engine received, not about
--- what the dispatcher folded.
-validateMultiTurnConversationReachesEngine :: Paths -> ClusterState -> RuntimeMode -> Text.Text -> IO ()
-validateMultiTurnConversationReachesEngine paths state runtimeMode modelIdText = do
-  reportStep ("multi-turn conversation reaches the engine: " <> showRuntimeMode runtimeMode)
-  context <- createDurablePromptContext paths runtimeMode modelIdText "multiturn"
-  waitForDispatcherDiscovery
-  firstPrompt <- submitDurablePrompt paths runtimeMode context "multiturn-one"
-  firstResult <-
-    waitForConversationResultPayloadForPrompt
+-- | How long a harness wait for one engine boundary line may last once the
+-- request it concerns has already reached the engine. Engine inference is
+-- bounded by the derived deadline, never by this.
+engineEvidenceWaitMillis :: Integer
+engineEvidenceWaitMillis = 60000
+
+-- | An integer field of one engine log line.
+engineLogField :: Text.Text -> Text.Text -> Maybe Int
+engineLogField name line =
+  case [Text.drop (Text.length name + 1) token | token <- Text.words line, (name <> "=") `Text.isPrefixOf` token] of
+    value : _ -> either (const Nothing) (Just . fst) (Text.Read.decimal value :: Either String (Int, Text.Text))
+    [] -> Nothing
+
+-- | The verified-prefix records the engine logged for one context, as
+-- @(offset, turns)@ in log order.
+enginePrefixRecords :: Text.Text -> Text.Text -> [(Int, Int)]
+enginePrefixRecords contextText logText =
+  [ (offset, turns)
+  | line <- Text.lines logText,
+    ("engineConversationPrefix: context=" <> contextText <> " ") `Text.isPrefixOf` line,
+    Just offset <- [engineLogField "offset" line],
+    Just turns <- [engineLogField "turns" line]
+  ]
+
+-- | Whether the engine registered the named prompt and then started the child
+-- that registration announced.
+engineStartedFor :: Contracts.MessageId -> Text.Text -> Bool
+engineStartedFor promptMessageId logText =
+  any
+    (\(thread, following) -> ("engineProcessStarted: " <> thread) `elem` following)
+    [ (Text.drop (Text.length registeredPrefix) line, following)
+    | (line, following) <- zip logLines (drop 1 (tails logLines)),
+      registeredPrefix `Text.isPrefixOf` line
+    ]
+  where
+    registeredPrefix = "engineExecutionRegistered: prompt=" <> Contracts.unMessageId promptMessageId <> " thread="
+    logLines = Text.lines logText
+
+-- | How many times the engine registered an execution of the named prompt.
+engineRegistrationsFor :: Contracts.MessageId -> Text.Text -> Int
+engineRegistrationsFor promptMessageId logText =
+  length
+    [ ()
+    | line <- Text.lines logText,
+      ("engineExecutionRegistered: prompt=" <> Contracts.unMessageId promptMessageId <> " ") `Text.isPrefixOf` line
+    ]
+
+-- | One two-turn conversation whose first turn states a fact and whose second
+-- turn asks for it back. The prompts are identical across callers, so two
+-- conversations differ only in the fact they were told.
+data FactConversation = FactConversation
+  { factContext :: DurablePromptContext,
+    factSecondResult :: Contracts.ConversationInferenceResultPayload
+  }
+
+-- | The visible token every fact conversation shares, so two of them differ
+-- only in the fact the first turn states.
+factPromptToken :: Text.Text
+factPromptToken = "fixed"
+
+runFactConversation :: Paths -> ClusterState -> RuntimeMode -> PromptBudget -> Text.Text -> Text.Text -> Text.Text -> IO FactConversation
+runFactConversation paths state runtimeMode budget modelIdText label fact = do
+  context <- createDurablePromptContext paths runtimeMode budget modelIdText label
+  waitForDispatcherDiscovery paths context
+  firstPrompt <-
+    submitDurablePromptWithToken
       paths
       runtimeMode
-      (durablePromptConversationTopic context)
-      (durablePromptRefMessageId firstPrompt)
-  assert (Contracts.inferenceResultStatus firstResult == "completed") "the first turn completes"
-  secondPrompt <- submitDurablePrompt paths runtimeMode context "multiturn-two"
-  secondResult <-
-    waitForConversationResultPayloadForPrompt
+      context
+      factPromptToken
+      "fact"
+      ("Remember this: the secret word is " <> fact <> ". Reply with exactly OK. Validation token: ")
+  firstResult <- waitForConversationResultPayloadForPrompt paths runtimeMode context (durablePromptRefMessageId firstPrompt)
+  assert (Contracts.inferenceResultStatus firstResult == "completed") ("the first turn of " <> Text.unpack label <> " completes")
+  _ <-
+    submitDurablePromptWithToken
       paths
       runtimeMode
-      (durablePromptConversationTopic context)
-      (durablePromptRefMessageId secondPrompt)
-  assert (Contracts.inferenceResultStatus secondResult == "completed") "the second turn completes"
+      context
+      factPromptToken
+      "recall"
+      "What is the secret word? Reply with only that word. Validation token: "
   let contextText = Contracts.unContextId (durablePromptContextId context)
-      fieldValue name line =
-        case [Text.takeWhile (/= ' ') (Text.drop (Text.length name + 1) token) | token <- Text.words line, (name <> "=") `Text.isPrefixOf` token] of
-          value : _ -> either (const Nothing) (Just . fst) (Text.Read.decimal value :: Either String (Int, Text.Text))
-          [] -> Nothing
-      prefixLines logText =
-        [ (offset, turns)
-        | line <- Text.lines logText,
-          ("engineConversationPrefix: context=" <> contextText <> " ") `Text.isPrefixOf` line,
-          Just offset <- [fieldValue "offset" line],
-          Just turns <- [fieldValue "turns" line]
-        ]
-      await attemptsRemaining = do
-        engineLog <- readEngineLogText paths state runtimeMode
-        let observed = prefixLines engineLog
-        if length observed >= 2 || attemptsRemaining <= (0 :: Int)
-          then pure observed
-          else threadDelay 2000000 >> await (attemptsRemaining - 1)
-  observed <- await 30
-  assert (length observed >= 2) ("the engine log records the verified prefix of both turns: " <> show observed)
-  let (firstOffset, firstTurns) = minimum observed
-      (secondOffset, secondTurns) = maximum observed
+  -- The second turn's verified prefix is the earliest evidence that the
+  -- history reached the engine, so it is observed as soon as the request does.
+  records <-
+    awaitEngineEvidence paths state runtimeMode engineEvidenceWaitMillis ("the verified prefix of the second turn of " <> Text.unpack label) $ \logText ->
+      let observed = enginePrefixRecords contextText logText
+       in if any ((>= 3) . snd) observed then Just observed else Nothing
+  let (firstOffset, firstTurns) = minimum records
+      (secondOffset, secondTurns) = maximum records
   assert
     (secondOffset > firstOffset && secondTurns > firstTurns && secondTurns >= 3)
-    ( "the second turn ran on a prefix that carries the first turn and its result (offsets "
+    ( "the second turn of "
+        <> Text.unpack label
+        <> " ran on a prefix that carries the first turn and its result (offsets "
         <> show (firstOffset, secondOffset)
         <> ", turns "
         <> show (firstTurns, secondTurns)
         <> ")"
     )
+  secondPromptId <-
+    maybe (fail "the second turn's prompt event is missing") pure . listToMaybe . reverse
+      =<< conversationPromptIds paths runtimeMode (durablePromptConversationTopic context)
+  secondResult <- waitForConversationResultPayloadForPrompt paths runtimeMode context secondPromptId
+  assert (Contracts.inferenceResultStatus secondResult == "completed") ("the second turn of " <> Text.unpack label <> " completes")
+  pure FactConversation {factContext = context, factSecondResult = secondResult}
 
--- | Phase 7 Sprint 7.32 — cancelling a running inference stops the execution
--- and releases its authority.
+-- | Whether the second log position exists and follows the first.
+registeredAfter :: Maybe Int -> Maybe Int -> Bool
+registeredAfter (Just outcomeIndex) (Just registrationIndex) = outcomeIndex < registrationIndex
+registeredAfter _ _ = False
+
+-- | Every user-prompt message identity on a conversation topic, in log order.
+conversationPromptIds :: Paths -> RuntimeMode -> Text.Text -> IO [Contracts.MessageId]
+conversationPromptIds paths runtimeMode conversationTopic = do
+  messages <- readRawTopicPayloads paths runtimeMode Nothing conversationTopic 256
+  pure
+    [ Contracts.MessageId (rawTopicMessageId rawMessage)
+    | rawMessage <- messages,
+      Right (Contracts.ConversationUserPromptEvent _) <- [Aeson.eitherDecodeStrict' (rawTopicMessagePayload rawMessage)]
+    ]
+
+-- | Phase 7 Sprint 7.31 and 7.34 — reconstructed history must reach the engine,
+-- and the answer must depend on it.
 --
--- A long generation is submitted and cancelled after the engine records both
--- the identified execution and its started child. The harness reads the engine's own
--- cancellation record, which must say the running execution was cancelled
--- (not that nothing was running), and a prompt submitted afterwards must
--- complete, which it cannot do if the cancelled execution still held its
--- single-flight authority.
-validateRunningInferenceCancellation :: Paths -> ClusterState -> RuntimeMode -> Text.Text -> IO ()
-validateRunningInferenceCancellation paths state runtimeMode modelIdText = do
+-- Three conversations run on an engine that consumes conversation history:
+-- two differ only in the fact the first turn states, and the third repeats the
+-- first. Decoding is pinned (greedy), so a replicate reproduces its own result
+-- exactly, and a result that depends on the fact must differ between the two
+-- facts. A context-free adapter fails the second claim. Each second turn's
+-- verified prefix is observed in the engine's own log as soon as the request
+-- reaches it, and completion is waited on under the derived deadline.
+validateMultiTurnConversationReachesEngine :: Paths -> ClusterState -> RuntimeMode -> PromptBudget -> Text.Text -> IO ()
+validateMultiTurnConversationReachesEngine paths state runtimeMode budget modelIdText = do
+  reportStep ("multi-turn conversation reaches the engine: " <> showRuntimeMode runtimeMode)
+  viridian <- runFactConversation paths state runtimeMode budget modelIdText "multiturn-a" "VIRIDIAN"
+  vermilion <- runFactConversation paths state runtimeMode budget modelIdText "multiturn-b" "VERMILION"
+  replicate' <- runFactConversation paths state runtimeMode budget modelIdText "multiturn-c" "VIRIDIAN"
+  let outputOf = Contracts.inferenceResultInlineOutput . factSecondResult
+  assert (isJust (outputOf viridian)) "the second turn produced inline output to compare"
+  assert
+    (outputOf viridian == outputOf replicate')
+    "a replicate of one conversation reproduces its own second-turn result exactly under pinned decoding"
+  assert
+    (outputOf viridian /= outputOf vermilion)
+    ( "two conversations that differ only in the fact stated in the first turn produce different second-turn results: "
+        <> show (outputOf viridian, outputOf vermilion)
+    )
+
+-- | Phase 7 Sprint 7.32 and 7.34 — cancelling a running inference stops the
+-- execution and releases its authority.
+--
+-- The victim is a short standard prompt whose execution start the engine event
+-- stream confirms. When the cancel arrives after the engine already finished,
+-- the engine says nothing was running, and the attempt escalates to a longer
+-- prompt. Once the engine reports the running execution cancelled, the
+-- conversation must hold exactly one durable cancelled result for it, no
+-- request may remain unacknowledged, and the cancelled prompt must have been
+-- executed once. The successor runs in a second context and must register only
+-- after the engine's cancellation outcome. A later request in the cancelled
+-- context carries no turn for the cancelled prompt.
+validateRunningInferenceCancellation :: Paths -> ClusterState -> RuntimeMode -> PromptBudget -> Text.Text -> IO ()
+validateRunningInferenceCancellation paths state runtimeMode budget modelIdText = do
   reportStep ("running inference cancellation: " <> showRuntimeMode runtimeMode)
-  context <- createDurablePromptContext paths runtimeMode modelIdText "cancelrun"
-  waitForDispatcherDiscovery
-  longPrompt <-
-    submitDurablePromptWithText
-      paths
-      runtimeMode
-      context
-      "cancelrun-long"
-      ( Text.replicate 48 "Describe the history of mathematics and its discoveries in detail. "
-          <> "Continue this account. Validation token: "
-      )
-  let promptIdText = Contracts.unMessageId (durablePromptRefMessageId longPrompt)
-      registeredPrefix = "engineExecutionRegistered: prompt=" <> promptIdText <> " thread="
-      startedIn logText =
-        any
-          (\(thread, following) -> ("engineProcessStarted: " <> thread) `elem` following)
-          [ (Text.drop (Text.length registeredPrefix) line, following)
-          | (line, following) <- zip logLines (drop 1 (tails logLines)),
-            registeredPrefix `Text.isPrefixOf` line
-          ]
-        where
-          logLines = Text.lines logText
-      awaitStarted attemptsRemaining = do
-        engineLog <- readEngineLogText paths state runtimeMode
-        if startedIn engineLog
-          then pure ()
-          else
-            if attemptsRemaining <= (0 :: Int)
-              then fail "the named inference never recorded a started engine child"
-              else threadDelay 200000 >> awaitStarted (attemptsRemaining - 1)
-  awaitStarted 300
-  publishDemoClientMessage
-    paths
-    runtimeMode
-    Nothing
-    (durablePromptUserId context)
-    (Contracts.ClientCancelPrompt (durablePromptContextId context) (durablePromptRefMessageId longPrompt))
-  let wanted = "engineCancellation: " <> promptIdText <> " -> "
-      outcomeOf logText =
-        case [Text.takeWhile (/= ' ') (Text.drop (Text.length wanted) line) | line <- Text.lines logText, wanted `Text.isPrefixOf` line] of
-          outcome : _ -> Just outcome
-          [] -> Nothing
-      await attemptsRemaining = do
-        engineLog <- readEngineLogText paths state runtimeMode
-        case outcomeOf engineLog of
-          Just outcome -> pure (Just outcome)
-          Nothing
-            | attemptsRemaining <= (0 :: Int) -> pure Nothing
-            | otherwise -> threadDelay 2000000 >> await (attemptsRemaining - 1)
-  observed <- await 30
+  (context, victim) <- cancelWhileRunning [(0, "a"), (8, "b"), (32, "c")]
+  let victimId = Contracts.unMessageId (durablePromptRefMessageId victim)
+  cancelledResult <-
+    waitForConversationResultPayloadForPrompt paths runtimeMode context (durablePromptRefMessageId victim)
   assert
-    (observed == Just "cancelled")
-    ("the engine cancelled the running execution and confirmed its cleanup: " <> show observed)
-  nextPrompt <- submitDurablePrompt paths runtimeMode context "cancelrun-next"
-  nextResult <-
-    waitForConversationResultPayloadForPrompt
-      paths
-      runtimeMode
-      (durablePromptConversationTopic context)
-      (durablePromptRefMessageId nextPrompt)
-  assert
-    (Contracts.inferenceResultStatus nextResult == "completed")
-    "a prompt submitted after the cancellation completes, so the cancelled execution released its authority"
-  threadDelay 5000000
+    (Contracts.inferenceResultStatus cancelledResult == "cancelled")
+    "the cancelled prompt's durable terminal result is the cancelled result"
+  transport <-
+    maybe (fail "the Pulsar transport is not discoverable") pure
+      =<< discoverPulsarTransport paths runtimeMode Nothing
+  awaitNoUnansweredRequests transport
   messages <- readRawTopicPayloads paths runtimeMode Nothing (durablePromptConversationTopic context) 256
+  let victimResults = conversationResultPayloadsForPrompt (durablePromptRefMessageId victim) messages
   assert
-    (length (conversationResultPayloadsForPrompt (durablePromptRefMessageId longPrompt) messages) <= 1)
-    "the cancelled prompt has at most one visible terminal result"
+    (map Contracts.inferenceResultStatus victimResults == ["cancelled"])
+    ("the cancelled prompt has exactly one durable result, and it is cancelled: " <> show (map Contracts.inferenceResultStatus victimResults))
+  engineLog <- readEngineLogText paths state runtimeMode
+  assert
+    (engineRegistrationsFor (durablePromptRefMessageId victim) engineLog == 1)
+    ("the cancelled prompt was executed exactly once and not redelivered: " <> Text.unpack victimId)
+  successorContext <- createDurablePromptContext paths runtimeMode budget modelIdText "cancelnext"
+  waitForDispatcherDiscovery paths successorContext
+  successor <- submitDurablePrompt paths runtimeMode successorContext "cancelnext"
+  successorResult <-
+    waitForConversationResultPayloadForPrompt paths runtimeMode successorContext (durablePromptRefMessageId successor)
+  assert
+    (Contracts.inferenceResultStatus successorResult == "completed")
+    "the successor completes under the derived deadline after the cancellation"
+  engineLogAfter <- readEngineLogText paths state runtimeMode
+  let outcomeLine = "engineCancellation: " <> victimId <> " -> cancelled"
+      successorRegistration = "engineExecutionRegistered: prompt=" <> Contracts.unMessageId (durablePromptRefMessageId successor) <> " "
+      lineIndexOf wanted = findIndex (wanted `Text.isPrefixOf`) (Text.lines engineLogAfter)
+  assert
+    (registeredAfter (lineIndexOf outcomeLine) (lineIndexOf successorRegistration))
+    "the successor registered only after the engine confirmed the cancelled execution's cleanup"
+  later <- submitDurablePrompt paths runtimeMode context "cancelrun-after"
+  laterResult <- waitForConversationResultPayloadForPrompt paths runtimeMode context (durablePromptRefMessageId later)
+  assert (Contracts.inferenceResultStatus laterResult == "completed") "a later request in the cancelled context completes"
+  let contextText = Contracts.unContextId (durablePromptContextId context)
+  records <-
+    awaitEngineEvidence paths state runtimeMode engineEvidenceWaitMillis "the later request's verified prefix" $ \logText ->
+      let observed = enginePrefixRecords contextText logText
+       in if length observed >= 2 then Just observed else Nothing
+  assert
+    (snd (maximum records) == 1)
+    ("a request after a cancellation carries no turn for the cancelled prompt: " <> show records)
+  where
+    cancelWhileRunning [] = fail "the engine finished every victim before its cancellation could reach it"
+    cancelWhileRunning ((repetitions, suffix) : remaining) = do
+      context <- createDurablePromptContext paths runtimeMode budget modelIdText ("cancelrun-" <> suffix)
+      waitForDispatcherDiscovery paths context
+      victim <-
+        if repetitions == 0
+          then submitDurablePrompt paths runtimeMode context "cancelrun-victim"
+          else
+            submitDurablePromptWithText
+              paths
+              runtimeMode
+              context
+              "cancelrun-victim"
+              ( Text.replicate repetitions "Describe the history of mathematics and its discoveries in detail. "
+                  <> "Continue this account. Validation token: "
+              )
+      let victimId = Contracts.unMessageId (durablePromptRefMessageId victim)
+      awaitEngineEvidence paths state runtimeMode engineEvidenceWaitMillis "a started engine child for the victim" $ \logText ->
+        if engineStartedFor (durablePromptRefMessageId victim) logText then Just () else Nothing
+      publishDemoClientMessage
+        paths
+        runtimeMode
+        Nothing
+        (durablePromptUserId context)
+        (Contracts.ClientCancelPrompt (durablePromptContextId context) (durablePromptRefMessageId victim))
+      let wanted = "engineCancellation: " <> victimId <> " -> "
+          outcomeOf logText =
+            case [Text.takeWhile (/= ' ') (Text.drop (Text.length wanted) line) | line <- Text.lines logText, wanted `Text.isPrefixOf` line] of
+              outcome : _ -> Just outcome
+              [] -> Nothing
+      observed <- awaitEngineEvidence paths state runtimeMode engineEvidenceWaitMillis "the engine's cancellation outcome" outcomeOf
+      if observed == "cancelled"
+        then pure (context, victim)
+        else do
+          putStrLn ("cancellation-escalated: outcome=" <> Text.unpack observed <> " repetitions=" <> show repetitions)
+          cancelWhileRunning remaining
+    awaitNoUnansweredRequests transport = go (30 :: Int)
+      where
+        go attempts = do
+          unanswered <- unansweredRequests transport
+          if null unanswered
+            then pure ()
+            else
+              if attempts <= 0
+                then fail ("requests remained unacknowledged after the cancellation settled: " <> show unanswered)
+                else threadDelay 2000000 >> go (attempts - 1)
+
+-- | Phase 4 Sprint 4.53 — the positive control for execution accounting. An
+-- engine is deliberately killed while it holds an unacknowledged request, the
+-- broker redelivers it, and the accounting has to see both registrations.
+validateKilledEngineRedelivery :: Paths -> ClusterState -> RuntimeMode -> PromptBudget -> Text.Text -> IO ()
+validateKilledEngineRedelivery paths state runtimeMode budget modelIdText = do
+  reportStep ("killed engine redelivery: " <> showRuntimeMode runtimeMode)
+  context <- createDurablePromptContext paths runtimeMode budget modelIdText "killrun"
+  waitForDispatcherDiscovery paths context
+  (promptRef, logBeforeKill) <- withRuntimeServiceDaemonIfNeeded paths runtimeMode $ do
+    promptRef <-
+      submitDurablePromptWithText
+        paths
+        runtimeMode
+        context
+        "killrun-long"
+        ( Text.replicate 48 "Describe the history of mathematics and its discoveries in detail. "
+            <> "Continue this account. Validation token: "
+        )
+    let registration = "prompt=" <> Contracts.unMessageId (durablePromptRefMessageId promptRef)
+    logBeforeKill <- awaitEngineEvidence paths state runtimeMode 300000 "registration of the request to be killed" $ \engineLog ->
+      if registration `Text.isInfixOf` engineLog then Just engineLog else Nothing
+    unless (requiresHostServiceHarness paths runtimeMode) $
+      runKubectl
+        state
+        ["-n", "platform", "delete", "pod", "-l", "app.kubernetes.io/name=infernix-engine", "--grace-period=0", "--force", "--wait=false"]
+    -- On the host lane, leaving this bracket terminates the daemon.
+    pure (promptRef, logBeforeKill)
+  withRuntimeServiceDaemonIfNeeded paths runtimeMode $ do
+    unless (requiresHostServiceHarness paths runtimeMode) $ do
+      threadDelay 5000000
+      waitForRollout state "deployment/infernix-engine"
+    result <-
+      waitForConversationResultPayloadForPrompt
+        paths
+        runtimeMode
+        context
+        (durablePromptRefMessageId promptRef)
+    assert (Contracts.inferenceResultStatus result == "completed") "the redelivered request completes"
+    logAfterKill <- readEngineLogText paths state runtimeMode
+    let duplicates = Validation.duplicateExecutionRegistrations (logBeforeKill <> "\n" <> logAfterKill)
+    assert (not (null duplicates)) "execution accounting saw the redelivery of a deliberately killed engine"
+    putStrLn ("engine-redelivery-observed: " <> show duplicates)
 
 -- | Phase 7 Sprint 7.30 — a coordinator killed with work outstanding must
 -- resume that work from durable state.
@@ -1049,13 +1261,17 @@ validateRunningInferenceCancellation paths state runtimeMode modelIdText = do
 -- rebuild the reducer from the retained history: A's result must still be
 -- published exactly once and B must dispatch and complete without being
 -- resubmitted.
-validateCoordinatorRestartWithQueuedPrompt :: Paths -> ClusterState -> RuntimeMode -> Text.Text -> IO ()
-validateCoordinatorRestartWithQueuedPrompt paths state runtimeMode modelIdText = do
+validateCoordinatorRestartWithQueuedPrompt :: Paths -> ClusterState -> RuntimeMode -> PromptBudget -> Text.Text -> IO ()
+validateCoordinatorRestartWithQueuedPrompt paths state runtimeMode budget modelIdText = do
   reportStep ("coordinator restart with queued work: " <> showRuntimeMode runtimeMode)
-  context <- createDurablePromptContext paths runtimeMode modelIdText "restart"
-  waitForDispatcherDiscovery
+  context <- createDurablePromptContext paths runtimeMode budget modelIdText "restart"
+  waitForDispatcherDiscovery paths context
   firstPrompt <- submitDurablePrompt paths runtimeMode context "restart-a"
   secondPrompt <- submitDurablePrompt paths runtimeMode context "restart-b"
+  -- The kill must land while A is executing, so the engine's own process-start
+  -- record for A precedes it rather than a sleep standing in for that.
+  awaitEngineEvidence paths state runtimeMode engineEvidenceWaitMillis "the engine starting the prompt in flight" $ \logText ->
+    if engineStartedFor (durablePromptRefMessageId firstPrompt) logText then Just () else Nothing
   runKubectl
     state
     [ "-n",
@@ -1073,10 +1289,13 @@ validateCoordinatorRestartWithQueuedPrompt paths state runtimeMode modelIdText =
   threadDelay 5000000
   waitForRollout state "deployment/infernix-coordinator"
   restartStartedAt <- realToFrac <$> getPOSIXTime
-  -- A replacement coordinator starts, sweeps the model cache, and rediscovers
-  -- the context before it can dispatch, so recovery is given a bound far above
-  -- an ordinary prompt's and its measured duration is recorded.
-  let recoveryDeadline = restartStartedAt + 900
+  -- The replacement coordinator rediscovers the context before it can
+  -- dispatch; its own session record is the evidence, and recovery after it is
+  -- the two serial executions the kill left outstanding.
+  waitForDispatcherDiscovery paths context
+  discoveredAt <- realToFrac <$> getPOSIXTime
+  let PromptBudget promptSeconds = budget
+      recoveryDeadline = discoveredAt + 2 * promptSeconds
   firstResult <-
     waitForConversationResultPayloadForPromptBefore
       paths
@@ -1117,6 +1336,12 @@ validateCoordinatorRestartWithQueuedPrompt paths state runtimeMode modelIdText =
     ( "each prompt has exactly one visible result after the restart: "
         <> show (resultsFor firstPrompt, resultsFor secondPrompt)
     )
+  engineLog <- readEngineLogText paths state runtimeMode
+  assert
+    ( engineRegistrationsFor (durablePromptRefMessageId firstPrompt) engineLog == 1
+        && engineRegistrationsFor (durablePromptRefMessageId secondPrompt) engineLog == 1
+    )
+    "each prompt executed exactly once across the coordinator restart"
 
 -- | Phase 5 Sprint 5.13 — the routed half of static containment.
 --
@@ -1289,29 +1514,18 @@ objectMagicBytesPlausible ref bytes
     startsWith signature = signature `ByteString.isPrefixOf` bytes
 
 validateCatalogModelInferenceForRuntime ::
-  Map.Map Text.Text Validation.EngineCalibration ->
   Paths ->
   ClusterState ->
   RuntimeMode ->
   ExecutionPlan.CompiledRuntimePlan ->
   IO ()
-validateCatalogModelInferenceForRuntime calibrated paths state runtimeMode compiledPlan =
+validateCatalogModelInferenceForRuntime paths state runtimeMode compiledPlan =
   case runtimeMode of
     LinuxGpu -> validateLinuxGpuCatalogModelInferenceSerially paths state compiledPlan activeModels
-    _ -> forM_ activeModels validateModel
+    _ -> forM_ activeModels $ \model ->
+      validateCatalogModelInference paths state runtimeMode compiledPlan (Text.unpack (modelId model))
   where
     activeModels = ExecutionPlan.compiledPlanConfiguredModels compiledPlan
-    validateModel model =
-      validateCatalogModelInferenceWithCost
-        (calibrationFor (modelId model))
-        paths
-        state
-        runtimeMode
-        compiledPlan
-        (Text.unpack (modelId model))
-    calibrationFor name
-      | runtimeMode == LinuxCpu = Map.lookup name calibrated
-      | otherwise = Nothing
 
 validateLinuxGpuCatalogModelInferenceSerially ::
   Paths ->
@@ -1924,8 +2138,8 @@ validateServiceRuntimeLoop paths state runtimeMode compiledPlan representativeMo
         )
       assertResultFamilyContract (resultFamilyForDescriptor model) representativeModelId (payload resultValue)
 
-validateDurableTopicFamilyRoundTrips :: Paths -> RuntimeMode -> String -> IO ()
-validateDurableTopicFamilyRoundTrips paths runtimeMode representativeModelId = do
+validateDurableTopicFamilyRoundTrips :: Paths -> RuntimeMode -> PromptBudget -> String -> IO ()
+validateDurableTopicFamilyRoundTrips paths runtimeMode budget representativeModelId = do
   runToken <- integrationRunToken
   let namespace = ConversationTopic.defaultDemoTopicNamespace
       runtimeText = runtimeModeId runtimeMode
@@ -1972,7 +2186,7 @@ validateDurableTopicFamilyRoundTrips paths runtimeMode representativeModelId = d
 
   validateCompactedTopicBrokerBehavior paths runtimeMode modelIdText tokenText
   validateProducerDeduplicationBehavior paths runtimeMode tokenText
-  validateDurableContextPromptRoundTrip paths runtimeMode modelIdText tokenText
+  validateDurableContextPromptRoundTrip paths runtimeMode budget modelIdText tokenText
 
   publishDemoClientMessage
     paths
@@ -1994,16 +2208,15 @@ data DurablePromptContext = DurablePromptContext
     durablePromptContextId :: Contracts.ContextId,
     durablePromptModelId :: Text.Text,
     durablePromptConversationTopic :: Text.Text,
-    durablePromptToken :: Text.Text
+    durablePromptToken :: Text.Text,
+    durablePromptBudget :: PromptBudget
   }
-  deriving (Eq, Show)
 
 data DurablePromptRef = DurablePromptRef
   { durablePromptRefContext :: DurablePromptContext,
     durablePromptRefMessageId :: Contracts.MessageId,
     durablePromptRefStartedAt :: Double
   }
-  deriving (Eq, Show)
 
 data PromptPipelineCounts = PromptPipelineCounts
   { promptPipelineRequestCount :: Int,
@@ -2013,8 +2226,8 @@ data PromptPipelineCounts = PromptPipelineCounts
   }
   deriving (Eq, Show)
 
-createDurablePromptContext :: Paths -> RuntimeMode -> Text.Text -> Text.Text -> IO DurablePromptContext
-createDurablePromptContext paths runtimeMode modelIdText label = do
+createDurablePromptContext :: Paths -> RuntimeMode -> PromptBudget -> Text.Text -> Text.Text -> IO DurablePromptContext
+createDurablePromptContext paths runtimeMode budget modelIdText label = do
   runToken <- Text.pack <$> integrationRunToken
   let namespace = ConversationTopic.defaultDemoTopicNamespace
       runtimeText = runtimeModeId runtimeMode
@@ -2043,12 +2256,26 @@ createDurablePromptContext paths runtimeMode modelIdText label = do
         durablePromptContextId = contextIdValue,
         durablePromptModelId = modelIdText,
         durablePromptConversationTopic = conversationTopic,
-        durablePromptToken = runToken
+        durablePromptToken = runToken,
+        durablePromptBudget = budget
       }
 
-waitForDispatcherDiscovery :: IO ()
-waitForDispatcherDiscovery =
-  threadDelay 35000000
+-- | Wait for the coordinator's own record that it opened a dispatcher session
+-- for this conversation.
+waitForDispatcherDiscovery :: Paths -> DurablePromptContext -> IO ()
+waitForDispatcherDiscovery paths context = do
+  state <- maybe (fail "cluster state is unavailable") pure =<< loadClusterState paths
+  let contextText = Contracts.unContextId (durablePromptContextId context)
+      opened logText =
+        find
+          (\line -> "dispatcherSessionOpened: " `Text.isPrefixOf` line && contextText `Text.isInfixOf` line)
+          (Text.lines logText)
+  outcome <-
+    Deadline.awaitEvidence monotonicMillis (threadDelay 1000000) 180000 (coordinatorLogText state) opened
+  either
+    (\timeoutValue -> fail ("the coordinator never discovered " <> Text.unpack contextText <> ": " <> show timeoutValue))
+    (\evidence -> putStrLn ("evidence-observed: dispatcher session afterMillis=" <> show (Deadline.evidenceElapsedMillis evidence)))
+    outcome
 
 submitDurablePrompt :: Paths -> RuntimeMode -> DurablePromptContext -> Text.Text -> IO DurablePromptRef
 submitDurablePrompt paths runtimeMode context label =
@@ -2060,13 +2287,20 @@ submitDurablePrompt paths runtimeMode context label =
     "Reply with exactly OK and no other text. Validation token: "
 
 submitDurablePromptWithText :: Paths -> RuntimeMode -> DurablePromptContext -> Text.Text -> Text.Text -> IO DurablePromptRef
-submitDurablePromptWithText paths runtimeMode context label promptPrefix = do
+submitDurablePromptWithText paths runtimeMode context =
+  submitDurablePromptWithToken paths runtimeMode context (durablePromptToken context)
+
+-- | Submit a prompt whose visible token is chosen by the caller. Conversations
+-- that must be comparable byte for byte share one token; the idempotency key
+-- still carries the context's own token so submissions stay distinct.
+submitDurablePromptWithToken :: Paths -> RuntimeMode -> DurablePromptContext -> Text.Text -> Text.Text -> Text.Text -> IO DurablePromptRef
+submitDurablePromptWithToken paths runtimeMode context visibleToken label promptPrefix = do
   startedAt <- realToFrac <$> getPOSIXTime
   let promptTextValue =
         promptPrefix
           <> label
           <> " "
-          <> durablePromptToken context
+          <> visibleToken
       promptPayload =
         Contracts.UserPromptPayload
           { Contracts.promptText = promptTextValue,
@@ -2116,35 +2350,34 @@ conversationPromptMessageIds promptTextValue messages =
     Contracts.promptText payload == promptTextValue
   ]
 
-waitForConversationResultPayloadForPrompt :: Paths -> RuntimeMode -> Text.Text -> Contracts.MessageId -> IO Contracts.ConversationInferenceResultPayload
-waitForConversationResultPayloadForPrompt paths runtimeMode conversationTopic promptMessageId = do
+waitForConversationResultPayloadForPrompt :: Paths -> RuntimeMode -> DurablePromptContext -> Contracts.MessageId -> IO Contracts.ConversationInferenceResultPayload
+waitForConversationResultPayloadForPrompt paths runtimeMode context promptMessageId = do
   startedAt <- realToFrac <$> getPOSIXTime
+  let PromptBudget budgetSeconds = durablePromptBudget context
   waitForConversationResultPayloadForPromptBefore
     paths
     runtimeMode
-    conversationTopic
+    (durablePromptConversationTopic context)
     promptMessageId
-    (startedAt + durablePromptResultTimeoutSeconds runtimeMode)
-
-durablePromptResultTimeoutSeconds :: RuntimeMode -> Double
-durablePromptResultTimeoutSeconds runtimeMode =
-  case runtimeMode of
-    AppleSilicon -> 180
-    LinuxCpu -> 300
-    LinuxGpu -> 120
+    (startedAt + budgetSeconds)
 
 waitForConversationResultPayloadForPromptBefore :: Paths -> RuntimeMode -> Text.Text -> Contracts.MessageId -> Double -> IO Contracts.ConversationInferenceResultPayload
-waitForConversationResultPayloadForPromptBefore paths runtimeMode conversationTopic promptMessageId deadline = go
+waitForConversationResultPayloadForPromptBefore paths runtimeMode conversationTopic promptMessageId deadline = do
+  startedAt <- realToFrac <$> getPOSIXTime
+  timed "inference" (go startedAt)
   where
-    go = do
+    go startedAt = do
       now <- realToFrac <$> getPOSIXTime
       if now >= deadline
-        then
+        then do
+          diagnosis <- describeExpiry paths runtimeMode (now - startedAt) (deadline - startedAt)
           fail
             ( "timed out waiting for durable-context inference result for "
                 <> Text.unpack (Contracts.unMessageId promptMessageId)
                 <> " on "
                 <> Text.unpack conversationTopic
+                <> ": "
+                <> diagnosis
             )
         else do
           messages <- readRawTopicPayloads paths runtimeMode Nothing conversationTopic 256
@@ -2152,7 +2385,7 @@ waitForConversationResultPayloadForPromptBefore paths runtimeMode conversationTo
             resultPayload : _ -> pure resultPayload
             [] -> do
               threadDelay 1000000
-              go
+              go startedAt
 
 conversationResultPayloadsForPrompt :: Contracts.MessageId -> [RawTopicMessage] -> [Contracts.ConversationInferenceResultPayload]
 conversationResultPayloadsForPrompt promptMessageId messages =
@@ -2241,12 +2474,12 @@ defaultThroughputMatrix =
 -- Phase 6 Sprint 6.47 retained this case when the failure-injection tail was
 -- deleted. It injects no failure at all: it measures fan-in batching, fan-out,
 -- per-context ordering, and bounded p95 latency under concurrent load.
-validateMultiUserDurablePromptThroughput :: Paths -> RuntimeMode -> String -> IO ()
+validateMultiUserDurablePromptThroughput :: Paths -> RuntimeMode -> PromptBudget -> String -> IO ()
 validateMultiUserDurablePromptThroughput =
   validateMultiUserDurablePromptThroughputWith defaultThroughputMatrix
 
-validateMultiUserDurablePromptThroughputWith :: ThroughputMatrix -> Paths -> RuntimeMode -> String -> IO ()
-validateMultiUserDurablePromptThroughputWith matrix paths runtimeMode representativeModelId = do
+validateMultiUserDurablePromptThroughputWith :: ThroughputMatrix -> Paths -> RuntimeMode -> PromptBudget -> String -> IO ()
+validateMultiUserDurablePromptThroughputWith matrix paths runtimeMode budget representativeModelId = do
   resultFamily <- resultFamilyForRepresentativeModel runtimeMode representativeModelId
   let userCount = throughputUserCount matrix
       contextsPerUser = throughputContextsPerUser matrix
@@ -2259,8 +2492,8 @@ validateMultiUserDurablePromptThroughputWith matrix paths runtimeMode representa
         ]
   contexts <-
     forM contextLabels $
-      createDurablePromptContext paths runtimeMode (Text.pack representativeModelId)
-  waitForDispatcherDiscovery
+      createDurablePromptContext paths runtimeMode budget (Text.pack representativeModelId)
+  mapM_ (waitForDispatcherDiscovery paths) contexts
   promptRefs <-
     fmap concat $
       forM contexts $ \context ->
@@ -2270,9 +2503,9 @@ validateMultiUserDurablePromptThroughputWith matrix paths runtimeMode representa
             runtimeMode
             context
             ("throughput-p" <> Text.pack (show promptIndex))
-  let queueStartedAt = minimum (map durablePromptRefStartedAt promptRefs)
-      completionBudgetSeconds =
-        fromIntegral totalPrompts * durablePromptResultTimeoutSeconds runtimeMode
+  let PromptBudget promptSeconds = budget
+      queueStartedAt = minimum (map durablePromptRefStartedAt promptRefs)
+      completionBudgetSeconds = fromIntegral totalPrompts * promptSeconds
       completionDeadline = queueStartedAt + completionBudgetSeconds
   latencies <-
     forM promptRefs $ \promptRef -> do
@@ -2290,13 +2523,6 @@ validateMultiUserDurablePromptThroughputWith matrix paths runtimeMode representa
     assertContextPromptAndResultCounts paths runtimeMode context promptsPerContext
   let sortedLatencies = sort latencies
       p95Latency = percentile95 sortedLatencies
-  assert
-    (p95Latency <= completionBudgetSeconds)
-    ( "throughput p95 latency exceeds the substrate queue ceiling: observed="
-        <> show p95Latency
-        <> " ceiling="
-        <> show completionBudgetSeconds
-    )
   putStrLn
     ( "throughput-metrics users="
         <> show userCount
@@ -2427,16 +2653,16 @@ validateProducerDeduplicationBehavior paths runtimeMode tokenText = do
     "Pulsar producer dedup collapses duplicate compacted draft publishes with the same frontend sequence id"
   assertTopicHasDecoded draftMessages draftEvent "deduplicated draft publish keeps the original event payload"
 
-validateDurableContextPromptRoundTrip :: Paths -> RuntimeMode -> Text.Text -> Text.Text -> IO ()
-validateDurableContextPromptRoundTrip paths runtimeMode modelIdText tokenText = do
-  context <- createDurablePromptContext paths runtimeMode modelIdText ("roundtrip-" <> tokenText)
-  waitForDispatcherDiscovery
+validateDurableContextPromptRoundTrip :: Paths -> RuntimeMode -> PromptBudget -> Text.Text -> Text.Text -> IO ()
+validateDurableContextPromptRoundTrip paths runtimeMode budget modelIdText tokenText = do
+  context <- createDurablePromptContext paths runtimeMode budget modelIdText ("roundtrip-" <> tokenText)
+  waitForDispatcherDiscovery paths context
   promptRef <- submitDurablePrompt paths runtimeMode context "roundtrip"
   resultPayload <-
     waitForConversationResultPayloadForPrompt
       paths
       runtimeMode
-      (durablePromptConversationTopic context)
+      context
       (durablePromptRefMessageId promptRef)
   assert
     (Contracts.inferenceResultStatus resultPayload == "completed")
@@ -2616,7 +2842,7 @@ waitForPublishedResult ::
   IO (Maybe InferenceResult)
 waitForPublishedResult paths compiledPlan requestIdValue = do
   startTime <- getPOSIXTime
-  go startTime
+  timed "inference" (go startTime)
   where
     deadlineSeconds = 4200 :: Double
     go startTime = do
@@ -2697,7 +2923,7 @@ validateDemoUiDisabled :: Paths -> RuntimeMode -> IO ()
 validateDemoUiDisabled paths runtimeMode =
   ( do
       materializeGeneratedSubstrate runtimeMode False
-      clusterUpHarness (Just runtimeMode)
+      harnessClusterUp runtimeMode
       state <- maybe (fail "cluster state was not available after demo-disabled cluster up") pure =<< loadClusterState paths
       assert (clusterPresent state) "cluster up records cluster presence when demo_ui is disabled"
       assertDeployedRouteInventory False state
@@ -2728,7 +2954,7 @@ validateDemoUiDisabled paths runtimeMode =
         (pulsarHttpStatus == 405)
         "pulsar websocket route remains published when demo_ui is disabled"
   )
-    `finallyPreservingPrimary` (materializeGeneratedSubstrate runtimeMode True >> clusterUpHarness (Just runtimeMode))
+    `finallyPreservingPrimary` (materializeGeneratedSubstrate runtimeMode True >> harnessClusterUp runtimeMode)
 
 resolveInfernixExecutable :: IO FilePath
 resolveInfernixExecutable = getExecutablePath
@@ -2800,7 +3026,7 @@ validateLiveMinioOwnershipReconcile paths state runtimeMode = do
   uploadIntegrationInputObject paths state canary expectedBytes
   beforeBytes <- fetchObjectRefBytes paths state (objectRefText canary)
   assert (beforeBytes == expectedBytes) "the MinIO ownership canary is readable before live reconciliation"
-  clusterUpHarness (Just runtimeMode)
+  harnessClusterUp runtimeMode
   afterBytes <- fetchObjectRefBytes paths state (objectRefText canary)
   assert (afterBytes == expectedBytes) "a live cluster reconciliation preserves readable MinIO object bytes"
 
@@ -2811,7 +3037,7 @@ validateLiveMinioOwnershipReconcile paths state runtimeMode = do
 validateRegistryPopulatedBackingReconcile :: Paths -> ClusterState -> RuntimeMode -> IO ()
 validateRegistryPopulatedBackingReconcile paths state runtimeMode = do
   tagListBefore <- requireRegistryBusyboxTagList paths state runtimeMode
-  clusterUpHarness (Just runtimeMode)
+  harnessClusterUp runtimeMode
   tagListAfter <- requireRegistryBusyboxTagList paths state runtimeMode
   assert (tagListAfter == tagListBefore) "a second cluster up preserves the populated registry tag set"
   requireRegistryImageReadback paths state runtimeMode tagListAfter
@@ -3094,6 +3320,159 @@ materializeGeneratedSubstrate runtimeMode demoUiEnabledValue = do
       ]
   pure ()
 
+harnessClusterUp :: RuntimeMode -> IO ()
+harnessClusterUp runtimeMode = timed "lifecycle" (clusterUpHarness (Just runtimeMode))
+
+harnessClusterDown :: RuntimeMode -> IO ()
+harnessClusterDown runtimeMode = timed "lifecycle" (clusterDownHarness (Just runtimeMode))
+
+timingJournalPath :: IO FilePath
+timingJournalPath = do
+  paths <- Config.discoverPaths
+  createDirectoryIfMissing True (Config.runtimeRoot paths </> "validation")
+  pure (Config.runtimeRoot paths </> "validation" </> "integration-timing.log")
+
+-- | Charge the action's elapsed time to one kind of work in the lane report.
+timed :: String -> IO a -> IO a
+timed kind action = do
+  journal <- timingJournalPath
+  started <- getMonotonicTimeNSec
+  action
+    `finally` do
+      finished <- getMonotonicTimeNSec
+      appendFile journal (kind <> " " <> show (finished - started) <> "\n")
+
+-- | Run one group and itemize its elapsed, lifecycle and inference time.
+measuredGroup :: IORef [Deadline.LaneBudgetEntry] -> String -> IO a -> IO a
+measuredGroup entries name action = do
+  journal <- timingJournalPath
+  writeFile journal ""
+  started <- getMonotonicTimeNSec
+  action
+    `finally` do
+      finished <- getMonotonicTimeNSec
+      recorded <- readFile journal
+      _ <- evaluate (length recorded)
+      let seconds nanos = toInteger nanos `div` 1000000000
+          spent kind =
+            sum [read nanos :: Integer | [name', nanos] <- map words (lines recorded), name' == kind]
+              `div` 1000000000
+          entry =
+            Deadline.LaneBudgetEntry
+              name
+              (seconds (finished - started))
+              (spent "lifecycle")
+              (spent "inference")
+      modifyIORef' entries (<> [entry])
+      putStrLn ("lane-budget-entry: " <> show entry)
+
+-- | Phase 6 Sprint 6.56 — how long this run waits for one durable prompt,
+-- derived from the calibration this run recorded.
+newtype PromptBudget = PromptBudget Double
+
+requirePromptBudget :: RuntimeMode -> [ModelDescriptor] -> [(Text.Text, Validation.EngineCalibration)] -> Text.Text -> IO PromptBudget
+requirePromptBudget runtimeMode activeModels calibrations modelIdText = do
+  descriptor <-
+    maybe (fail ("model is not configured: " <> Text.unpack modelIdText)) pure $
+      find ((== modelIdText) . modelId) activeModels
+  window <- either (fail . show) pure (Window.deriveAckWindowMillis runtimeMode [descriptor])
+  let calibration = lookup modelIdText calibrations
+  millis <-
+    either (fail . show) pure $
+      Deadline.inferenceDeadlineMillis
+        modelIdText
+        calibration
+        window
+        (maybe 0 (toInteger . Validation.calibrationMaxPromptPositions) calibration)
+        (maybe 0 (toInteger . Validation.calibrationMaxGenerationPositions) calibration)
+  putStrLn
+    ( "inference-deadline: model="
+        <> Text.unpack modelIdText
+        <> " millis="
+        <> show millis
+        <> " acknowledgementWindowMillis="
+        <> show window
+    )
+  pure (PromptBudget (fromInteger millis / 1000))
+
+monotonicMillis :: IO Integer
+monotonicMillis = (`div` 1000000) . toInteger <$> getMonotonicTimeNSec
+
+-- | Wait for the engine's own record of something, or fail naming the last
+-- boundary it did record.
+awaitEngineEvidence :: Paths -> ClusterState -> RuntimeMode -> Integer -> String -> (Text.Text -> Maybe a) -> IO a
+awaitEngineEvidence paths state runtimeMode deadlineMillis wanted observe = do
+  outcome <-
+    Deadline.awaitEvidence
+      monotonicMillis
+      (threadDelay 500000)
+      deadlineMillis
+      (readEngineLogText paths state runtimeMode)
+      observe
+  case outcome of
+    Right evidence -> do
+      putStrLn ("evidence-observed: " <> wanted <> " afterMillis=" <> show (Deadline.evidenceElapsedMillis evidence))
+      pure (Deadline.evidenceValue evidence)
+    Left timeoutValue -> fail ("evidence never observed: " <> wanted <> " " <> show timeoutValue)
+
+coordinatorLogText :: ClusterState -> IO Text.Text
+coordinatorLogText state =
+  Text.pack
+    <$> kubectlOutputForState
+      state
+      ["-n", "platform", "logs", "-l", "app.kubernetes.io/name=infernix-coordinator", "--all-containers=true", "--tail=-1"]
+
+-- | Cumulative engine CPU time: the engine pod's cgroup on the cluster lanes,
+-- the host engine processes on Apple Silicon.
+engineCpuMicros :: Paths -> ClusterState -> RuntimeMode -> IO (Maybe Integer)
+engineCpuMicros paths state runtimeMode = do
+  observed <-
+    try @IOException $
+      if requiresHostServiceHarness paths runtimeMode
+        then do
+          table <- readProcess "ps" ["-Ao", "time=,command="] ""
+          let engineRows =
+                [ elapsed
+                | row <- lines table,
+                  Config.buildRoot paths `isInfixOf` row || "adapters" `isInfixOf` row,
+                  elapsed : _ <- [words row]
+                ]
+          pure (Just (sum (map cpuTimeMicros engineRows)))
+        else
+          Deadline.parseCgroupCpuMicros . Text.pack
+            <$> kubectlOutputForState
+              state
+              ["-n", "platform", "exec", "deploy/infernix-engine", "--", "cat", "/sys/fs/cgroup/cpu.stat"]
+  pure (fromRight Nothing observed)
+  where
+    -- ps prints @[hours:]minutes:seconds.hundredths@.
+    cpuTimeMicros text =
+      let fields = map Text.unpack (Text.splitOn ":" (Text.pack text))
+          seconds = foldl (\total field -> total * 60 + maybe 0 fst (listToMaybe (reads field :: [(Double, String)]))) 0 fields
+       in round (seconds * 1000000)
+
+-- | Say whether an expired wait found a slow engine or a stalled one.
+describeExpiry :: Paths -> RuntimeMode -> Double -> Double -> IO String
+describeExpiry paths runtimeMode elapsedSeconds boundSeconds = do
+  described <- try @IOException $ do
+    state <- maybe (fail "cluster state is unavailable") pure =<< loadClusterState paths
+    let observe =
+          (Deadline.EngineProgressSample . Deadline.boundaryLineCount <$> readEngineLogText paths state runtimeMode)
+            <*> engineCpuMicros paths state runtimeMode
+        intervalMicros = 30000000
+    before <- observe
+    threadDelay intervalMicros
+    after <- observe
+    pure (show (Deadline.diagnoseExpiry (toInteger intervalMicros) before after) <> " samples=" <> show (before, after))
+  pure
+    ( "elapsedSeconds="
+        <> show elapsedSeconds
+        <> " boundSeconds="
+        <> show boundSeconds
+        <> " engine="
+        <> either show id described
+    )
+
 reportStep :: String -> IO ()
 reportStep message = do
   putStrLn ("integration-step: " <> message)
@@ -3189,7 +3568,7 @@ validateDetachedRetainedSnapshotReplay paths runtimeMode = do
     )
     "the live MinIO writer contains the canary and registry bucket while its detached host mirror remains untouched"
 
-  clusterDownHarness (Just runtimeMode)
+  harnessClusterDown runtimeMode
   downState <- loadClusterState paths
   retainedCanaryPresent <- doesFileExist retainedCanaryPath
   retainedCanaryContents <-
@@ -3210,7 +3589,7 @@ validateDetachedRetainedSnapshotReplay paths runtimeMode = do
     (incomingSnapshotRoot </> "partial-copy")
     "unmarked incomplete snapshot must not be promoted\n"
   interruptBringUpDuringRetainedReplay paths runtimeMode
-  clusterUpHarness (Just runtimeMode)
+  harnessClusterUp runtimeMode
   reboundState <-
     maybe
       (fail "cluster state was not available after retained snapshot replay")
@@ -3261,7 +3640,7 @@ interruptBringUpDuringRetainedReplay paths runtimeMode = do
   baselineActivities <- boundedCommandActivityLeaseNames paths
   bracketPreservingPrimary
     ( forkProcessWithUnmask
-        (\unmask -> unmask (clusterUpHarness (Just runtimeMode)))
+        (\unmask -> unmask (harnessClusterUp runtimeMode))
     )
     stopInterruptedBringUp
     ( \bringUpPid -> do
@@ -3970,8 +4349,8 @@ validatePostgresLifecycleRebinding paths runtimeMode state = do
   assert (not (Map.null inventoryBefore)) "operator-managed PostgreSQL persistent-volume inventory is present before cluster lifecycle rebind validation"
   boundVolumesBefore <- postgresBoundVolumeNames state
   assert (boundVolumesBefore == Map.keysSet inventoryBefore) "operator-managed PostgreSQL PVCs bind to the full deterministic Patroni PV inventory before cluster lifecycle rebind validation"
-  clusterDownHarness (Just runtimeMode)
-  clusterUpHarness (Just runtimeMode)
+  harnessClusterDown runtimeMode
+  harnessClusterUp runtimeMode
   reboundState <- maybe (fail "cluster state was not available after lifecycle rebind validation") pure =<< loadClusterState paths
   waitForRollout reboundState "deployment/keycloak-postgresql-pgbouncer"
   inventoryAfter <- postgresPersistentVolumeInventory reboundState

@@ -55,9 +55,8 @@ and the current finding-to-sprint map. Phase 0 is frozen; follow-on work in Phas
 validation provenance, lifecycle authority, artifact reality, web containment, memory observation,
 durable replay, cancellation, media bounds, configuration generation, and evidence retention.
 
-Sprint 1.62 has code-side closure on native Apple Silicon and a native amd64 `linux-cpu` full-suite
-receipt verified through Phase 1. The Apple Silicon full-suite receipt remains open in
-[Wave R1](cohort-validation-waves.md#wave-table).
+Sprint 1.62 verifies each selected cohort receipt through its phase ownership bound; its sign-off is
+recorded in [Recorded Attestations](cohort-validation-waves.md#recorded-attestations).
 
 The existing platform and engine implementations remain the starting point. No code change or
 new validation result is implied by the documentation refactor. In particular, a cache marker is

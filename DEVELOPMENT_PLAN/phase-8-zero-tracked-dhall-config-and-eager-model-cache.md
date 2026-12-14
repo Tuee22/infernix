@@ -1,6 +1,6 @@
 # Phase 8: Zero-Tracked-Dhall Config and Eager Model Cache
 
-**Status**: Active — Sprint 8.15 has validated code-side closure. Wave R8 is the remaining cohort gate.
+**Status**: Done — Sprint 8.15 closed on `apple-silicon` plus native `linux-cpu` ([attestation](cohort-validation-waves.md#recorded-attestations)).
 
 **Referenced by**: [README.md](README.md), [00-overview.md](00-overview.md), [system-components.md](system-components.md), [../documents/architecture/configuration_doctrine.md](../documents/architecture/configuration_doctrine.md), [../documents/engineering/host_tools_manifest.md](../documents/engineering/host_tools_manifest.md), [../documents/engineering/cluster_config_manifest.md](../documents/engineering/cluster_config_manifest.md)
 
@@ -15,9 +15,7 @@
 
 Sprints 8.1–8.14 retain their closed headings and only their established scope. Sprint 8.15 exercises the binary-owned configuration contract against independent controls: a reintroduced handwritten seed record, a payload generated from superseded defaults, and a machine pinned to a system contract it was not generated against are each rejected by the check that targets them.
 
-The existing Phase 8 row in [Recorded Attestations](cohort-validation-waves.md#recorded-attestations) is retained for the source and assertions it records; it does not close these new criteria.
-
-Implementation follows the named code-side prerequisites below; pending accelerator scheduling alone does not block subsequent implementation. Sprint 8.15 code-side closure is implemented and validated on native Linux amd64. The selected sign-off is `apple-silicon` plus native `linux-cpu`, recorded in Wave R8 in [cohort-validation-waves.md](cohort-validation-waves.md), against one frozen implementation. Neither lane has validated the new criteria. A pending wave is validation-only once the machine-independent gates pass.
+The selected sign-off, `apple-silicon` plus native `linux-cpu` on one frozen implementation, is recorded in [Recorded Attestations](cohort-validation-waves.md#recorded-attestations).
 
 ## Current Repo Assessment
 
@@ -1143,9 +1141,9 @@ role's authority.
 
 None.
 
-## Sprint 8.15: Verify Binary-Owned Configuration Across All Consumers [Active]
+## Sprint 8.15: Verify Binary-Owned Configuration Across All Consumers [Done]
 
-**Status**: Active
+**Status**: Done
 **Code-side closure**: The image-seed predicate is exercised against a reintroduced handwritten record, a payload generated from different defaults is compared by decode against the current producer, and a machine pinned to another system contract is refused rather than adopting the one it found. Marker-only local cache directories cannot supply readiness, which Sprint 4.50's observation establishes.
 **Cohort gate**: Wave R8 — selected `apple-silicon` plus native `linux-cpu`.
 **Blocked by**: nothing — Sprint 7.33 code-side closure is validated; Sprint 1.44 supplies the sole seed generator and Sprint 4.50 supplies verified local cache behavior.
@@ -1184,15 +1182,7 @@ configuration contract.
 
 ### Remaining Work
 
-Cohort gate only: record Wave R8's selected `apple-silicon` plus native `linux-cpu` full-suite results
-against one frozen implementation, including the clean launcher build and the deployed role mirrors.
-No new full-suite result is claimed.
-
-**Code-side evidence**: source `dd835d5170057871c1058f2c84eb60f281832b302bd0b8dfb707a1ff2d789bc3`; image `sha256:997585164b5c53ee5fc28f83e71145dd7c838ad12fd3eae359c04e3fd6021db5`; lint `.data/runtime/validation/run-C9tRnL/receipt.json`; unit `.data/runtime/validation/run-QiJT3A/receipt.json`. Sprints 7.30–7.33, 8.15, and 9.12 share this validated snapshot.
-
-## Remaining Work
-
-Cohort gate only: record Wave R8's `apple-silicon` plus native `linux-cpu` full-suite results with appropriately rebuilt packages. Sprint 8.15 has code-side closure; no new cohort result is claimed. Closed sprint headings retain only their established scope; the follow-on criteria are the phase's outstanding work.
+None. Wave closed: `apple-silicon` full suite `run-o3gQ8b` and native-arm64 `linux-cpu` full suite `run-JuzbKG` both passed and settled against one frozen implementation (source inventory SHA-256 `507e2ebd44473c3e34f4459bc17c078dfe1a7b02b7fe58ddb09aeb512ce2d3cb`).
 
 ## Documentation Requirements
 

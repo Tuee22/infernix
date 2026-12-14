@@ -22,6 +22,7 @@ import Data.Aeson.Types qualified as AesonTypes
 import Data.Bits (shiftR, (.&.))
 import Data.ByteString qualified as BS
 import Data.ByteString.Base16 qualified as Base16
+import Data.ByteString.Base64 qualified as Base64Standard
 import Data.ByteString.Base64.URL qualified
 import Data.ByteString.Builder qualified as Builder
 import Data.ByteString.Char8 qualified as ByteString8
@@ -37,6 +38,7 @@ import Data.Map.Strict qualified as Map
 import Data.Map.Strict qualified as MapStrict
 import Data.Maybe (fromMaybe, isJust, isNothing, listToMaybe, mapMaybe)
 import Data.ProtoLens.Field (field)
+import Data.Set qualified as Set
 import Data.Text qualified as Text
 import Data.Text.Encoding qualified as TextEncoding
 import Data.Time (addUTCTime, getCurrentTime)
@@ -242,6 +244,7 @@ import Infernix.Evidence.Lease.Internal qualified as Lease
 import Infernix.Evidence.Readiness qualified as Readiness
 import Infernix.ExecutionPlan qualified as ExecutionPlan
 import Infernix.ExecutionPlan.Properties qualified as ExecutionPlanProperties
+import Infernix.ExecutionPlan.Window qualified as Window
 import Infernix.HostClaimants
   ( ForeignToolchainClaimant (..),
     ProcessRow (..),
@@ -346,6 +349,7 @@ import Infernix.Runtime.Pulsar
     SentinelObservation (..),
     authorizedGeneratedResultObjectRefs,
     buildServiceConsumerSocketPath,
+    buildServiceConsumerSocketPathWithWindow,
     classifyDownloadStatus,
     classifyHeadOutcome,
     coordinatorTopicCapabilities,
@@ -388,6 +392,7 @@ import Infernix.Runtime.Worker
     cgroupObservationWorkerFailure,
     ensureContainedCacheDirectories,
     ensureNativeRunnerContractCacheReady,
+    llamaCompletionText,
     llamaExecutionCost,
     loadWorkerModelCacheConfig,
     nativeArtifactMarkerPathsForTest,
@@ -405,6 +410,7 @@ import Infernix.Topic.Metadata qualified as TopicMetadata
 import Infernix.Types
 import Infernix.Types qualified as Types
 import Infernix.Validation qualified as Validation
+import Infernix.Validation.Deadline qualified as Deadline
 import Infernix.Web.Contracts qualified as Contracts
 import Lens.Family2 qualified as Lens
 import Network.HTTP.Client qualified as HTTP
@@ -3730,23 +3736,78 @@ runCpuExecutionAssertions = do
   checkProjection CpuBFloat16 nativeBrain CpuBFloat16 1
   checkProjection CpuBFloat16 nativeHalf CpuFloat32 2
   checkProjection CpuFloat16 software CpuFloat32 2
+  let context = Aeson.String "native CPU calibration context"
+      sample = Validation.EngineCostSample context
+      training =
+        [sample 200 10 100 2 80, sample 120 10 110 2 90, sample 160 20 90 5 120, sample 220 20 90 5 130]
+  calibration <- either fail pure (Validation.deriveEngineCalibration training)
   assert
-    (Validation.deriveEngineCalibration (Validation.EngineCostSample 10 150) (Validation.EngineCostSample 20 200) == Right (Validation.EngineCalibration 100 5))
-    "engine-side positions and timings derive fixed and per-position costs"
+    ( Validation.calibrationSetupNanoseconds calibration == 440
+        && Validation.calibrationPromptNanosecondsPerPosition calibration == 22
+        && Validation.calibrationGenerationNanosecondsPerPosition calibration == 90
+    )
+    "stage maxima and explicit headroom bound each observed work count"
+  let independent = sample 180 15 160 4 120
+  assert (isRight (Validation.verifyEngineCalibration calibration independent)) "independent stage observations fit the envelope"
+  assert (isLeft (Validation.verifyEngineCalibration calibration (sample 200 10 221 2 100))) "independent stage overrun fails the envelope"
+  assert (isLeft (Validation.verifyEngineCalibration calibration (sample 200 21 200 2 100))) "calibration does not extrapolate beyond observed work"
+  assert (isRight (Validation.verifyEngineCalibration calibration (sample 180 15 160 2 720))) "a short stage keeps the fixed allowance of eight positions"
+  assert (isLeft (Validation.verifyEngineCalibration calibration (sample 180 15 160 2 721))) "a short stage that overruns its fixed allowance still fails"
   assert
-    (isLeft (Validation.deriveEngineCalibration (Validation.EngineCostSample 10 150) (Validation.EngineCostSample 10 200)))
-    "equal position counts cannot calibrate engine cost"
-  let timingLine source = source <> ":       total time =   123.45 ms /    80 tokens\n"
-      completedTiming = timingLine "common_perf_print"
-  forM_ [completedTiming, "0.10.298.918 I " <> completedTiming, "I " <> completedTiming, timingLine "llama_perf_context_print"] $ \output -> do
-    evidence <- maybe (fail "llama.cpp omitted a concrete timing sample") pure (llamaExecutionCost output)
+    (isLeft (Validation.verifyEngineCalibration calibration independent {Validation.sampleContext = Aeson.String "different CPU quota"}))
+    "observations from a different execution context cannot use the envelope"
+  let slow observation =
+        observation
+          { Validation.sampleSetupNanoseconds = Validation.sampleSetupNanoseconds observation * 1000000,
+            Validation.samplePromptNanoseconds = Validation.samplePromptNanoseconds observation * 1000000,
+            Validation.sampleGenerationNanoseconds = Validation.sampleGenerationNanoseconds observation * 1000000
+          }
+  slowCalibration <- either fail pure (Validation.deriveEngineCalibration (map slow training))
+  assert (isRight (Validation.verifyEngineCalibration slowCalibration (slow independent))) "an independently calibrated slower context satisfies the same stage contract"
+  assert (isLeft (Validation.deriveEngineCalibration (take 2 training))) "a two-sample observation cannot calibrate the work range"
+  assert (isLeft (Validation.deriveEngineCalibration (sample 0 0 0 0 0 : training))) "an invalid observation cannot calibrate engine cost"
+
+  let timingLines source =
+        [source <> ": prompt eval time = 20.00 ms / 17 tokens", source <> ": eval time = 23.45 ms / 63 runs", source <> ": total time = 123.45 ms / 80 tokens"]
+      completedTiming = timingLines "common_perf_print"
+      elapsed = 150000000
+      parse = llamaExecutionCost elapsed . unlines
+  forM_ [completedTiming, map ("0.10.298.918 I " <>) completedTiming, map ("I " <>) completedTiming, timingLines "llama_perf_context_print"] $ \output -> do
+    evidence <- maybe (fail "llama.cpp omitted stage timing evidence") pure (parse output)
+    let stages = Lens.view (field @"stages") evidence
     assert
-      (Lens.view (field @"positions") evidence == 80 && Lens.view (field @"elapsedNanoseconds") evidence == 123450000)
-      "the runner's timing line reports the actual position count and duration"
-  assert (isNothing (llamaExecutionCost (completedTiming <> completedTiming))) "multiple runner timings cannot identify one execution"
-  assert (isNothing (llamaExecutionCost ("unrelated I " <> completedTiming))) "a malformed log timestamp cannot attest an engine execution"
-  assert (isNothing (llamaExecutionCost (timingLine "another_command"))) "unrelated timing labels cannot attest an engine execution"
-  assert (isNothing (llamaExecutionCost "common_perf_print: total time = 123.45 ms / -1 tokens")) "negative position counts cannot attest engine cost"
+      ( Lens.view (field @"positions") evidence == 80
+          && Lens.view (field @"elapsedNanoseconds") evidence == elapsed
+          && Lens.view (field @"setupNanoseconds") stages == 106550000
+          && Lens.view (field @"promptPositions") stages == 17
+          && Lens.view (field @"generationPositions") stages == 63
+      )
+      "the runner times actual prompt/decode work and the worker measures the remaining interval"
+  assert (isNothing (parse (completedTiming <> completedTiming))) "duplicate timing blocks cannot identify one execution"
+  assert (isNothing (parse (drop 1 completedTiming))) "partial timing evidence cannot identify separate stages"
+  assert (isNothing (parse (map ("unrelated I " <>) completedTiming))) "a malformed log timestamp cannot attest engine execution"
+  assert (isNothing (parse (timingLines "another_command"))) "unrelated timing labels cannot attest engine execution"
+  let emptyDecode runs total =
+        parse
+          [ "common_perf_print: prompt eval time = 20.00 ms / 17 tokens",
+            "common_perf_print: eval time = 0.00 ms / " <> runs <> " runs (0.00 ms per token, inf tokens per second)",
+            "common_perf_print: total time = 123.45 ms / " <> total <> " tokens"
+          ]
+  stoppedOnFirstToken <- maybe (fail "llama.cpp omitted a first-token-stop observation") pure (emptyDecode "1" "18")
+  let noDecode = Lens.view (field @"stages") stoppedOnFirstToken
+  assert
+    ( Lens.view (field @"positions") stoppedOnFirstToken == 17
+        && Lens.view (field @"generationPositions") noDecode == 0
+        && Lens.view (field @"generationNanoseconds") noDecode == 0
+    )
+    "llama.cpp's rate-display floor does not add a decode step"
+  assert (isNothing (emptyDecode "2" "19")) "a zero-duration record cannot attest multiple decode steps"
+  assert (isNothing (emptyDecode "1" "17")) "llama.cpp's printed total must include the rate-display floor"
+  assert (isNothing (llamaCompletionText " [end of text]\n\n")) "the native runner's notice alone is empty output"
+  assert (llamaCompletionText "  The answer is cat. [end of text]\n\n" == Just "The answer is cat.") "the native runner's text survives removal of its notice"
+  assert
+    (isNothing (parse (take 2 completedTiming <> ["common_perf_print: total time = 123.45 ms / -1 tokens"])))
+    "negative position counts cannot attest engine cost"
 
 runValidationEvidenceAssertions :: FilePath -> IO ()
 runValidationEvidenceAssertions unitRoot = do
@@ -4195,7 +4256,7 @@ runEngineCancellationAssertions = do
         IORef.writeIORef cleanupRan True
       registeredExecution =
         Cancellation.withCancellableExecution registry identity (engineWork `finally` engineCleanup)
-  executionThread <- forkIO (registeredExecution `finally` MVar.putMVar finished ())
+  executionThread <- forkIO (try @Cancellation.ExecutionCancelled registeredExecution >>= MVar.putMVar finished)
   MVar.takeMVar running
   registeredWhileRunning <- Cancellation.registeredExecutionCount registry
   assert (registeredWhileRunning == 1) "a running execution is registered under its durable identity"
@@ -4215,7 +4276,9 @@ runEngineCancellationAssertions = do
     "the cancellation returns only after the execution's own cleanup has run, not when the interrupt was delivered"
 
   settled <- timeout (10 * 1000000) (MVar.takeMVar finished)
-  assert (isJust settled) "the cancelled execution thread completes rather than being left held"
+  assert
+    (settled == Just (Left Cancellation.ExecutionCancelled))
+    "a cancellation reaches the caller as its own typed outcome, which settles the request instead of redelivering it"
   registeredAfter <- Cancellation.registeredExecutionCount registry
   assert (registeredAfter == 0) "a completed execution deregisters, so a later cancel reports nothing running"
   _ <- pure executionThread
@@ -4224,6 +4287,112 @@ runEngineCancellationAssertions = do
   assert
     (duplicate == Cancellation.NoRunningExecution)
     "a duplicate cancellation after the execution is terminal is a no-op with a truthful outcome"
+
+-- | Phase 7 Sprint 7.32 — what the consumer tells the broker about each way an
+-- execution can end, decided without a broker.
+--
+-- Each assertion fixes one outcome. The cancellation row is the one that
+-- matters most: a negative acknowledgement of a cancellation would have the
+-- broker redeliver the request the user withdrew, and the engine would run it.
+runSettlementAssertions :: IO ()
+runSettlementAssertions = do
+  let settle = Cancellation.settleExecution
+  assert
+    (settle Cancellation.OutcomeCancelled == Cancellation.Settlement True Cancellation.AcknowledgeMessage)
+    "a cancellation publishes its terminal result and is then acknowledged"
+  assert
+    ( all
+        (\outcome -> Cancellation.settlementDisposition (settle outcome) /= Cancellation.RedeliverMessage)
+        [Cancellation.OutcomeCompleted, Cancellation.OutcomeFailed, Cancellation.OutcomeCancelled, Cancellation.OutcomeShutDown]
+    )
+    "only a fault asks for redelivery; a cancellation never negatively acknowledges"
+  assert
+    (settle Cancellation.OutcomeCompleted == Cancellation.Settlement True Cancellation.AcknowledgeMessage)
+    "a completed execution keeps its settlement"
+  assert
+    (settle Cancellation.OutcomeFailed == Cancellation.Settlement True Cancellation.AcknowledgeMessage)
+    "a terminal failure publishes its rejection and is acknowledged"
+  assert
+    (settle Cancellation.OutcomeShutDown == Cancellation.Settlement False Cancellation.LeaveUnacknowledged)
+    "a shutdown before a terminal result publishes nothing and leaves the message unacknowledged"
+  assert
+    (settle Cancellation.OutcomeFaulted == Cancellation.Settlement False Cancellation.RedeliverMessage)
+    "a handler fault with no terminal result asks the broker to deliver the request again"
+  assert
+    (settle Cancellation.OutcomeCancelled /= settle Cancellation.OutcomeFaulted)
+    "the cancellation settlement differs from the fault settlement, so the control above can fail"
+
+-- | Phase 7 Sprint 7.34 — the dispatcher folds each retained event once.
+--
+-- The replay reader and the live subscription overlap by construction, so the
+-- same durable event reaches the fold twice. This proves the single property
+-- that matters there: a repeated message identity advances the reducer once
+-- and reports nothing the second time. The envelopes are built in the test, so
+-- it says nothing about what a broker actually redelivers.
+runReplayLiveOverlapAssertions :: IO ()
+runReplayLiveOverlapAssertions = do
+  let contextIdValue = Contracts.ContextId "overlap-context"
+      promptEvent identifier =
+        Contracts.ConversationUserPromptEvent
+          Contracts.UserPromptPayload
+            { Contracts.promptText = "prompt " <> identifier,
+              Contracts.promptClientIdempotencyKey = Contracts.ClientIdempotencyKey identifier,
+              Contracts.promptUserUploads = []
+            }
+      envelopeFor identifier event =
+        Pulsar.PulsarEnvelope
+          { Pulsar.envelopeMessageId = identifier,
+            Pulsar.envelopeKey = Nothing,
+            Pulsar.envelopePayload =
+              TextEncoding.decodeUtf8 (Base64Standard.encode (Lazy.toStrict (Aeson.encode event)))
+          }
+  reducerRef <- IORef.newIORef (ConversationReducer.initialReducerState contextIdValue)
+  seenRef <- IORef.newIORef Set.empty
+  let fold identifier = Pulsar.foldConversationEnvelopeIntoReducer contextIdValue reducerRef seenRef (envelopeFor identifier (promptEvent identifier))
+      folded = length . ConversationReducer.reducerMessages <$> IORef.readIORef reducerRef
+  firstFold <- fold "m1"
+  assert (isJust firstFold) "a message seen for the first time advances the reducer"
+  replayedAgain <- fold "m1"
+  assert (isNothing replayedAgain) "the same message arriving again from the other path reports nothing"
+  afterOverlap <- folded
+  assert (afterOverlap == 1) "an overlapped message is folded once"
+  secondFold <- fold "m2"
+  assert (isJust secondFold) "a different message after the overlap still advances the reducer"
+  afterSecond <- folded
+  assert (afterSecond == 2) "the reducer holds each distinct message exactly once"
+
+-- | Phase 7 Sprint 7.34 — the cleanup bound is a parameter, so a cleanup that
+-- never reports terminal is reported as unconfirmed.
+--
+-- The controlled child masks the interrupt and never finishes, standing in for
+-- an engine that cannot be reaped. It proves the bound is honoured and that the
+-- outcome is not claimed as a stop; it says nothing about real engines.
+runCleanupBoundAssertions :: IO ()
+runCleanupBoundAssertions = do
+  registry <- Cancellation.newCancellationRegistry
+  let identity =
+        Cancellation.ExecutionIdentity
+          { Cancellation.executionTenant = "tenant-a",
+            Cancellation.executionContext = "context-a",
+            Cancellation.executionPromptMessageId = "stuck"
+          }
+  running <- MVar.newEmptyMVar
+  release <- MVar.newEmptyMVar
+  _ <-
+    forkIO
+      ( void
+          ( try @SomeException
+              ( Cancellation.withCancellableExecution registry identity $
+                  uninterruptibleMask_ (MVar.putMVar running () >> MVar.takeMVar release)
+              )
+          )
+      )
+  MVar.takeMVar running
+  outcome <- Cancellation.requestCancellationWithin 200000 registry identity
+  assert
+    (outcome == Cancellation.CancellationCleanupUnconfirmed)
+    "a cleanup that does not finish within the stated bound is reported unconfirmed rather than as a stop"
+  MVar.putMVar release ()
 
 -- | The roles of an accepted prefix's turns, or nothing when it was refused.
 verifiedPrefixRoles ::
@@ -4350,6 +4519,80 @@ runVerifiedPrefixAssertions = do
   assert
     (prefixRefusalIsHashMismatch (verifyAt 2 (hashThrough 3) foreignHistory))
     "a foreign context's history with a matching-looking offset fails the hash it does not produce"
+
+  -- Withdrawal of a cancelled prompt from the replayed turns. Every case pairs
+  -- the filtered turns with the unfiltered projection of the same history,
+  -- which still carries the cancelled prompt: that control is what makes each
+  -- omission a property of the filter rather than of the fixture.
+  let cancelMessage identifier promptIdentifier =
+        Contracts.ConversationMessage
+          { Contracts.conversationMessageId = Contracts.MessageId identifier,
+            Contracts.conversationMessageEvent =
+              Contracts.ConversationCancelEvent
+                (Contracts.ConversationCancelPayload (Contracts.MessageId promptIdentifier))
+          }
+      cancelledResult identifier promptIdentifier =
+        Contracts.ConversationMessage
+          { Contracts.conversationMessageId = Contracts.MessageId identifier,
+            Contracts.conversationMessageEvent =
+              Contracts.ConversationInferenceResultEvent
+                Contracts.ConversationInferenceResultPayload
+                  { Contracts.inferenceResultUserPromptMessageId = Contracts.MessageId promptIdentifier,
+                    Contracts.inferenceResultStatus = "cancelled",
+                    Contracts.inferenceResultInlineOutput = Nothing,
+                    Contracts.inferenceResultError = Nothing,
+                    Contracts.inferenceResultArtifacts = []
+                  }
+          }
+      turnTexts = map Prefix.conversationTurnText
+      unfiltered = turnTexts . concatMap Prefix.conversationTurnsFor
+      withdrawn = turnTexts . Prefix.replayedTurns
+      cancelledAfterCompletion =
+        [ promptMessage "a1" "first question",
+          resultMessage "a2" "a1" "first answer",
+          promptMessage "a3" "abandoned question",
+          cancelMessage "a4" "a3",
+          cancelledResult "a5" "a3",
+          promptMessage "a6" "follow-up"
+        ]
+  assert
+    (unfiltered cancelledAfterCompletion == ["first question", "first answer", "abandoned question", "follow-up"])
+    "the unfiltered projection keeps the cancelled prompt, so the omissions below are the filter's doing"
+  assert
+    (withdrawn cancelledAfterCompletion == ["first question", "first answer", "follow-up"])
+    "a cancelled prompt contributes no turn and a prompt cancelled after another completed leaves the completed pair intact"
+  assert
+    (null (withdrawn [promptMessage "b1" "abandoned", cancelMessage "b2" "b1", cancelledResult "b3" "b1"]))
+    "a cancelled prompt and the cancelled result recorded for it contribute no turns"
+  assert
+    (null (withdrawn [promptMessage "c1" "abandoned", cancelMessage "c2" "c1"]))
+    "a prompt resolved by the user's cancel alone is withdrawn before any result arrives"
+  assert
+    (withdrawn [promptMessage "d1" "unanswered"] == ["unanswered"])
+    "an uncancelled prompt with no result keeps its turn"
+  assert
+    ( withdrawn
+        [promptMessage "e1" "answered", resultMessage "e2" "e1" "the answer", cancelMessage "e3" "e1"]
+        == ["answered", "the answer"]
+    )
+    "a cancel that arrives after the completion settled it removes nothing the user already received"
+  let withCancel = cancelledAfterCompletion
+      hashOver = KVCache.rebuildPrefixHashFromLog contextIdValue
+      verifiedAfterCancel = verifyAt 5 (hashOver withCancel) withCancel
+  assert
+    (verifiedPrefixRoles verifiedAfterCancel == Just ["user", "assistant", "user"])
+    "a request that follows a cancellation carries only the turns that remain part of the conversation"
+  assert
+    (hashOver withCancel /= hashOver (filter (not . isCancelledPromptEvent) withCancel))
+    "the prefix hash still covers the complete log, so removing the cancelled events is detected as a change"
+
+isCancelledPromptEvent :: Contracts.ConversationMessage -> Bool
+isCancelledPromptEvent message =
+  case Contracts.conversationMessageEvent message of
+    Contracts.ConversationCancelEvent _ -> True
+    Contracts.ConversationInferenceResultEvent payload ->
+      Contracts.inferenceResultStatus payload == "cancelled"
+    _ -> False
 
 -- | Phase 6 Sprint 6.55 — the fixture-ownership contract, proved on the CPU
 -- lane with controlled children rather than on the device.
@@ -5464,6 +5707,55 @@ runCgroupAdmissionFailureAssertions = do
     (successful == Right "completed")
     "Sprint 1.55: the typed cgroup boundary preserves successful worker results"
 
+-- | Phase 6 Sprint 6.56 — controlled clock and logs only; nothing here
+-- observes a real engine.
+assertInferenceWaitKernel :: IO ()
+assertInferenceWaitKernel = do
+  let calibration = Validation.EngineCalibration (Aeson.object []) 2000000000 1000000 10000000 2048 63
+      deadline window positions =
+        Deadline.inferenceDeadlineMillis "m" (Just calibration) window positions 10
+  assert (deadline 900000 100 == Right 63300) "the deadline is the margined calibrated cost plus delivery"
+  assert (deadline 900000 200 == Right 63450) "the deadline grows with positions"
+  assert (deadline 62000 100 == Right 61000) "the deadline stays strictly inside the acknowledgement window"
+  assert
+    (Deadline.inferenceDeadlineMillis "m" Nothing 900000 100 10 == Left (Deadline.MissingEngineCalibration "m"))
+    "an absent calibration refuses instead of falling back to a constant"
+  clock <- IORef.newIORef (0 :: Integer)
+  let observe wanted = do
+        IORef.writeIORef clock 0
+        Deadline.awaitEvidence
+          (IORef.readIORef clock)
+          (IORef.modifyIORef' clock (+ 500))
+          2000
+          ( do
+              now <- IORef.readIORef clock
+              pure ("engineExecutionRegistered: prompt=p thread=1\n" <> (if now >= 1000 then "wanted\n" else ""))
+          )
+          (\logText -> if wanted `Text.isInfixOf` logText then Just wanted else Nothing)
+  observed <- observe "wanted"
+  assert (observed == Right (Deadline.Evidence "wanted" 1000)) "a wait returns the evidence with its timing"
+  missing <- observe "never"
+  assert
+    (missing == Left (Deadline.EvidenceTimeout 2000 (Just "engineExecutionRegistered: prompt=p thread=1")))
+    "a missing event is a typed timeout naming the last evidence"
+  let sample = Deadline.EngineProgressSample
+  assert
+    (Deadline.diagnoseExpiry 1000000 (sample 1 Nothing) (sample 2 Nothing) == Deadline.EngineProgressing)
+    "a new boundary line is progress"
+  assert
+    (Deadline.diagnoseExpiry 1000000 (sample 1 (Just 0)) (sample 1 (Just 500000)) == Deadline.EngineProgressing)
+    "engine CPU time is progress without a new line"
+  assert
+    (Deadline.diagnoseExpiry 1000000 (sample 1 (Just 0)) (sample 1 (Just 10000)) == Deadline.EngineStalled)
+    "a static log and an idle engine are stalled"
+  assert (Deadline.parseCgroupCpuMicros "usage_usec 42\nuser_usec 1\n" == Just 42) "cgroup CPU time is read"
+  let entry seconds = Deadline.LaneBudgetEntry "g" seconds 1 1
+      verdict seconds = Deadline.reportVerdict (Deadline.laneBudgetReport LinuxCpu [entry seconds])
+  assert (verdict 10 == Deadline.WithinLaneBudget) "a run inside its budget is reported as such"
+  assert
+    (verdict (Deadline.laneBudgetSeconds LinuxCpu + 1) == Deadline.LaneBudgetExceeded)
+    "an overrun is a named result"
+
 main :: IO ()
 main = do
   -- Test images spawn self-exec children through the same close_fds
@@ -5488,6 +5780,9 @@ main = do
   runFixtureOwnershipAssertions
   runVerifiedPrefixAssertions
   runEngineCancellationAssertions
+  runSettlementAssertions
+  runReplayLiveOverlapAssertions
+  runCleanupBoundAssertions
   runBinaryOwnedConfigurationAssertions unitTestRoot
   runCacheRequestScopeAssertions
   runValidationEvidenceAssertions unitTestRoot
@@ -7697,6 +7992,71 @@ main = do
       assert
         (("ackTimeoutMillis=" <> show serviceConsumerAckTimeoutMillis) `isInfixOf` serviceConsumerPath)
         "Phase 1 Wave L: service consumer WebSocket URLs bound unacked engine work for redelivery after pod restarts"
+      -- Sprint 4.53. These controlled checks prove the window arithmetic and
+      -- nothing about a real engine.
+      let windowModes = [AppleSilicon, LinuxCpu, LinuxGpu]
+          windowFor mode = Window.deriveAckWindowMillis mode (catalogForMode mode)
+          boundOf mode model =
+            case Window.allowanceFor mode model of
+              Nothing -> Left (Window.MissingExecutionEnvelope (modelId model))
+              Just allowance -> Window.executionBoundMillis allowance (modelExecutionShape model)
+      assert
+        ( and
+            [ case (windowFor mode, traverse (boundOf mode) (catalogForMode mode)) of
+                (Right window, Right bounds) ->
+                  all (\bound -> window > bound + Window.settlementAllowanceMillis) bounds
+                    && window >= Window.ackWindowFloorMillis
+                _ -> False
+            | mode <- windowModes
+            ]
+        )
+        "Sprint 4.53: the derived window exceeds every admitted model's bound plus settlement on each lane"
+      assert
+        ( and
+            [ either (const False) (const True) (windowFor mode)
+            | mode <- windowModes
+            ]
+        )
+        "Sprint 4.53: every lane's catalog has an execution envelope"
+      assert
+        (Window.deriveAckWindowMillis AppleSilicon [] == Right Window.ackWindowFloorMillis)
+        "Sprint 4.53: a pool with no admitted model keeps the floor"
+      let refusesLiteralWindow model bound =
+            Window.validateWindow (bound - 1) (modelId model, bound)
+              == Left (Window.WindowBelowAdmittedBound (modelId model) (bound - 1) bound)
+              && Window.validateWindow (bound + Window.settlementAllowanceMillis) (modelId model, bound)
+                /= Right ()
+              && Window.validateWindow (bound + Window.settlementAllowanceMillis + 1) (modelId model, bound)
+                == Right ()
+      assert
+        (and [either (const False) (refusesLiteralWindow model) (boundOf LinuxCpu model) | model <- take 1 (catalogForMode LinuxCpu)])
+        "Sprint 4.53: a literal window at or below the admitted bound plus settlement is refused"
+      assert
+        ( and
+            [ Window.executionBoundMillis (Window.ExecutionAllowance 0 1 1 Window.Calibrated) (modelExecutionShape model)
+                == Left (Window.IncompatibleExecutionEnvelope "allowance and admitted shape must be positive")
+            | model <- take 1 (catalogForMode AppleSilicon)
+            ]
+        )
+        "Sprint 4.53: a non-positive allowance is an incompatible execution envelope"
+      assert
+        ( "ackTimeoutMillis=123456"
+            `isInfixOf` buildServiceConsumerSocketPathWithWindow
+              (PulsarWebSocketBase "pulsar-proxy.platform.svc.cluster.local" 80 "/ws/v2")
+              serviceConsumerTopicRef
+              123456
+              "infernix-service-demo-topic"
+              "infernix-service-demo-topic-consumer-member-a"
+              ConsumerShared
+        )
+        "Sprint 4.53: the consumer URL carries the derived window"
+      assert
+        ( Validation.duplicateExecutionRegistrations
+            "engineExecutionAccounted: request=a prompt=\nengineExecutionAccounted: request=b prompt=p\nengineExecutionRegistered: prompt=p thread=1\nengineExecutionAccounted: request=a prompt=\n"
+            == [("a", 2)]
+        )
+        "Sprint 4.53: execution accounting reports a request identity registered twice, and only that one"
+      assertInferenceWaitKernel
       assert
         (serviceDemoConfigPath paths (Just (unitTestClusterConfigFixture appleConfigPath)) Nothing == appleConfigPath)
         "cluster-resident services resolve runtime and daemon role from the mounted demo config"
@@ -14640,6 +15000,35 @@ main = do
         && not reservationAfterOwnerRelease
     )
     "a fresh unregistered process registers during harness seizure and only that owner can remove its reservation"
+  -- Phase 6 Sprint 6.56 — a failing harness run leaves no broker state for the
+  -- next one, and an operator's retained state is left alone.
+  let retainedClaimRoot = kindRoot ownershipPaths </> "apple-silicon" </> "platform" </> "infernix"
+      brokerClaim = retainedClaimRoot </> "pulsar-bookie"
+      artifactClaim = retainedClaimRoot </> "minio"
+      failingRunUnder owner = do
+        createDirectoryIfMissing True brokerClaim
+        createDirectoryIfMissing True artifactClaim
+        writeClusterStateFile
+          ownershipStatePath
+          operatorPresentState {clusterOwner = owner, clusterLifecycle = ClusterAbsent}
+        runPid <-
+          forkProcess $ do
+            runResult <-
+              try @SomeException $ do
+                dropInheritedProcessIdentity
+                withHarnessClusterSlotAt ownershipPaths (Just AppleSilicon) (fail "deliberate suite failure")
+            exitImmediately $
+              case runResult of
+                Left _ -> ExitSuccess
+                Right () -> ExitFailure 1
+        runStatus <- getProcessStatus True False runPid
+        assert (runStatus == Just (Exited ExitSuccess)) "the fixture suite fails as intended"
+        (,) <$> doesDirectoryExist brokerClaim <*> doesDirectoryExist artifactClaim
+  operatorRetained <- failingRunUnder OperatorOwned
+  assert (operatorRetained == (True, True)) "harness run isolation leaves operator-recorded broker state alone"
+  harnessRetained <- failingRunUnder HarnessOwned
+  assert (harnessRetained == (False, True)) "a failing harness run discards its broker state and keeps artifacts"
+  removeFile ownershipStatePath
   let cleanupSeizedMarker =
         ownershipRoot </> "cleanup-owner-seized"
       cleanupReleaseSignal =
@@ -25395,14 +25784,20 @@ runNativeArtifactArgumentAssertions = do
   assert
     ( isLeftResult
         ( CappedEngineInternal.parseResidentBytesForTest
-            "Name:\ttarget\nState:\tS (sleeping)\n"
+            "Name:\ttarget\nState:\tS (sleeping)\nVmSize:\t  409600 kB\n"
         )
         && isLeftResult
           ( CappedEngineInternal.parseResidentBytesForTest
               "Name:\ttarget\n"
           )
     )
-    "Sprint 1.20: a live or malformed /proc status without RssAnon still fails closed"
+    "Sprint 1.20: a live status that still reports an address space, or a malformed one, without RssAnon fails closed"
+  assert
+    ( CappedEngineInternal.parseResidentBytesForTest
+        "Name:\ttarget\nState:\tS (sleeping)\nTgid:\t885\n"
+        == Right 0
+    )
+    "a live task that has released its address space reports no Vm or Rss lines and contributes zero resident bytes"
   -- Phase 4 Sprint 4.40: the sampled field is the anonymous residency the
   -- installed data-segment ceiling charges, not the resident-set total that
   -- also counts file-backed and shared pages the ceiling charges for none of.
