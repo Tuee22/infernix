@@ -13,7 +13,8 @@ govern this plan.
 
 ## Current execution gate
 
-Start with Sprint 1.63. Phase 0 remains frozen. Later implementation consumes its predecessor’s code-side closure. The [wave table](cohort-validation-waves.md#wave-table) owns hardware residuals. Historical attestations apply to their recorded sources and checks.
+Apple Silicon and native arm64 Linux CPU verified through Phase 9 on the same frozen source.
+[Wave V10](cohort-validation-waves.md#wave-table) requires native amd64 CUDA and native amd64 Linux CPU.
 
 ## Document Index
 
@@ -80,7 +81,7 @@ The worktree contains substantial implementations for the one-binary CLI, platfo
 Pulsar routing, engine adapters, browser application, and role-based access control. The governing
 architecture describes the target contract; it is not evidence that every contract is enforced.
 
-The open sprints and their evidence obligations appear in the phase table. The current LLM predicate can accept two different echoed prompts; the artifact branch admits fixed media. The per-model browser loop accepts well-shaped refusals for required-success rows, and its chat check observes object metadata without using the result control. See the owning runtime, web and validation sprints for the controls required to close those gaps.
+Phases 4–9 verified routed inference, durable recovery, generated results, configuration staging, and authorization. The phase table names the remaining release work.
 
 The static-file boundary checks the canonicalized read path and has a check/open interval. Rank-2 ordinary IO alone cannot establish that deferred effects stay within a lease. Retained validation evidence bounds only the behaviors actually observed under the trusted runner.
 
@@ -112,11 +113,9 @@ Development and validation are organized around two physical host cohorts:
 
 > **Implement in natural phase order on whichever single machine is present, and validate each phase
 > on exactly one accelerator plus `linux-cpu` — never both accelerators.** Every open phase has two
-> independent axes. *Code-side closure* (Axis 1) is the implementation plus the owner-scoped machine-independent
-> gate set — `cabal build all`, `cabal test infernix-unit`, `cabal test infernix-haskell-style`,
-> `infernix lint files/docs/chart/proto`, `infernix docs check`, the web unit suite, and
-> `poetry run check-code`; completed in natural order on one machine, it is the gate to begin the
-> *next* phase's implementation. *Single-accelerator sign-off* (Axis 2) is the hardware-specific
+> independent axes. *Code-side closure* (Axis 1) combines the implementation with owner-scoped
+> `infernix test lint`, `infernix test unit`, and the focused lint and docs checks for the active
+> substrate. It gates the next phase's implementation. *Single-accelerator sign-off* (Axis 2) is the hardware-specific
 > full-suite for the phase's one chosen accelerator (`apple-silicon` Metal/Core ML, or `linux-gpu`
 > CUDA) plus `linux-cpu`, recorded in `cohort-validation-waves.md`; it is the gate for `Done` and
 > never the gate for moving on. A phase never requires the other accelerator; cross-accelerator
@@ -162,16 +161,16 @@ trust the phase document.
 | Phase | Current status | Current gate and retained implementation state |
 |-------|----------------|------------------------------------------------|
 | 0 | Done | Frozen at Sprint 0.36; no new Phase 0 work. |
-| 1 | Active | 1.63 isolate composite checks by earliest owner. [Phase 1](phase-1-repository-and-control-plane-foundation.md) |
-| 2 | Blocked | 2.20 Isolate retained-storage evidence. [Phase 2](phase-2-kind-cluster-storage-and-lifecycle.md) |
-| 3 | Blocked | 3.19 Verify platform service checks under their own owner. [Phase 3](phase-3-platform-services-and-edge-routing.md) |
-| 4 | Blocked | 4.54 bind engine invocation to placement, 4.55 validate output semantics for each family, 4.56 exercise substitutions at the production boundary. [Phase 4](phase-4-inference-service-and-durable-runtime.md) |
-| 5 | Blocked | 5.14 exercise base generated-result controls, 5.15 check published model choices against lane inventory. [Phase 5](phase-5-web-ui-and-shared-types.md) |
-| 6 | Blocked | 6.57 require complete row outcomes through the validation prefix. [Phase 6](phase-6-validation-and-e2e-hardening.md) |
-| 7 | Blocked | 7.35 verify durable recovery with one coordinator, 7.36 consume generated results in authenticated conversations. [Phase 7](phase-7-demo-app-durable-context.md) |
-| 8 | Blocked | 8.16 distinguish ready cache from staging failure. [Phase 8](phase-8-zero-tracked-dhall-config-and-eager-model-cache.md) |
-| 9 | Blocked | 9.13 attribute privileged browser outcomes. [Phase 9](phase-9-access-control-and-monitoring.md) |
-| 10 | Blocked | 10.1 verify CUDA on the release candidate. [Phase 10](phase-10-cuda-conformance.md) |
+| 1 | Done | 1.63 isolates composite checks by earliest owner. [Phase 1](phase-1-repository-and-control-plane-foundation.md) |
+| 2 | Done | 2.20 isolates retained-storage evidence. [Phase 2](phase-2-kind-cluster-storage-and-lifecycle.md) |
+| 3 | Done | 3.19 verifies platform service checks under their own owner. [Phase 3](phase-3-platform-services-and-edge-routing.md) |
+| 4 | Done | Verified placement, calibration context, result semantics, substitutions, and cache rebuild. [Phase 4](phase-4-inference-service-and-durable-runtime.md) |
+| 5 | Done | Verified generated previews, downloads, and published model choices. [Phase 5](phase-5-web-ui-and-shared-types.md) |
+| 6 | Done | Verified required model outcomes and complete routed result inventories. [Phase 6](phase-6-validation-and-e2e-hardening.md) |
+| 7 | Done | Verified durable recovery, redelivery, and authenticated conversation results. [Phase 7](phase-7-demo-app-durable-context.md) |
+| 8 | Done | Verified staging-failure isolation and admission of late-staged weights. [Phase 8](phase-8-zero-tracked-dhall-config-and-eager-model-cache.md) |
+| 9 | Done | Verified admin-only failure attribution and cross-tenant generated-object denial. [Phase 9](phase-9-access-control-and-monitoring.md) |
+| 10 | Blocked | 10.1 requires native amd64 CUDA and native amd64 Linux CPU. [Phase 10](phase-10-cuda-conformance.md) |
 | 11 | Blocked | 11.1 verify compatible native-lane release evidence. [Phase 11](phase-11-release-evidence.md) |
 
 ## Canonical Outcome
@@ -267,11 +266,12 @@ The target platform closes around these rules; the current gaps are owned above:
   setup
 - every `infernix service` daemon remains startup-configured and Pulsar-driven without a separate
   admin-HTTP, hot-reload, or typed-event-ledger subsystem in the supported contract
-- the test surface contains eight root-package Cabal test suites, one solver-isolated Cabal-format
+- the test surface contains eleven root-package Cabal test suites, one solver-isolated Cabal-format
   package suite, and the frontend unit suite: `infernix-unit`,
   `infernix-artifact-transaction`, `infernix-apple-materializer`,
-  `infernix-capped-engine-observer`, `infernix-compile-fail`,
-  `infernix-execution-plan-internal`, `infernix-integration`, and
+  `infernix-capped-engine-observer`, `infernix-compile-fail`, `infernix-validation-schedule`,
+  `infernix-execution-plan-internal`, `infernix-foundation-unit`, `infernix-subprocess-unit`,
+  `infernix-integration`, and
   `infernix-haskell-style` in the root package, plus `infernix-cabal-format` in its own package;
   all are exercised through the appropriate supported
   `infernix test lint|unit|integration|e2e|all` command surface

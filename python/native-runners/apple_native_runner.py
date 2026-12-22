@@ -470,21 +470,30 @@ def _run_ctranslate2(args: RunnerArgs) -> str:
 
 
 def _run_mlx_lm(args: RunnerArgs) -> str:
-    from mlx_lm import generate, load
+    import mlx.core as mx
 
     model_dir = _model_dir(args)
     prompt = args.input_text or "Hello from Infernix"
-    model, tokenizer = load(str(model_dir))
-    output = generate(
-        model,
-        tokenizer,
-        prompt=prompt,
-        max_tokens=args.generation_bound,
-        verbose=False,
-    )
+    previous_device = mx.default_device()
+    try:
+        mx.set_default_device(mx.gpu)
+        from mlx_lm import generate, load
+
+        model, tokenizer = load(str(model_dir))
+        output = generate(
+            model,
+            tokenizer,
+            prompt=prompt,
+            max_tokens=args.generation_bound,
+            verbose=False,
+        )
+        mx.synchronize()
+    finally:
+        mx.set_default_device(previous_device)
     rendered = str(output).strip()
     if not rendered:
         raise RunnerFailure("MLX generated empty output", 70)
+    sys.stderr.write("infernixNativeExecutionBackend: mlx-metal\n")
     return rendered
 
 

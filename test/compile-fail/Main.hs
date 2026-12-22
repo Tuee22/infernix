@@ -1,14 +1,14 @@
 module Main (main) where
 
 import Control.Monad (unless)
-import Data.List (isInfixOf, isPrefixOf)
+import Data.List (isInfixOf, isPrefixOf, nub, partition)
 import System.Directory
   ( canonicalizePath,
     createDirectoryIfMissing,
     doesFileExist,
     getCurrentDirectory,
   )
-import System.Environment (getExecutablePath)
+import System.Environment (getArgs, getExecutablePath)
 import System.Exit (ExitCode (..))
 import System.FilePath (takeDirectory, (</>))
 import System.Posix.User
@@ -29,8 +29,37 @@ data FailingFixture = FailingFixture
     fixtureProtectedSymbols :: [String]
   }
 
+data FixtureScope = AllFixtures | FoundationFixtures | ClusterTeardownFixtures | RuntimeFixtures
+
+fixtureScope :: [String] -> IO FixtureScope
+fixtureScope arguments =
+  case arguments of
+    [] -> pure AllFixtures
+    ["--foundation-fixtures"] -> pure FoundationFixtures
+    ["--cluster-teardown-fixtures"] -> pure ClusterTeardownFixtures
+    ["--runtime-fixtures"] -> pure RuntimeFixtures
+    _ -> fail "unknown compile fixture scope"
+
+selectFixtures :: FixtureScope -> (fixture -> String) -> [String] -> [String] -> [fixture] -> IO [fixture]
+selectFixtures scope name teardownTargets runtimeTargets fixtures = do
+  let (runtimeFixtures, nonRuntimeFixtures) = partition ((`elem` runtimeTargets) . name) fixtures
+      (teardownFixtures, foundationFixtures) = partition ((`elem` teardownTargets) . name) nonRuntimeFixtures
+      (selected, expectedTargets) =
+        case scope of
+          AllFixtures -> (fixtures, teardownTargets <> runtimeTargets)
+          FoundationFixtures -> (foundationFixtures, [])
+          ClusterTeardownFixtures -> (teardownFixtures, teardownTargets)
+          RuntimeFixtures -> (runtimeFixtures, runtimeTargets)
+      names = map name selected
+  unless (length names == length (nub names) && length expectedTargets == length (nub expectedTargets) && all (`elem` names) expectedTargets) $
+    fail "compile fixture scope contains missing, unknown, or duplicated targets"
+  pure selected
+
 main :: IO ()
 main = do
+  scope <- fixtureScope =<< getArgs
+  passing <- selectFixtures scope id ["pass-matching-lifecycle-authority"] runtimePassingTargets passingFixtures
+  failing <- selectFixtures scope fixtureTarget clusterTeardownFailingTargets runtimeFailingTargets failingFixtures
   repositoryRoot <- findRepositoryRoot
   userHome <- currentUserHome
   cabalExecutable <- findCabalExecutable userHome
@@ -42,17 +71,57 @@ main = do
   createDirectoryIfMissing True logDirectory
   mapM_
     (assertPassingFixture repositoryRoot cabalExecutable ghcExecutable childEnvironment projectFile buildDirectory logDirectory)
-    passingFixtures
+    passing
   mapM_
     (assertFailingFixture repositoryRoot cabalExecutable ghcExecutable childEnvironment projectFile buildDirectory logDirectory)
-    failingFixtures
+    failing
   putStrLn
     ( "compile-time capability fixtures passed: "
-        <> show (length passingFixtures)
+        <> show (length passing)
         <> " positive, "
-        <> show (length failingFixtures)
+        <> show (length failing)
         <> " negative"
     )
+
+clusterTeardownFailingTargets :: [String]
+clusterTeardownFailingTargets =
+  [ "fail-cannot-coerce-cluster-teardown-authority",
+    "fail-cannot-escape-cluster-teardown-authority",
+    "fail-cannot-reuse-cluster-teardown-authority",
+    "fail-cannot-substitute-cluster-teardown-owner"
+  ]
+
+-- The runtime suite exercises the resource-indexed memory and execution
+-- boundaries introduced by the engine and runtime sprints.
+runtimePassingTargets :: [String]
+runtimePassingTargets = ["pass-matching-host", "pass-matching-pod", "pass-matching-requirement"]
+
+runtimeFailingTargets :: [String]
+runtimeFailingTargets =
+  [ "fail-cannot-construct-memory-ceiling",
+    "fail-cannot-construct-memory-grant",
+    "fail-cannot-read-memory-ceiling",
+    "fail-cannot-read-memory-grant",
+    "fail-cannot-read-host-memory-partition",
+    "fail-cannot-read-model-memory-requirement",
+    "fail-cannot-coerce-memory-ceiling-resource",
+    "fail-cannot-coerce-memory-grant-resource",
+    "fail-cannot-coerce-enforcer-resource",
+    "fail-cannot-coerce-enforcer-plan-resource",
+    "fail-cannot-coerce-model-memory-requirement-resource",
+    "fail-cannot-supply-host-requirement-for-device",
+    "fail-raw-pulsar-publish",
+    "fail-raw-pulsar-drain",
+    "fail-raw-model-bootstrap-publish",
+    "fail-cannot-construct-engine-topic-capability",
+    "fail-host-enforcer-pod-grant",
+    "fail-vram-enforcer-host-grant",
+    "fail-vram-enforcer-pod-grant",
+    "fail-pod-enforcer-vram-grant",
+    "fail-cannot-admit-without-observation",
+    "fail-compiled-placement-has-no-resources",
+    "fail-planned-enforcer-is-not-live"
+  ]
 
 passingFixtures :: [String]
 passingFixtures =

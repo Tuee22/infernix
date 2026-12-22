@@ -12,6 +12,9 @@ module Infernix.Runtime.Enforcer.Internal
     readCgroupMemoryAvailableMib,
     readCgroupMemoryLimitMib,
     CpuQuota (..),
+    EngineCpuTimingContext (..),
+    parseDarwinCpuTimingContext,
+    retainDarwinCpuTimingContext,
     observeLinuxCpuExecution,
     observeLinuxCpuContext,
     parseLinuxCpuFeatures,
@@ -22,6 +25,7 @@ module Infernix.Runtime.Enforcer.Internal
   )
 where
 
+import Control.Concurrent.MVar (modifyMVar, newMVar)
 import Control.Exception (Exception (displayException), IOException, throwIO, try)
 import Data.ByteString.Char8 qualified as ByteString
 import Data.Char (isDigit)
@@ -208,6 +212,33 @@ firstFiniteLimit (path : remaining) = do
 
 data CpuQuota = UnlimitedCpuQuota | FiniteCpuQuota Rational
   deriving (Eq, Show)
+
+data EngineCpuTimingContext = EngineCpuTimingContext
+  { timingCpuModel :: [Text],
+    timingCpuQuota :: String,
+    timingCpuThreads :: Int
+  }
+  deriving (Eq, Show)
+
+parseDarwinCpuTimingContext :: Text -> Either Text EngineCpuTimingContext
+parseDarwinCpuTimingContext output =
+  case Text.lines output of
+    modelLine : capacityLines
+      | let model = Text.strip modelLine,
+        not (Text.null model) -> do
+          cpu <- parseDarwinCpuExecution (Text.unlines capacityLines)
+          pure (EngineCpuTimingContext [model] "host performance cores" (observedCpuThreads cpu))
+    _ -> Left "Darwin CPU sysctl did not return a CPU model and performance-core capacity"
+
+-- Apple performance-core count and CPU model describe the daemon's host.
+-- Retain the first observed pair and retry an unavailable startup observation.
+retainDarwinCpuTimingContext :: IO (Maybe EngineCpuTimingContext) -> IO (IO (Maybe EngineCpuTimingContext))
+retainDarwinCpuTimingContext observe = do
+  firstObservation <- observe
+  retained <- newMVar firstObservation
+  pure $ modifyMVar retained $ \previous -> do
+    current <- maybe observe (pure . Just) previous
+    pure (current, current)
 
 parseDarwinCpuExecution :: Text -> Either Text CpuExecution
 parseDarwinCpuExecution input =

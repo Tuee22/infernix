@@ -1,8 +1,6 @@
 # Phase 3: Platform Services and Edge Routing
 
-**Status**: Blocked — Sprint 3.19.
-
-**Blocked by**: Sprint 2.20 code-side closure.
+**Status**: Done — [Phase 3 attestation](cohort-validation-waves.md#recorded-attestations).
 
 **Referenced by**: [README.md](README.md), [00-overview.md](00-overview.md), [system-components.md](system-components.md), [../documents/architecture/configuration_doctrine.md](../documents/architecture/configuration_doctrine.md)
 
@@ -13,7 +11,7 @@
 
 ## Phase Status
 
-Sprints 3.1–3.18 are complete. The [Phase 3 attestation](cohort-validation-waves.md#recorded-attestations) records the selected Apple Silicon and native Linux CPU validation against one frozen source.
+Sprints 3.1–3.19 are complete. Apple Silicon and native arm64 Linux CPU verified the registry, Gateway routes, PostgreSQL bindings, and demo-disabled routing on the same source. Linux CPU also verified the restored volume inventory and rejected an isolated Pending claim. See the [Phase 3 attestation](cohort-validation-waves.md#recorded-attestations).
 
 ## Single-Instance Reconcile Surface
 
@@ -1004,11 +1002,12 @@ None.
 
 None.
 
-## Sprint 3.19: Verify platform service checks under their own owner [Blocked]
+## Sprint 3.19: Verify platform service checks under their own owner [Done]
 
-**Status**: Blocked
-**Blocked by**: Sprint 2.20 code-side closure
-**Implementation**: `test/integration/Spec.hs`, `src/Infernix/Validation.hs`
+**Status**: Done — [Phase 3 attestation](cohort-validation-waves.md#recorded-attestations)
+**Code-side closure**: Complete. Native lint and unit receipts verify through Phase 3. A controlled rebinding failure preserves the Phase 2 prefix, and a controlled demo setup failure preserves the Phase 3 prefix.
+**Cohort gate**: Apple Silicon and native arm64 Linux CPU verified through Phase 3.
+**Implementation**: `test/integration/Spec.hs`, `test/foundation/Infernix/Test/Foundation.hs`, `src/Infernix/Validation.hs`, `src/Infernix/CLI.hs`
 **Docs to update**: [Testing strategy](../documents/development/testing_strategy.md), [cohort waves](cohort-validation-waves.md)
 
 ### Objective
@@ -1025,7 +1024,7 @@ Verify the PostgreSQL rebinding and registry probes through Phase 3. Break rebin
 
 ### Remaining Work
 
-Split the check inventory, exercise the real probes and record wave V3.
+None.
 
 ## Documentation Requirements
 

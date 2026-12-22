@@ -1,3 +1,4 @@
+{-# LANGUAGE DeriveGeneric #-}
 {-# LANGUAGE LambdaCase #-}
 {-# LANGUAGE OverloadedStrings #-}
 
@@ -7,6 +8,9 @@ module Infernix.Runtime.Cache
     CacheEntryReport (..),
     CacheEntryState (..),
     CacheOperationOutcome (..),
+    CacheStagingEvidence (..),
+    CacheStagingOutcome (..),
+    CacheStagingFailure (..),
     cacheEntryStateLabel,
     cacheEntryStateDetail,
     cacheEntryStateIsReady,
@@ -33,6 +37,7 @@ import Data.Maybe (catMaybes)
 import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
+import GHC.Generics (Generic)
 import Infernix.Cluster.LifecycleLock
   ( kernelFileLockIsHeld,
     withKernelFileLock,
@@ -69,6 +74,40 @@ import System.Directory
   )
 import System.FilePath (takeExtension, takeFileName, (</>))
 import System.IO.Error (catchIOError, isDoesNotExistError)
+
+-- | The coordinator's observation of staging on the durable object store.
+-- An engine owner verifies the local generation separately.
+data CacheStagingEvidence = CacheStagingEvidence
+  { stagingRuntimeMode :: RuntimeMode,
+    stagingModelId :: Text,
+    stagingOutcome :: CacheStagingOutcome
+  }
+  deriving (Eq, Show, Generic)
+
+instance ToJSON CacheStagingEvidence
+
+instance FromJSON CacheStagingEvidence
+
+data CacheStagingOutcome
+  = CacheStaged
+  | CacheStagingFailed CacheStagingFailure
+  deriving (Eq, Show, Generic)
+
+instance ToJSON CacheStagingOutcome
+
+instance FromJSON CacheStagingOutcome
+
+data CacheStagingFailure
+  = CacheStagingConfigurationUnavailable
+  | CacheStagingUpstreamRateLimited
+  | CacheStagingUpstreamUnavailable
+  | CacheStagingUpstreamRefused
+  | CacheStagingOperationFailed
+  deriving (Eq, Show, Generic)
+
+instance ToJSON CacheStagingFailure
+
+instance FromJSON CacheStagingFailure
 
 -- Phase 4 Sprint 4.50: the cache commands address the cache an engine actually
 -- loads from, and readiness is an observation of that cache rather than a

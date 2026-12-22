@@ -1,0 +1,16 @@
+package:
+  name: infernix-web-conversation-tests
+  dependencies: []
+  test:
+    main: Infernix.Web.ConversationSpec
+    dependencies:
+      - arrays
+      - effect
+      - either
+      - infernix-web
+      - infernix-web-test-support
+      - maybe
+      - prelude
+      - simple-json
+      - spec
+      - strings

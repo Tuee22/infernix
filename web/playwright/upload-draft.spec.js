@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { test, expect } from "playwright/test";
 
-test("retains a file selected as its upload form is replaced", async ({ page }) => {
+test("retains a file selected as its upload form is replaced", { tag: "@infernix-preserve-upload-selection" }, async ({ page }) => {
   const source = await readFile(new URL("../src/Infernix/Web/ArtifactTransport.js", import.meta.url), "utf8");
   const result = await page.evaluate(async (moduleSource) => {
     const moduleUrl = URL.createObjectURL(new Blob([moduleSource], { type: "text/javascript" }));

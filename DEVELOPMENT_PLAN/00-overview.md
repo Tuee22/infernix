@@ -49,9 +49,13 @@ surface the repository no longer has.
 
 ## Current Repo Assessment
 
-The architecture below is the target contract, not an assertion that every implementation or
-validation obligation is complete. [README.md](README.md#current-phase-overview) owns phase status
-and the current finding-to-sprint map. Phase 0 is frozen. Begin with the Phase 1 receipt and fixture isolation work. The phase index assigns the engine, browser, eager staging and authorization cases to their earliest owners. Release evidence is collected on the CUDA wave and aggregated on native CPU.
+The architecture below is the target contract. [README.md](README.md#current-phase-overview) owns
+phase status and the current finding-to-sprint map. Apple Silicon and native arm64 Linux CPU have
+verified the owner prefix through Phase 9. [Wave V10](cohort-validation-waves.md#wave-table)
+requires native amd64 CUDA and native amd64 Linux CPU.
+The phase index assigns the engine, browser, eager
+staging and authorization cases to their earliest owners. Release evidence is collected on the CUDA
+wave and aggregated on native CPU.
 
 Sprint 1.62 verifies each selected cohort receipt through its phase ownership bound; its sign-off is
 recorded in [Recorded Attestations](cohort-validation-waves.md#recorded-attestations).
@@ -162,14 +166,13 @@ shortcut or compatibility surfaces awaiting removal.
   an additional architecture-doctrine backlog
 - every `infernix service` daemon remains startup-configured and Pulsar-driven without a separate
   admin-HTTP, hot-reload, or typed-event-ledger subsystem in the supported contract
-- the test surface contains eight root-package Cabal test suites, one solver-isolated Cabal-format
-  package suite, and the frontend unit suite: `infernix-unit`,
-  `infernix-artifact-transaction`, `infernix-apple-materializer`,
-  `infernix-capped-engine-observer`, `infernix-compile-fail`,
-  `infernix-execution-plan-internal`, `infernix-integration`, and
-  `infernix-haskell-style` in the root package, plus `infernix-cabal-format` in its own package;
-  all are exercised through the appropriate supported
-  `infernix test lint|unit|integration|e2e|all` command surface
+- the test surface includes `infernix-foundation-unit`, `infernix-subprocess-unit`, and
+  `infernix-unit` alongside `infernix-artifact-transaction`, `infernix-apple-materializer`,
+  `infernix-capped-engine-observer`, `infernix-compile-fail`, `infernix-validation-schedule`,
+  `infernix-execution-plan-internal`, `infernix-integration`, and `infernix-haskell-style`.
+  `infernix-cabal-format` runs in its own package, and frontend unit tests run in their
+  owner-specific packages. The `infernix test lint|unit|integration|e2e|all` commands select
+  the applicable suites. The [wave table](cohort-validation-waves.md#wave-table) tracks cohort gates.
 - when `demo_ui = true`, Phase 7 adds a multi-user durable-context surface served by the
   existing `infernix-demo` workload: Keycloak self-signup, WebSocket post-login transport,
   per-context Pulsar conversation log topics, compacted per-user metadata and drafts topics,

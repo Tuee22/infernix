@@ -165,11 +165,13 @@ appleRecipePins identity =
     "llama-cpp-cli" ->
       Just
         [ "upstream=homebrew:llama.cpp",
+          "placement-revision=llama-metal-all-layers-v1",
           "closure-policy=copied-macho-closure-destination-sha256-dyld-audit-v2"
         ]
     "whisper-cpp-cli" ->
       Just
         [ "upstream=homebrew:whisper-cpp",
+          "placement-revision=whisper-metal-required-v1",
           "closure-policy=copied-macho-closure-destination-sha256-dyld-audit-v2"
         ]
     "ctranslate2-native" ->
@@ -177,7 +179,7 @@ appleRecipePins identity =
     "onnx-runtime-native" ->
       pythonRecipePins OnnxRuntimePythonRecipe
     "mlx-native" ->
-      pythonRecipePins MlxPythonRecipe
+      ("placement-revision=mlx-metal-required-v1" :) <$> pythonRecipePins MlxPythonRecipe
     "coreml-native" ->
       pythonRecipePins CoreMlPythonRecipe
     "jvm-native" ->

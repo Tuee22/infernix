@@ -10,15 +10,17 @@ module Infernix.Dispatch.SingleFlight
   )
 where
 
-import Data.Foldable (find)
-import Data.Maybe (fromMaybe)
-import Data.Sequence qualified as Seq
+import Data.Foldable (toList)
+import Data.Set (Set)
+import Data.Set qualified as Set
 import Data.Text (Text)
 import Data.Text qualified as Text
+import Infernix.Conversation.Event (eventUserPromptMessageId)
 import Infernix.Conversation.Hash (PrefixHash (..))
 import Infernix.Conversation.Reducer
   ( ReducerState,
     foldEvents,
+    inflightUserPrompts,
     nextDispatchablePrompt,
     reducerContextId,
     reducerMessages,
@@ -49,11 +51,11 @@ import Infernix.Web.Contracts
 --   6.47 narrowed this claim from "exactly-once dispatch").
 -- * @inferenceClientIdempotencyKey@ — carried through so retries surface back
 --   to the original client request.
--- * @inferenceConversationLogOffset@ — the prompt's index in the
---   deduplicated conversation projection. The engine reconstructs the same
---   projection and verifies its prefix with @prefixHash@.
--- * @inferencePrefixHash@ — Merkle-style hash through the prompt at the
---   named offset. Later queued or terminal events do not alter this prefix.
+-- * @inferenceConversationLogOffset@ — the earliest index in the
+--   deduplicated projection that contains the prompt and the settlement of
+--   every preceding prompt.
+-- * @inferencePrefixHash@ — Merkle-style hash through that index. Appending
+--   events after the prompt became dispatchable leaves this prefix stable.
 -- * @inferencePromptText@ — the actual prompt payload the engine consumes.
 -- * @inferencePromptUserUploads@ — user-uploaded objects attached to the
 --   prompt. The runtime dispatcher selects from these only for models whose
@@ -94,63 +96,35 @@ buildDispatchDecision userId state =
 
 buildEnvelopeFor :: UserId -> ReducerState -> MessageId -> DispatchDecision
 buildEnvelopeFor userId state promptMessageId =
-  let messages = reducerMessages state
-      messageList = foldr (:) [] messages
-      isPromptForId msg =
-        conversationMessageId msg == promptMessageId
-          && isPromptEvent (conversationMessageEvent msg)
-   in finalizeEnvelope userId state messages promptMessageId (find isPromptForId messageList)
-
-finalizeEnvelope ::
-  UserId ->
-  ReducerState ->
-  Seq.Seq ConversationMessage ->
-  MessageId ->
-  Maybe ConversationMessage ->
-  DispatchDecision
-finalizeEnvelope _ _ _ _ Nothing = DispatchNoOp
-finalizeEnvelope userId state messages promptMessageId (Just promptMsg) =
-  envelopeFromPromptMessage userId state messages promptMessageId promptMsg
-
-envelopeFromPromptMessage ::
-  UserId ->
-  ReducerState ->
-  Seq.Seq ConversationMessage ->
-  MessageId ->
-  ConversationMessage ->
-  DispatchDecision
-envelopeFromPromptMessage userId state messages promptMessageId promptMsg =
-  case conversationMessageEvent promptMsg of
-    ConversationUserPromptEvent payload ->
-      DispatchPrompt
-        InferenceRequestEnvelope
-          { inferenceUserId = userId,
-            inferenceContextId = reducerContextId state,
-            inferenceUserPromptMessageId = promptMessageId,
-            inferenceClientIdempotencyKey = promptClientIdempotencyKey payload,
-            inferenceConversationLogOffset = conversationOffsetOf messages promptMessageId,
-            inferencePrefixHash =
-              unPrefixHash
-                ( reducerPrefixHash
-                    (foldEvents (reducerContextId state) (take (conversationOffsetOf messages promptMessageId + 1) (foldr (:) [] messages)))
-                ),
-            inferencePromptText = promptText payload,
-            inferencePromptUserUploads = promptUserUploads payload,
-            inferenceCausalRef = unMessageId promptMessageId
-          }
+  case break ((== promptMessageId) . conversationMessageId) (toList (reducerMessages state)) of
+    (preceding, prompt@(ConversationMessage _ (ConversationUserPromptEvent payload)) : following) ->
+      let context = reducerContextId state
+          pending = Set.fromList (inflightUserPrompts (foldEvents context preceding))
+          prefix = preceding <> (prompt : throughSettlements pending following)
+       in DispatchPrompt
+            InferenceRequestEnvelope
+              { inferenceUserId = userId,
+                inferenceContextId = context,
+                inferenceUserPromptMessageId = promptMessageId,
+                inferenceClientIdempotencyKey = promptClientIdempotencyKey payload,
+                inferenceConversationLogOffset = length prefix - 1,
+                inferencePrefixHash = unPrefixHash (reducerPrefixHash (foldEvents context prefix)),
+                inferencePromptText = promptText payload,
+                inferencePromptUserUploads = promptUserUploads payload,
+                inferenceCausalRef = unMessageId promptMessageId
+              }
     _ -> DispatchNoOp
 
-isPromptEvent :: ConversationEvent -> Bool
-isPromptEvent (ConversationUserPromptEvent _) = True
-isPromptEvent _ = False
-
-conversationOffsetOf :: Seq.Seq ConversationMessage -> MessageId -> Int
-conversationOffsetOf messages target =
-  let entries = zip [0 :: Int ..] (foldr (:) [] messages)
-   in fromMaybe (-1) $
-        lookup
-          target
-          [(conversationMessageId message, idx) | (idx, message) <- entries]
+-- A queued prompt can precede the results it should see. Stop at the first
+-- point at which those earlier prompts have settled, even when replay starts
+-- with additional events already present.
+throughSettlements :: Set MessageId -> [ConversationMessage] -> [ConversationMessage]
+throughSettlements pending (message : remaining)
+  | not (Set.null pending) =
+      let settled = eventUserPromptMessageId (conversationMessageEvent message)
+          stillPending = maybe pending (`Set.delete` pending) settled
+       in message : throughSettlements stillPending remaining
+throughSettlements _ _ = []
 
 -- | Convenience: extract the envelope from a 'DispatchDecision', returning
 -- 'Nothing' for 'DispatchNoOp'.

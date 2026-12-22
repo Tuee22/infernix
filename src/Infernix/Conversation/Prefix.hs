@@ -3,20 +3,16 @@
 -- | Phase 7 Sprint 7.31 — the conversation prefix an inference runs against,
 -- and what has to be true of it before an engine sees it.
 --
--- A dispatched request carries two facts about its history: the offset of the
--- prompt on the conversation topic, and the canonical projection hash at that
--- point. Neither was checked. The engine received the latest prompt text and
--- nothing else, so a multi-turn context executed as a sequence of unrelated
--- single-turn requests, and the hash was compared against a bookkeeping map
--- that no engine state corresponded to.
+-- A dispatched request names a prompt, a conversation offset that includes
+-- the settlement of earlier prompts, and the canonical projection hash at
+-- that offset.
 --
 -- What the request states is therefore verified against the durable log before
 -- the engine is reached. The retained events are read through exactly the named
 -- offset, the projection is recomputed over that prefix, and the recomputed
 -- hash must equal the one the request carries. A history that is short, that no
--- longer hashes to what the dispatcher saw, or whose named offset is not a
--- prompt at all, is a visible refusal — not a fallback to the current prompt,
--- which is the substitution this check exists to catch.
+-- longer hashes to what the dispatcher saw, or lacks the named prompt is a
+-- visible refusal.
 --
 -- Tenant scoping is structural rather than checked here. The conversation topic
 -- is derived from the authenticated user and the requested context, so the
@@ -41,6 +37,7 @@ module Infernix.Conversation.Prefix
 where
 
 import Data.ByteString qualified as ByteString
+import Data.Map.Strict qualified as Map
 import Data.Set (Set)
 import Data.Set qualified as Set
 import Data.Text (Text)
@@ -54,7 +51,7 @@ import Infernix.Web.Contracts
     ConversationEvent (..),
     ConversationInferenceResultPayload (..),
     ConversationMessage (..),
-    MessageId,
+    MessageId (..),
     UserPromptPayload (..),
   )
 
@@ -91,9 +88,8 @@ data PrefixVerificationFailure
   | -- | The recomputed projection hash differs from the one the dispatcher
     -- published, so the history is not the history the request describes.
     PrefixHashMismatch Text Text
-  | -- | The named offset does not carry a user prompt, so the request does not
-    -- describe a dispatchable turn.
-    PrefixOffsetNotAPrompt Int
+  | -- | The named prompt is absent from the verified prefix.
+    PrefixPromptMissing MessageId Int
   deriving (Eq, Show)
 
 prefixVerificationFailureText :: PrefixVerificationFailure -> Text
@@ -110,49 +106,49 @@ prefixVerificationFailureText failure =
         <> observed
         <> " where the request states "
         <> expected
-    PrefixOffsetNotAPrompt requested ->
-      "conversation offset "
+    PrefixPromptMissing promptId requested ->
+      "conversation prefix through offset "
         <> Text.pack (show requested)
-        <> " does not carry a user prompt"
+        <> " does not carry user prompt "
+        <> unMessageId promptId
 
 -- | Reconstruct and verify the prefix a request names.
 --
 -- @retained@ is the context's ordered retained history as read from the
 -- conversation topic that this context's identity selects. The offset indexes
 -- the deduplicated reducer projection. The prefix is
--- everything through @offset@ inclusive: the prompt being executed together
--- with every turn before it.
+-- everything through @offset@ inclusive. The engine replays turns by prompt
+-- order up to the named prompt, pairing each earlier prompt with its result
+-- even when the result was appended after the named prompt.
 reconstructVerifiedPrefix ::
   ContextId ->
+  MessageId ->
   Int ->
   PrefixHash ->
   [ConversationMessage] ->
   Either PrefixVerificationFailure VerifiedConversationPrefix
-reconstructVerifiedPrefix contextIdValue offset statedHash retained
+reconstructVerifiedPrefix contextIdValue promptId offset statedHash retained
   | offset < 0 || offset >= length projected =
       Left (PrefixOffsetOutOfRange offset (length projected))
-  | not (promptAt offset prefixMessages) = Left (PrefixOffsetNotAPrompt offset)
   | recomputed /= statedHash =
       Left (PrefixHashMismatch (unPrefixHash statedHash) (unPrefixHash recomputed))
-  | otherwise =
-      Right
-        VerifiedConversationPrefix
-          { verifiedPrefixTurns = turns,
-            verifiedPrefixHash = recomputed,
-            verifiedPrefixContext = contextIdValue,
-            verifiedPrefixBytes = sum (map turnBytes turns)
-          }
+  | (earlier, current : _) <- break ((== promptId) . conversationMessageId) (promptMessages prefixMessages) =
+      let turns = replayPromptTurns earlier prefixMessages <> conversationTurnsFor current
+       in Right
+            VerifiedConversationPrefix
+              { verifiedPrefixTurns = turns,
+                verifiedPrefixHash = recomputed,
+                verifiedPrefixContext = contextIdValue,
+                verifiedPrefixBytes = sum (map turnBytes turns)
+              }
+  | otherwise = Left (PrefixPromptMissing promptId offset)
   where
     projected = foldr (:) [] (Reducer.reducerMessages (Reducer.foldEvents contextIdValue retained))
     prefixMessages = take (offset + 1) projected
     recomputed = Reducer.reducerPrefixHash (Reducer.foldEvents contextIdValue prefixMessages)
-    turns = replayedTurns prefixMessages
 
-promptAt :: Int -> [ConversationMessage] -> Bool
-promptAt offset messages =
-  case drop offset messages of
-    message : _ -> isPromptEvent (conversationMessageEvent message)
-    [] -> False
+promptMessages :: [ConversationMessage] -> [ConversationMessage]
+promptMessages = filter (isPromptEvent . conversationMessageEvent)
 
 isPromptEvent :: ConversationEvent -> Bool
 isPromptEvent event =
@@ -171,16 +167,23 @@ isPromptEvent event =
 -- settled before the cancel arrived keeps its pair: the user already has that
 -- answer and the cancel resolved nothing.
 replayedTurns :: [ConversationMessage] -> [ConversationTurn]
-replayedTurns messages =
-  concatMap conversationTurnsFor (filter (not . withdrawn) messages)
+replayedTurns messages = replayPromptTurns (promptMessages messages) messages
+
+replayPromptTurns :: [ConversationMessage] -> [ConversationMessage] -> [ConversationTurn]
+replayPromptTurns prompts messages = concatMap turnsFor prompts
   where
     withdrawnIds = withdrawnPromptIds messages
-    withdrawn message =
-      case conversationMessageEvent message of
-        ConversationUserPromptEvent _ -> conversationMessageId message `Set.member` withdrawnIds
-        ConversationInferenceResultEvent payload ->
-          inferenceResultUserPromptMessageId payload `Set.member` withdrawnIds
-        _ -> False
+    results =
+      Map.fromList
+        [ (inferenceResultUserPromptMessageId payload, message)
+        | message <- messages,
+          ConversationInferenceResultEvent payload <- [conversationMessageEvent message]
+        ]
+    turnsFor prompt
+      | promptId `Set.member` withdrawnIds = []
+      | otherwise = conversationTurnsFor prompt <> foldMap conversationTurnsFor (Map.lookup promptId results)
+      where
+        promptId = conversationMessageId prompt
 
 withdrawnPromptIds :: [ConversationMessage] -> Set MessageId
 withdrawnPromptIds = snd . foldl observe (Set.empty, Set.empty)

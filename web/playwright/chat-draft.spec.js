@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { test, expect } from "playwright/test";
 
-test("a replaced form submits the typed draft only for the same context", async ({ page }) => {
+test("a replaced form submits the typed draft only for the same context", { tag: "@infernix-submit-replaced-draft" }, async ({ page }) => {
   const source = await readFile(new URL("../src/Infernix/Web/DomEvents.js", import.meta.url), "utf8");
   const submitted = await page.evaluate(async (moduleSource) => {
     const moduleUrl = URL.createObjectURL(new Blob([moduleSource], { type: "text/javascript" }));
@@ -37,7 +37,7 @@ test("a replaced form submits the typed draft only for the same context", async 
   expect(submitted).toEqual(["typed draft"]);
 });
 
-test("a stale redraw preserves the locally edited draft until submission", async ({ page }) => {
+test("a stale redraw preserves the locally edited draft until submission", { tag: "@infernix-preserve-edited-draft" }, async ({ page }) => {
   const source = await readFile(new URL("../src/Infernix/Web/DomEvents.js", import.meta.url), "utf8");
   const result = await page.evaluate(async (moduleSource) => {
     const moduleUrl = URL.createObjectURL(new Blob([moduleSource], { type: "text/javascript" }));

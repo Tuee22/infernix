@@ -137,6 +137,8 @@ message WorkerRequest {
   string kv_cache_disposition = 25;
   // Present for CPU adapters, after the executing machine resolves admission.
   WorkerCpuExecution cpu_execution = 26;
+  // The backend selected by the runtime-refined placement.
+  WorkerBackend required_backend = 27;
 }
 
 // Phase 7 Sprint 7.31: one turn of the reconstructed conversation prefix.
@@ -191,6 +193,22 @@ message WorkerCpuExecution {
   uint32 intra_op_threads = 2;
 }
 
+enum WorkerBackend {
+  WORKER_BACKEND_UNSPECIFIED = 0;
+  WORKER_BACKEND_CPU = 1;
+  WORKER_BACKEND_MPS = 2;
+  WORKER_BACKEND_CUDA = 3;
+}
+
+// Observation from the same adapter process that produced the output. The
+// daemon checks the process identity and the observed backend before it can
+// publish success. The digest identifies the verified weight inventory.
+message WorkerPlacementObservation {
+  WorkerBackend backend = 1;
+  uint64 worker_pid = 2;
+  string weights_sha256 = 3;
+}
+
 // Measurements use a monotonic clock in the executing engine and count model
 // positions, including the verified replay prefix fed to the model.
 message WorkerExecutionCost {
@@ -232,6 +250,7 @@ message WorkerResponse {
   CeilingAcknowledgement ceiling_acknowledgement = 5;
   WorkerCpuExecution applied_cpu_execution = 6;
   WorkerExecutionCost execution_cost = 7;
+  WorkerPlacementObservation placement_observation = 8;
 }
 
 // Phase 4 Sprint 4.42: the two values the engine read back from inside the

@@ -43,6 +43,9 @@ code as specified in [../architecture/realness_contract.md](../architecture/real
   cache, evict only the selected idle generation, and rebuild and execute again. They compare the
   artifact identities and measured counts, reject partial/corrupt payloads, and prove mutation
   cannot race an engine using the generation. A marker directory alone cannot satisfy this gate.
+- For index-backed snapshots, cache status and rebuild use the staged file index. The cache owner
+  verifies each indexed file against the artifact inventory. The Python and Haskell cache verifiers
+  recognize empty downloader lock files for those exact paths and the inventory metadata.
 
 ## Rules
 
@@ -168,7 +171,19 @@ protobuf result message (see [object_storage.md](object_storage.md)).
 
 ## Cache prerequisites
 
-Inference conformance consumes identified, verified staged weights. Eager coordinator staging extends that contract with readiness and failure classification before admission. Recovery from a staging failure must preserve verified artifacts.
+Inference conformance consumes identified, verified staged weights. The coordinator records the
+configured model and lane with each eager staging outcome. Configuration, upstream, and other
+operation failures have explicit classifications. The engine verifies its own hydrated generation
+before inference, including the required files and their artifact identities. A staging failure
+preserves previously verified artifacts so a prepared engine can continue serving. An incomplete
+generation fails the engine precondition even when a ready marker is present.
+
+An engine that starts before a configured checkpoint is staged can admit it on a later request.
+Within that request's deadline, the engine observes the durable marker for its pending placement,
+reads the staged checkpoint, and derives its resource requirement against current enforcement
+observations. Requests use the latest refined snapshot and share the daemon's existing execution
+and cancellation authority.
+While readiness is pending, a request for the affected model receives a typed admission refusal.
 
 ## Cross-References
 

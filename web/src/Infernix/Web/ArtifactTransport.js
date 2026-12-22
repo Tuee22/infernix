@@ -27,12 +27,16 @@ function renderDispositionTag(disposition) {
 // send more than it regardless, so the browser cap is the second of two.
 const BOUNDED_TEXT_PREVIEW_BYTES = 64 * 1024;
 
-async function authedBytes(url, token) {
+async function authedResponse(url, token) {
   const response = await fetch(url, { headers: { Authorization: `Bearer ${token}` } });
   if (!response.ok) {
     throw new Error(`object download failed with HTTP ${response.status}: ${await response.text()}`);
   }
-  return response.arrayBuffer();
+  return response;
+}
+
+async function authedBytes(url, token) {
+  return (await authedResponse(url, token)).arrayBuffer();
 }
 
 // Phase 7 Sprint 7.33: read at most the preview budget, stopping the stream
@@ -44,18 +48,11 @@ async function authedBytes(url, token) {
 // a multi-byte character split across a chunk boundary from decoding as
 // replacement characters.
 async function authedText(url, token) {
-  const response = await fetch(url, { headers: { Authorization: `Bearer ${token}` } });
-  if (!response.ok) {
-    throw new Error(`object download failed with HTTP ${response.status}: ${await response.text()}`);
-  }
-  return response.text();
+  return (await authedResponse(url, token)).text();
 }
 
 async function authedBoundedText(url, token, byteBudget) {
-  const response = await fetch(url, { headers: { Authorization: `Bearer ${token}` } });
-  if (!response.ok) {
-    throw new Error(`object download failed with HTTP ${response.status}: ${await response.text()}`);
-  }
+  const response = await authedResponse(url, token);
   const declaredTruncation = response.headers.get("X-Infernix-Preview-Truncated") === "true";
   if (!response.body) {
     // No streaming body available: fall back to a bounded slice of the text the
@@ -240,6 +237,8 @@ async function renderMusicXmlInto(mount, token, bytesUrl) {
     const osmd = new osmdModule.OpenSheetMusicDisplay(mount, { autoResize: true, backend: "svg" });
     await osmd.load(text);
     osmd.render();
+    const score = new DOMParser().parseFromString(text, "application/xml");
+    mount.dataset.previewPitchedNotes = String(score.querySelectorAll("note > pitch").length);
     mount.dataset.previewStatus = "ready";
   } catch (error) {
     markRenderFailed(mount, "Unable to render notation in the browser.");
@@ -268,12 +267,12 @@ async function renderZipStemsInto(mount, token, bytesUrl) {
       audio.className = "artifact-zip-stem-audio";
       audio.controls = true;
       const blob = new Blob([files[name]], { type: "audio/" + name.split(".").pop().toLowerCase() });
-      audio.src = URL.createObjectURL(blob);
       mount.appendChild(label);
       mount.appendChild(audio);
+      setMediaSource(audio, blob);
     }
     if (stemCount === 0) {
-      mount.textContent = "No audio stems in archive.";
+      throw new Error("No audio stems in archive");
     }
     mount.dataset.previewStatus = "ready";
   } catch (error) {
@@ -335,6 +334,207 @@ function objectPreviewUrl(objectKey, mimeType) {
   return objectBytesUrl(objectKey, mimeType) + "&intent=preview";
 }
 
+const mediaUrls = new WeakMap();
+
+function releaseMediaSource(media) {
+  const url = mediaUrls.get(media);
+  if (url) {
+    mediaUrls.delete(media);
+    media.removeAttribute("src");
+    URL.revokeObjectURL(url);
+  }
+}
+
+function setMediaSource(media, blob) {
+  if (!media.isConnected) {
+    throw new Error("The preview is no longer open");
+  }
+  releaseMediaSource(media);
+  const url = URL.createObjectURL(blob);
+  mediaUrls.set(media, url);
+  media.src = url;
+}
+
+function releaseRemovedMedia(records) {
+  for (const record of records) {
+    for (const node of record.removedNodes) {
+      if (!node.isConnected) {
+        releaseMediaSource(node);
+        node.querySelectorAll?.("[src^='blob:']").forEach(releaseMediaSource);
+      }
+    }
+  }
+}
+
+async function artifactBlob(url, token) {
+  const blob = await (await authedResponse(url, token)).blob();
+  if (blob.size === 0) {
+    throw new Error("The artifact is empty");
+  }
+  return blob;
+}
+
+async function downloadGeneratedResult(documentValue, url, token, filename) {
+  const blob = await artifactBlob(url, token);
+  const link = documentValue.createElement("a");
+  const objectUrl = URL.createObjectURL(blob);
+  try {
+    link.href = objectUrl;
+    link.download = filename;
+    documentValue.body.appendChild(link);
+    link.click();
+  } finally {
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+  }
+}
+
+function waitForMedia(media, setSource) {
+  const readyEvent = media.matches("audio, video") ? "loadedmetadata" : "load";
+  if (!setSource && media.readyState >= 1) {
+    return Promise.resolve();
+  }
+  return new Promise((resolve, reject) => {
+    const detach = () => {
+      clearTimeout(timer);
+      media.removeEventListener(readyEvent, ready);
+      media.removeEventListener("error", failed);
+    };
+    const ready = () => {
+      detach();
+      resolve();
+    };
+    const failed = () => {
+      detach();
+      releaseMediaSource(media);
+      reject(new Error("Unable to decode the artifact preview"));
+    };
+    const timer = setTimeout(failed, 15000);
+    media.addEventListener(readyEvent, ready);
+    media.addEventListener("error", failed);
+    if (!setSource && media.error) {
+      failed();
+      return;
+    }
+    try {
+      setSource?.();
+    } catch (error) {
+      detach();
+      reject(error);
+    }
+  });
+}
+
+async function openGeneratedPreview(mount, objectKey, mimeType, url, token) {
+  if (!mount) {
+    throw new Error("The preview control has no destination");
+  }
+  mount.hidden = false;
+  if (mount.matches("img, audio, video, iframe")) {
+    const blob = await artifactBlob(url, token);
+    releaseMediaSource(mount);
+    await waitForMedia(mount, () => setMediaSource(mount, blob));
+  } else if (mount.matches(".artifact-preview-text")) {
+    const { text, truncated } = await authedBoundedText(objectPreviewUrl(objectKey, mimeType), token, BOUNDED_TEXT_PREVIEW_BYTES);
+    mount.textContent = text;
+    mount.dataset.previewTruncated = String(truncated);
+  } else {
+    mount.__infernixRendered = false;
+    if (mount.matches(".artifact-preview-midi")) {
+      await renderMidiInto(mount, token, url, { outcome: null, scheduled: 0, mounts: [] });
+    } else if (mount.matches(".artifact-preview-musicxml")) {
+      await renderMusicXmlInto(mount, token, url);
+    } else {
+      await renderZipStemsInto(mount, token, url);
+      await Promise.all(Array.from(mount.querySelectorAll("audio"), (audio) => waitForMedia(audio)));
+    }
+    if (mount.dataset.previewStatus !== "ready") {
+      throw new Error(mount.textContent || "The artifact has no preview content");
+    }
+  }
+  mount.dataset.previewStatus = "ready";
+}
+
+const generatedResultTokens = new WeakMap();
+
+function generatedResultIdentity(card) {
+  const { objectBucket, objectKey, mimeType } = card.dataset;
+  return JSON.stringify([
+    card.closest("[data-message-id]")?.dataset.messageId ?? null,
+    objectBucket,
+    objectKey,
+    mimeType,
+  ]);
+}
+
+// Keep the DOM state of an active action across a redraw of the same
+// authenticated view. Removed artifacts and closed views release their media.
+export const preserveGeneratedResultControls = (root) => (enabled) => (render) => () => {
+  const token = accessToken();
+  if (!enabled || !token) {
+    render();
+    return;
+  }
+  renderKeepingArtifacts(root, ".chat-result-artifact", generatedResultIdentity,
+    (card) => generatedResultTokens.get(card) === token, token, render);
+};
+
+function renderKeepingArtifacts(root, selector, identity, shouldKeep, token, render) {
+  const previous = new Map();
+  for (const element of root.querySelectorAll(selector)) {
+    const key = identity(element);
+    const matches = previous.get(key) ?? [];
+    matches.push(shouldKeep(element) ? element : null);
+    previous.set(key, matches);
+  }
+  render();
+  if (accessToken() !== token) return;
+  for (const element of root.querySelectorAll(selector)) {
+    const retained = previous.get(identity(element))?.shift();
+    if (retained) element.replaceWith(retained);
+  }
+}
+
+export const bindGeneratedResultControls = (root) => (onError) => () => {
+  const documentValue = root.ownerDocument;
+  const observer = new MutationObserver(releaseRemovedMedia);
+  observer.observe(root, { childList: true, subtree: true });
+  root.addEventListener("click", async (event) => {
+    const button = event.target?.closest?.("[data-result-action]");
+    if (!button || !root.contains(button)) return;
+    const result = button.closest(".chat-result-artifact");
+    const status = result.querySelector("[data-result-status]");
+    const preview = result.querySelector("[data-result-preview]");
+    const action = button.dataset.resultAction;
+    const { objectBucket, objectKey, mimeType } = result.dataset;
+    button.disabled = true;
+    button.dataset.actionStatus = "pending";
+    status.textContent = action === "download" ? "Downloading…" : "Opening preview…";
+    try {
+      if (objectBucket !== "infernix-demo-objects" || !objectKey || !mimeType) {
+        throw new Error("The result has no valid artifact reference");
+      }
+      const token = requireToken();
+      generatedResultTokens.set(result, token);
+      const url = objectBytesUrl(objectKey, mimeType);
+      if (action === "download") {
+        await downloadGeneratedResult(documentValue, url, token, displayNameFromKey(objectKey));
+      } else {
+        await openGeneratedPreview(preview, objectKey, mimeType, url, token);
+      }
+      button.dataset.actionStatus = "ready";
+      status.textContent = action === "download" ? "Download started" : "";
+    } catch (error) {
+      button.dataset.actionStatus = "error";
+      if (action === "preview" && preview) preview.dataset.previewStatus = "error";
+      status.textContent = error.message;
+      onError(error.message)();
+    } finally {
+      button.disabled = false;
+    }
+  });
+};
+
 function markDownloadReady(cards, bytesUrl, disposition) {
   for (const card of cards) {
     card.dataset.renderDisposition = disposition || "";
@@ -353,6 +553,30 @@ function previewStateStore(root) {
   return documentValue.__infernixArtifactPreviewStates;
 }
 
+function artifactPreviewIdentity(preview) {
+  const card = preview.parentElement;
+  const { contextId, objectBucket, objectKey, mimeType, renderDisposition } = card.dataset;
+  const section = card.closest(".artifact-list-section")?.querySelector(".artifacts-section-title")?.textContent;
+  return JSON.stringify([section, contextId, objectBucket, objectKey, mimeType, renderDisposition]);
+}
+
+export const preserveGrantedArtifactPreviews = (root) => (enabled) => (render) => () => {
+  const token = accessToken();
+  if (!enabled || !token) {
+    render();
+    return;
+  }
+  const states = previewStateStore(root);
+  const shouldKeep = (preview) => {
+    const state = states.get(preview.parentElement.dataset.objectKey);
+    return state?.token === token && state.expiresAt > Date.now() &&
+      (preview.dataset.previewStatus === "ready" ||
+        (preview.__infernixRendered && preview.dataset.previewStatus === undefined));
+  };
+  renderKeepingArtifacts(root, ".artifact-entry > [data-artifact-preview]",
+    artifactPreviewIdentity, shouldKeep, token, render);
+};
+
 function artifactCardsWithin(scope, objectKey) {
   return Array.from(scope.querySelectorAll(".artifact-entry")).filter(
     (entry) => entry.dataset.objectKey === objectKey,
@@ -360,6 +584,7 @@ function artifactCardsWithin(scope, objectKey) {
 }
 
 async function applyPreviewState(scope, objectKey, state) {
+  if (state.token !== accessToken() || state.expiresAt <= Date.now()) return;
   const cards = artifactCardsWithin(scope, objectKey);
   if (cards.length === 0) {
     return;
@@ -389,17 +614,18 @@ async function applyPreviewState(scope, objectKey, state) {
     }
   } else if (state.kind === "renderer") {
     for (const card of cards) {
+      if (state.token !== accessToken() || state.expiresAt <= Date.now()) return;
       const mount = card.querySelector(state.selector);
-      if (!mount || mount.dataset.previewStatus === "ready") {
+      if (!mount?.isConnected || mount.dataset.previewStatus === "ready") {
         continue;
       }
       if (state.renderer === "midi") {
         state.playback = state.playback || { outcome: null, scheduled: 0, mounts: [] };
-        await renderMidiInto(mount, accessToken(), state.bytesUrl, state.playback);
+        await renderMidiInto(mount, state.token, state.bytesUrl, state.playback);
       } else if (state.renderer === "musicxml") {
-        await renderMusicXmlInto(mount, accessToken(), state.bytesUrl);
+        await renderMusicXmlInto(mount, state.token, state.bytesUrl);
       } else {
-        await renderZipStemsInto(mount, accessToken(), state.bytesUrl);
+        await renderZipStemsInto(mount, state.token, state.bytesUrl);
       }
     }
   } else {
@@ -416,6 +642,7 @@ async function applyPreviewState(scope, objectKey, state) {
 }
 
 function retainPreviewState(root, objectKey, state) {
+  if (state.token !== accessToken()) return;
   const states = previewStateStore(root);
   states.set(objectKey, state);
   return applyPreviewState(root.ownerDocument || document, objectKey, state);
@@ -437,6 +664,10 @@ function bindPreviewStateRehydration(root, onError) {
     Promise.resolve().then(() => {
       scheduled = false;
       for (const [objectKey, state] of states) {
+        if (state.token !== accessToken() || state.expiresAt <= Date.now()) {
+          states.delete(objectKey);
+          continue;
+        }
         applyPreviewState(root, objectKey, state).catch((error) => {
           onError(error.message)();
         });
@@ -444,6 +675,7 @@ function bindPreviewStateRehydration(root, onError) {
     });
   };
   const observer = new MutationObserverValue((records) => {
+    releaseRemovedMedia(records);
     if (records.some((record) => record.addedNodes.length > 0)) {
       restore();
     }
@@ -558,10 +790,15 @@ async function handleDownload(button, root) {
     artifactUploadRequestMimeType: mimeType,
     artifactUploadRequestDisplayName: displayName,
   });
+  const expiresAt = Date.parse(grant.artifactDownloadGrantExpiresAtIso8601);
+  if (!Number.isFinite(expiresAt) || expiresAt <= Date.now()) {
+    throw new Error("The artifact download grant has expired.");
+  }
   const disposition = renderDispositionTag(grant.artifactDownloadGrantRenderDisposition);
   // The bytes are streamed from the webapp object-proxy keyed by the card's
   // own object key, so both `uploads/` and `generated/` artifacts resolve.
   const bytesUrl = objectBytesUrl(objectKey, mimeType);
+  const retain = (state) => retainPreviewState(root, objectKey, { ...state, bytesUrl, disposition, expiresAt, token });
 
   if (disposition === "BoundedTextPreview") {
     const { text, truncated } = await authedBoundedText(
@@ -573,55 +810,43 @@ async function handleDownload(button, root) {
     // object is still one click away on the same authorized route. Retaining
     // the completed state makes that evidence survive an application render
     // which replaces the card after this request finishes.
-    await retainPreviewState(root, objectKey, {
-      kind: "text",
-      text,
-      truncated,
-      bytesUrl,
-      disposition,
-    });
+    await retain({ kind: "text", text, truncated });
     return;
   }
 
   if (disposition === "RenderInline" || disposition === "BrowserNativePdf") {
-    await retainPreviewState(root, objectKey, { kind: "media", bytesUrl, disposition });
+    await retain({ kind: "media" });
     return;
   }
 
   if (disposition === "RenderMidi") {
-    await retainPreviewState(root, objectKey, {
+    await retain({
       kind: "renderer",
       renderer: "midi",
       selector: ".artifact-preview-midi",
-      bytesUrl,
-      disposition,
     });
     return;
   }
 
   if (disposition === "RenderMusicXml") {
-    await retainPreviewState(root, objectKey, {
+    await retain({
       kind: "renderer",
       renderer: "musicxml",
       selector: ".artifact-preview-musicxml",
-      bytesUrl,
-      disposition,
     });
     return;
   }
 
   if (disposition === "RenderZipStems") {
-    await retainPreviewState(root, objectKey, {
+    await retain({
       kind: "renderer",
       renderer: "zip",
       selector: ".artifact-preview-zip",
-      bytesUrl,
-      disposition,
     });
     return;
   }
 
-  await retainPreviewState(root, objectKey, { kind: "download", bytesUrl, disposition });
+  await retain({ kind: "download" });
 }
 
 export const bindArtifactTransportImpl = (root) => (onUploaded) => (onError) => () => {
@@ -643,9 +868,7 @@ export const bindArtifactTransportImpl = (root) => (onUploaded) => (onError) => 
   root.__infernixBindUploadDrafts = () =>
     root.querySelectorAll("form[data-role='artifact-upload']").forEach(bindUploadDraft);
   root.__infernixBindUploadDrafts();
-  // The PureScript renderer intentionally replaces artifact cards. Download
-  // grants are session state, not node state, so replay completed previews
-  // into each replacement card rather than making a late patch erase them.
+  // Reapply the session's grants to new cards as the artifact lists change.
   bindPreviewStateRehydration(root, onError);
 
   root.addEventListener("submit", (event) => {

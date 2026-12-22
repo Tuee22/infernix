@@ -68,8 +68,38 @@ Verify a completed run with `infernix internal verify-validation-receipt all PAT
 where `N` is a phase number from 0 to 9. The receipt retains each check's typed owner, outcome,
 and elapsed nanoseconds. Verification checks owner tags against the inventory and compares each
 in-scope check with its retained artifact. It reports later-owned outcomes without requiring those
-checks to pass. A failure in shared setup or cleanup invalidates every scope that depends on it. Feature-specific setup and cleanup carry that feature’s owner. Omitting
-`--through-phase` requires the complete receipt and a successful aggregate outcome.
+checks to pass. The same option verifies the owner prefix of a `lint` or `unit` receipt.
+A failure in shared setup or cleanup invalidates every scope that depends on it. Feature-specific
+setup and cleanup carry that feature’s owner. Omitting `--through-phase` requires the complete
+receipt and a successful aggregate outcome.
+
+The integration and browser catalog checks retain per-row outcomes in their check artifacts. Each report
+identifies its source inventory, lane, fixture version and oracle for every runnable row. The
+verifier derives the expected rows from the source catalog, including rows unavailable on the
+lane. A report distinguishes completed inference, typed admission refusal, an in-run breach,
+unsupported placement, failed assertions and unexecuted rows. Mandatory models must complete,
+and the verifier rejects a missing row or a changed source, lane, fixture version or oracle ID.
+Browser text rows submit a factual question. Each row binds the submission to its own context and
+the terminal result to the model and assigned prompt message ID.
+
+Integration renders and compiles a fresh control-plane configuration before the routed harness
+acquires the cluster slot. The renderer reads the launcher configuration through the bootstrap
+decoder, which accepts the empty catalog baked into Linux images. The rendered fixture must compile
+with a populated catalog. Live cluster startup and teardown record their own outcomes. Storage,
+registry, and Gateway checks require live cluster startup. Teardown executes after the feature
+checks, including after a failure.
+
+The foundation and bounded-subprocess fixtures have dedicated Cabal targets with their own source
+inventories. These targets compile without the later Haskell unit fixture sources.
+
+The Python runtime and verified-cache groups consume the same declared adapter setup. Each group
+selects its test modules explicitly, so one group can execute after another group fails.
+
+The browser inventory requires stable case tags. The runner compares the set of executed cases
+with the manifest for each browser group and requires exactly one passing attempt per case. Missing,
+duplicate, skipped, and expected-failure cases cannot supply passing evidence. Browser fixture
+setup records its own outcome, and the runner skips only the groups that require that setup.
+The base browser spec loads independently of the conversation, model matrix, and access assertions.
 
 Report executed successes, expected refusals or breaches, failures, skips, and not-applicable checks separately. Missing required interpreter/device/allocation prerequisites, timeouts, missing required results during the run, and skipped mandatory assertions fail closure even when a process returns zero. An all-refused catalog cannot prove inference support; designated real-output cases must execute successfully.
 
@@ -114,6 +144,10 @@ Time is evidence about the engine and never a substitute for a property.
   estimate for the request shape and stays below the broker acknowledgement window. Missing or
   invalid evidence is a named calibration failure. A progressing request that exceeds its derived
   wait reports a bound overrun, while a stalled request reports the last evidence of progress.
+  The Apple engine retains its first successful host CPU model and performance-core observation for
+  its lifetime, including after a model admission update. The engine reports an unavailable probe and
+  can try it again on a later measurement. Linux times each execution with its observed cgroup quota
+  and CPU affinity.
 - **A wait names the earliest observable event that proves the property.** The engine's
   request-registration, verified-prefix, process-start, and cancellation-outcome boundary events are
   observable within seconds of the engine reaching the request. A property that those events
@@ -189,7 +223,7 @@ Time is evidence about the engine and never a substitute for a property.
 | `infernix lint plan` | validate the development plan's status vocabulary, remaining-work agreement, forward-only dependency edges, single-accelerator validation gates, declarative language, removal-ledger exclusivity, and single current-state table |
 | `infernix docs check` | validate the governed docs suite, metadata, required doctrine structure, generated sections, phase-plan shape, and monitoring-stance alignment |
 | `infernix test lint` | run repo hygiene, chart, docs, proto, plan-standards, Haskell style, build, and Python quality checks |
-| `infernix test unit` | own Haskell and PureScript unit coverage, including generated-catalog logic and the protobuf-over-stdio worker boundary |
+| `infernix test unit` | run Haskell, Python and PureScript unit checks, including generated-catalog logic and the protobuf-over-stdio worker boundary |
 | `infernix test integration` | validate cluster lifecycle, publication state, routed auxiliary surfaces, cache flows, service-loop behavior, and every generated active-mode catalog entry — the per-model traversal is bounded by substrate-specific resource admission, classifying an over-budget model as typed `ModelMemoryLimitExceeded` (see Lifecycle Failure Classification) |
 | `infernix test e2e` | validate the routed browser surface and every demo-visible generated catalog entry through Playwright |
 | `infernix test all` | run every supported validation layer in order for the active initialized substrate. The layers are ordered, not mutually isolated: the cluster-owned validation encloses the toolchain-authority stage, so the toolchain account and the inference partition are claimed within one bracket and the exclusive host claim owned by [../architecture/bounded_host_memory.md](../architecture/bounded_host_memory.md) is what keeps them from being resident together |

@@ -1,11 +1,14 @@
 from __future__ import annotations
 
 import io
+from dataclasses import replace
 from typing import Any
 
 from adapters.common import (
     AdapterContext,
     ArtifactResult,
+    WorkerPlacement,
+    require_torch_backend,
     run_artifact_adapter,
     run_setup_from_argv,
 )
@@ -17,7 +20,6 @@ def transform(context: AdapterContext) -> ArtifactResult:
     # prebuilt host wheel, returning a typed artifact uploaded to
     # infernix-demo-objects. Frameworks are lazy-imported so the quality
     # gate stays machine-independent.
-    weights_dir = get_model_path(context.model_id)
     try:
         import torch
         from diffusers import DiffusionPipeline
@@ -30,7 +32,8 @@ def transform(context: AdapterContext) -> ArtifactResult:
     # accelerator, not the default CPU placement. On CPU (fp32) SDXL never
     # finishes inside the routed result-publish budget; the cohort lanes load
     # in half precision and move the pipeline to the available device.
-    device = _preferred_torch_device(torch)
+    device = require_torch_backend(torch, context)
+    weights_dir = get_model_path(context.model_id)
     dtype = torch.float16 if device in {"cuda", "mps"} else torch.float32
     load_options: dict[str, Any] = {
         "torch_dtype": dtype,
@@ -41,21 +44,14 @@ def transform(context: AdapterContext) -> ArtifactResult:
         load_options["use_safetensors"] = True
     pipeline = DiffusionPipeline.from_pretrained(str(weights_dir), **load_options)
     pipeline = pipeline.to(device)
-    if context.family == "video":
-        return _render_video(pipeline, context.input_text)
-    return _render_image(pipeline, context.input_text)
-
-
-def _preferred_torch_device(torch_module: Any) -> str:
-    mps_backend = getattr(getattr(torch_module, "backends", object()), "mps", None)
-    if mps_backend is not None and mps_backend.is_available():
-        return "mps"
-    cuda_available = getattr(
-        getattr(torch_module, "cuda", object()), "is_available", None
+    artifact = (
+        _render_video(pipeline, context.input_text)
+        if context.family == "video"
+        else _render_image(pipeline, context.input_text)
     )
-    if cuda_available is not None and cuda_available():
-        return "cuda"
-    return "cpu"
+    return replace(
+        artifact, placement=WorkerPlacement(pipeline.device.type, weights_dir)
+    )
 
 
 def _render_image(pipeline: object, prompt: str) -> ArtifactResult:

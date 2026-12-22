@@ -358,6 +358,7 @@ RUN mkdir -p /workspace/tools/generated_proto \
 # /etc/ld.so.cache; materializing afterward ensures cache-backed loader edges
 # bind the final immutable image bytes rather than an intermediate layer.
 RUN apt-get update \
+    && apt-get install -y --no-install-recommends ffmpeg \
     && npm --prefix web exec -- playwright install --with-deps chromium firefox webkit \
     && rm -rf /var/lib/apt/lists/*
 

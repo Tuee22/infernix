@@ -46,6 +46,7 @@ import Infernix.Engines.MaterializationLock
 import Infernix.Types (Resource)
 import System.Exit (ExitCode)
 import System.Posix.Files (FileStatus)
+import System.Posix.Types (CPid)
 
 data ValidatedEngineArtifact s = ValidatedEngineArtifact
   { validatedArtifactInstallRoot :: !FilePath,
@@ -105,6 +106,7 @@ data ArtifactTerminalOutcome
     -- from the image costs a cohort cycle to diagnose.
     ArtifactTerminalProjectionRefused !Text
   | ArtifactTerminalProcess
+      !(Maybe CPid)
       !ArtifactProcessOutcome
       !ExitCode
       !ByteString

@@ -110,7 +110,7 @@ doctrine in [../engineering/testing.md](../engineering/testing.md); it does not 
   or decode behavior, cache lifecycle, the protobuf-over-stdio Python worker path, execution-plan
   compilation and live-enforcer refinement, executable-derived engine commands, chart image or
   claim discovery, registry overlay emission, and the PureScript generated-contract and SPA
-  view-model behavior via `spago test` driven by the maintained runner in `web/test/Main.purs`. Its
+  view-model behavior via `spago test` in the selected web test package. Its
   focused process coverage includes same-process/cross-process lifecycle-lock contention and release,
   isolated helper handles, bounded framed-protocol failures, target provenance, parent/supervisor
   death, timeout/exception/cancellation cleanup, stopped groups, descendants, reaping, and
@@ -135,6 +135,15 @@ doctrine in [../engineering/testing.md](../engineering/testing.md); it does not 
   broker-reconciling lifecycle checks before starting the host engine daemon. Loss of that daemon's
   exclusive engine-member claim remains fatal; validation starts a post-reconcile daemon instead
   of waiting for inference from a correctly exited pre-reconcile child.
+- The retained-storage integration check verifies the MinIO volume's declared UID and GID and reads
+  the same object bytes before and after live reconciliation. It briefly changes the owner of an
+  isolated file on that volume and requires the ownership assertion to fail. The check restores
+  ownership before reconciliation and exercises interrupted snapshot replay on detached storage.
+- The Linux CPU platform check compares the deterministic PostgreSQL PV names and paths across a
+  real restart and requires each selected PVC to report `Bound`. An isolated claim that requests a
+  missing manual PV exercises the pending-claim failure. The production routing check queries the
+  live Gateway with the demo disabled. A separate setup check enables the demo for inference and
+  demo route checks. The browser harness starts from its own generated test configuration.
 - `infernix test e2e` validates the routed browser surface through the full durable-context
   Playwright flow alongside the SPA root, the `Infernix` heading, and the published platform-state
   JSON endpoints

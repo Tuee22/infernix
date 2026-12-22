@@ -6,6 +6,8 @@ module Infernix.HostPrereqs
     appleDockerBoundaryError,
     decodeDockerInfoArchitecture,
     ensureAppleHostPrerequisites,
+    ensureAppleValidationPython,
+    ensureAppleValidationWeb,
   )
 where
 
@@ -51,15 +53,26 @@ ensureAppleHostPrerequisites maybeRuntimeMode command = do
   paths <- discoverPaths
   when (os == "darwin" && controlPlaneContext paths == HostNative) $ do
     resolvedRuntimeMode <- runtimeModeForApplePrereqs maybeRuntimeMode command
-    let requirements = appleHostRequirements resolvedRuntimeMode command
-    unless (null requirements) $ do
-      let brewExecutable = "/opt/homebrew/bin/brew"
-      requireBrewExecutable brewExecutable
-      mapM_ (ensureHomebrewManagedTool brewExecutable) requirements
-      when (requiresDockerDaemon requirements) ensureSelectedDockerDaemonReady
-      when (ApplePoetry `elem` requirements) $ do
-        requireHostManifest paths
-        void (ensurePoetryExecutable paths)
+    ensureAppleRequirements (appleHostRequirements resolvedRuntimeMode command)
+
+ensureAppleValidationPython :: RuntimeMode -> IO ()
+ensureAppleValidationPython runtimeMode =
+  ensureAppleRequirements (pythonToolRequirements runtimeMode TestUnitCommand)
+
+ensureAppleValidationWeb :: IO ()
+ensureAppleValidationWeb = ensureAppleRequirements (webToolRequirements TestUnitCommand)
+
+ensureAppleRequirements :: [AppleHostRequirement] -> IO ()
+ensureAppleRequirements requirements = do
+  paths <- discoverPaths
+  when (os == "darwin" && controlPlaneContext paths == HostNative && not (null requirements)) $ do
+    let brewExecutable = "/opt/homebrew/bin/brew"
+    requireBrewExecutable brewExecutable
+    mapM_ (ensureHomebrewManagedTool brewExecutable) requirements
+    when (requiresDockerDaemon requirements) ensureSelectedDockerDaemonReady
+    when (ApplePoetry `elem` requirements) $ do
+      requireHostManifest paths
+      void (ensurePoetryExecutable paths)
 
 appleHostRequirementIds :: RuntimeMode -> Command -> [String]
 appleHostRequirementIds runtimeMode command =

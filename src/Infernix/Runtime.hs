@@ -48,6 +48,7 @@ import Infernix.Runtime.Cache
     materializeCache,
     rebuildCache,
   )
+import Infernix.Runtime.Enforcer.Internal (EngineCpuTimingContext)
 import Infernix.Runtime.KVCache qualified as KVCache
 import Infernix.Runtime.Worker
   ( WorkerFailure (WorkerError, WorkerTypedInferenceFailure),
@@ -66,13 +67,14 @@ import System.FilePath ((</>))
 executeExecutableInferenceWithKVCache ::
   Text ->
   Paths ->
+  IO (Maybe EngineCpuTimingContext) ->
   Maybe KVCache.EngineKVCache ->
   Maybe KVCache.KVCacheRequestSeed ->
   Maybe Prefix.VerifiedConversationPrefix ->
   ExecutableModel ->
   InferenceRequest ->
   IO (Either ErrorResponse InferenceResult)
-executeExecutableInferenceWithKVCache requestIdentity paths maybeEngineCache maybeCacheSeed maybeVerifiedPrefix executableModel request
+executeExecutableInferenceWithKVCache requestIdentity paths observeTimingCpu maybeEngineCache maybeCacheSeed maybeVerifiedPrefix executableModel request
   | requestModelId request /= executableModelId executableModel =
       pure (Left (requestModelMismatchError executableModel request))
   | Text.all isSpace (inputText request) =
@@ -108,6 +110,7 @@ executeExecutableInferenceWithKVCache requestIdentity paths maybeEngineCache may
         runExecutableInferenceWorker
           requestIdentity
           paths
+          observeTimingCpu
           executableModel
           request
           cacheObservation

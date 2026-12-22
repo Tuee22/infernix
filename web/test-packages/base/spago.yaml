@@ -1,0 +1,12 @@
+package:
+  name: infernix-web-base-tests
+  dependencies: []
+  test:
+    main: Infernix.Web.BaseSpec
+    dependencies:
+      - arrays
+      - effect
+      - infernix-web
+      - infernix-web-test-support
+      - prelude
+      - spec

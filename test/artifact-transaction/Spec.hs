@@ -1362,6 +1362,7 @@ runtimeProgramLockLifetimeTest =
                         pure "strict terminal payload"
                     pure
                       ( ArtifactTerminalProcess
+                          (Just 42)
                           (ArtifactProcessExited ExitSuccess)
                           ExitSuccess
                           (ByteString8.pack delayedBytes)
@@ -1392,6 +1393,7 @@ runtimeProgramLockLifetimeTest =
       Right
         ( ArtifactResolved
             ( ArtifactTerminalProcess
+                (Just 42)
                 (ArtifactProcessExited ExitSuccess)
                 ExitSuccess
                 stdoutOutput

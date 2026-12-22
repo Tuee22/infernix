@@ -67,6 +67,7 @@ module Infernix.Cluster.Internal
     ClusterOwnershipRefusal (..),
     HelmDeployPhase (..),
     kindControlPlaneNodeName,
+    nodeMountedClaimPath,
     linuxGpuNvkindConfigMapBug,
     linuxGpuSupportedOnHost,
     loadClusterState,
@@ -78,6 +79,7 @@ module Infernix.Cluster.Internal
     finalPhaseDeployments,
     fleetSlotLabelKey,
     perEngineDeploymentNames,
+    runPlaywrightGenerateArtifact,
     runPlaywrightPrepareEngine,
     runKubectlCompat,
     writeGeneratedKindConfig,
@@ -156,6 +158,7 @@ import Infernix.Evidence.Readiness qualified as Readiness
 import Infernix.HostConfig qualified as HostConfig
 import Infernix.MachineContract (SystemContractDigest, digestSystemContractFile, systemContractDigestText)
 import Infernix.Models
+import Infernix.Objects.Layout qualified as ObjLayout
 import Infernix.ProcessIdentity
   ( ProcessBirthIdentity (..),
     ProcessNamespaceIdentity,
@@ -166,9 +169,11 @@ import Infernix.ProcessIdentity
     renderProcessNamespaceIdentity,
   )
 import Infernix.Routes (routeHelmValues)
-import Infernix.Runtime.Pulsar (WarmModelCacheOutcome (..), discoverPulsarTransport, unansweredRequests, waitForEagerModelCacheReady)
+import Infernix.Runtime.Pulsar (WarmModelCacheOutcome (..), discoverPulsarTransport, publishInferenceRequest, readPublishedInferenceResultMaybe, unansweredRequests, waitForEagerModelCacheReady)
 import Infernix.Storage
+import Infernix.Substrate (decodeCompiledRuntimePlanFile)
 import Infernix.Types
+import Infernix.Web.Contracts qualified as Contracts
 import Infernix.Workflow (platformCommandsAvailable)
 import Network.HTTP.Client
   ( Manager,
@@ -3778,6 +3783,56 @@ runPlaywrightPrepareEngine requestedModelId =
           scale
             ("deployment/infernix-engine-" <> Text.unpack engineName)
             (if Just engineName == maybeActiveEngine then 1 else 0)
+
+-- The base browser checks use a real generated object without creating a conversation.
+runPlaywrightGenerateArtifact :: Text.Text -> Text.Text -> IO ()
+runPlaywrightGenerateArtifact user context = do
+  unless (validIdentifier user && validIdentifier context) $
+    ioError (userError "the Playwright result fixture requires UUID user and context identifiers")
+  withHarnessPlaywrightCluster $ \paths state -> do
+    let runtime = clusterRuntimeMode state
+        owner = Contracts.UserId user
+        contextIdValue = Contracts.ContextId context
+        input = ObjLayout.uploadObjectKey owner contextIdValue "validation.wav"
+        inputReference = Contracts.objectBucket input <> "/" <> Contracts.objectKey input
+        expectedPrefix = Contracts.objectBucket input <> "/" <> ObjLayout.generatedObjectPrefix owner contextIdValue
+        model = "audio-demucs-htdemucs"
+    connected <- discoverPulsarTransport paths runtime Nothing
+    unless (isJust connected) $
+      ioError (userError "the Playwright result fixture requires routed Pulsar")
+    decoded <- decodeCompiledRuntimePlanFile (generatedDemoConfigPath state)
+    plan <- either (ioError . userError . show) pure decoded
+    request <-
+      publishInferenceRequest
+        paths
+        plan
+        InferenceRequest
+          { requestModelId = model,
+            inputText = "Separate the sources in this audio recording.",
+            inputObjectRef = Just inputReference,
+            requestUserId = Just user,
+            requestContextId = Just context
+          }
+    observed <- Readiness.awaitReadiness (Readiness.budgetDeadline 900 1000000) $ do
+      result <- readPublishedInferenceResultMaybe paths plan request
+      pure (maybe (Left (Readiness.Progress 0 1 "waiting for the artifact fixture")) Right result)
+    let timedOut _ = ioError (userError ("missing generated artifact result for " <> Text.unpack request))
+    result <- Readiness.foldReadiness pure timedOut timedOut observed
+    case objectRef (payload result) of
+      Just reference
+        | status result == "completed",
+          requestId result == request,
+          resultModelId result == model,
+          resultUserId result == user,
+          resultContextId result == context,
+          expectedPrefix `Text.isPrefixOf` reference ->
+            LazyChar8.putStrLn (encode (object ["objectRef" .= reference]))
+      _ -> ioError (userError ("the artifact fixture did not complete for its owner: " <> show result))
+  where
+    validIdentifier value =
+      let segments = Text.splitOn "-" value
+       in map Text.length segments == [8, 4, 4, 4, 12]
+            && all (Text.all (`elem` ("0123456789abcdef" :: String))) segments
 
 withHarnessPlaywrightCluster :: (Paths -> ClusterState -> IO a) -> IO a
 withHarnessPlaywrightCluster action = do

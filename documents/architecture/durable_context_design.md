@@ -366,10 +366,12 @@ including the cancelled prompt and its cancel event, so tamper and gap detection
 ## Engine Cache Consistency
 
 Inference request envelopes carry `prefixHash`, a content hash of the deterministic projection at
-`conversationLogOffset`. The offset indexes the reducer's deduplicated projection, and the hash
-covers the prefix through the selected prompt, even if later events have arrived before dispatch. The engine obtains the authorized conversation history through exactly that
-offset, folds the canonical projection, and verifies the hash before using the resulting prompt,
-prior turns, or artifact references. A supplied hash is a claim to verify, not evidence of history.
+`conversationLogOffset`. The offset is the earliest point in the deduplicated projection that contains
+the selected prompt and the settlements of all earlier prompts. A queued prompt can precede an
+earlier prompt's result in the log. The engine verifies the hash through that offset, then replays
+turns in prompt order, with each earlier answer before the next prompt and later queued prompts
+excluded. Both the original dispatch and restoration from retained events compute the same offset
+and hash. A supplied hash is a claim to verify, not evidence of history.
 Missing, divergent, or truncated history fails closed rather than executing only the newest prompt.
 Model identity, artifact generation, tokenizer/execution shape, user/context identity, and verified
 prefix identify any reusable engine state:

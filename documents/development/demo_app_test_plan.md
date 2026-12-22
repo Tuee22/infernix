@@ -98,7 +98,7 @@ The unit layer runs through the `infernix-unit` Cabal stanza and the PureScript
   encodes and decodes byte-stable on both Haskell and PureScript sides.
 - **Compacted topic projection tests.** Synthetic in-memory broker yields the expected
   compacted state for the contexts and drafts topics.
-- **PureScript view-model tests** (`web/test/Infernix/Web/ChatSpec.purs`, `ArtifactsSpec.purs`).
+- **PureScript view-model tests** (`web/test-packages/conversation/test/Infernix/Web/ChatSpec.purs`, `ArtifactsSpec.purs`).
   Selection, left-rail rendering, draft restore, queued-state rendering, cancelled-result
   rendering, artifact-kind dispatch. These exercise the trivial patch-application helpers
   and rendering only; they do not test reducer logic, which is Haskell-only.
@@ -454,8 +454,8 @@ active substrate is `Not recommended`. No substrate-specific branching lives in 
 code.
 
 The infernix-demo app — not the browser — chooses the engine binding from the active `.dhall`.
-The browser asserts only the per-family **rendered** result and never inspects the substrate or
-engine. The `ResultFamily` mapping and inline-vs-object-ref result surface for each row live at
+The browser asserts the per-family result by reading the rendered answer or opening the artifact
+control on the corresponding message. The `ResultFamily` mapping and inline-vs-object-ref result surface for each row live at
 [../architecture/model_catalog.md](../architecture/model_catalog.md); the canonical per-family
 test contract lives at [testing_strategy.md](testing_strategy.md). For every demo-visible row the
 e2e/browser layer asserts the family-appropriate rendered surface:
@@ -471,8 +471,9 @@ e2e/browser layer asserts the family-appropriate rendered surface:
 - **Audio generation / TTS** (bark) — an inline `<audio>` player.
 - **OMR tool** (Audiveris) — rendered MusicXML notation with a download action.
 
-The browser asserts the result surface by rendered shape (inline text, audio player, image, video,
-MIDI playback/MusicXML notation) without requiring golden strings. Inline-text rows render directly from
+The routed inventory checks the result surface. The conversation check reads inline output and
+decodes authorized audio, images, video, MIDI, and MusicXML using the generated message's control.
+Inline-text rows render directly from
 `inline_output`; artifact rows render or download from a typed `object_ref` into the demo-gated
 infernix-demo-objects bucket. Realness requires fail-closed engine code, behavioral assertions, and
 negative mutation controls; static lints and a rendered container are not a semantic proof.
@@ -498,6 +499,20 @@ all` on the selected accelerator plus `linux-cpu` with `demo_ui = true`.
 Drive the supported web entry through the published gateway using the normal Playwright fixture. Enumerate expected model IDs, residuals and mandatory completions from the reviewed lane inventory **before** querying the deployed catalog. Compare the inventory with both the API and picker. Run independently named row cases, or report individually attributable row outcomes inside the bounded cluster run. An interrupted run retains explicit unexecuted rows.
 
 For each required conversation row, authenticate, create/select the context, upload the correct input where needed, submit via the UI, observe progress, and tie the terminal frame and rendered message to the same prompt, model, context and user. For text, assert the family property on the displayed answer. For binary output, operate the control in that **generated chat message**. Observe an authorized successful byte response for its key, decode/load the media or capture the actual download, and apply the family oracle to that result. Where the browser requires authenticated fetching, expose a usable scoped media URL or managed object URL and release it at the appropriate lifecycle boundary. Exercise an expired grant and a different tenant’s request. Keep multi-user denial in its own phase group.
+
+The progress frames mark durable prompt admission and terminal result delivery. The conversation
+report records byte and rendering outcomes under its own check, after the routed catalog report has
+recorded inference outcomes. The text-generation case requires Paris in the displayed answer to the
+capital-city question. Reject expired preview grants before requesting bytes. Delay the MusicXML
+byte response while redrawing Artifacts. Require the matching preview mount to survive and render
+a pitched note and visible notation from the authorized response.
+
+The privileged browser group exercises operator routes and cache mutations with an admin session,
+and denial with separate user sessions. Check that the second user cannot read, list, or delete
+the first user's engine-generated object, then read the same bytes with the owner's session.
+Run the controlled admin cache failure alongside a fresh base UI run inside the same browser
+cluster. The retained `browser-admin-control` receipt fails full verification and passes scoped
+verification through the base UI. Only the deliberate admin response failure satisfies the control.
 
 Preserve login, draft replacement, object upload, reconnect, cancellation, MIDI scheduling and failure trace coverage. Label isolated DOM tests as component behavior. Prohibit model-response interception, seeded terminal results and success-producing fixtures in positive end-to-end cases. Record successful inference, expected typed refusal, observed breach, declared residual, unexpected failure and unexecuted row separately. Mandatory successes are explicit IDs per lane. A refusal of any such ID fails even if another model succeeded. Every supported row needs at least one successful execution on each lane for which successful execution is claimed; where the available device cannot fund it, name the remaining evidence obligation.
 

@@ -4,26 +4,28 @@
 module Main (main) where
 
 import Control.Concurrent (threadDelay)
-import Control.Exception (IOException, SomeException, bracket, bracketOnError, displayException, evaluate, finally, try)
-import Control.Monad (forM, forM_, replicateM, unless, void, when)
+import Control.Exception (Exception, IOException, SomeException, bracket, bracketOnError, displayException, evaluate, finally, throwIO, try)
+import Control.Monad (filterM, forM, forM_, join, replicateM, unless, void, when)
+import Crypto.Hash.SHA256 qualified as SHA256
 import Data.Aeson ((.:), (.=))
 import Data.Aeson qualified as Aeson
 import Data.Aeson.Key qualified as AesonKey
 import Data.Aeson.KeyMap qualified as AesonKeyMap
 import Data.Aeson.Types qualified as AesonTypes
 import Data.ByteString qualified as ByteString
+import Data.ByteString.Base16 qualified as Base16
 import Data.ByteString.Base64 qualified as Base64
 import Data.ByteString.Char8 qualified as ByteString8
 import Data.ByteString.Lazy qualified as LazyByteString
 import Data.ByteString.Lazy.Char8 qualified as LazyByteStringChar8
 import Data.Char (isAsciiUpper, isSpace)
-import Data.Either (fromRight, isRight)
+import Data.Either (fromRight)
 import Data.FileEmbed (embedFile)
 import Data.IORef (IORef, modifyIORef', newIORef, readIORef, writeIORef)
 import Data.List (dropWhileEnd, find, findIndex, intercalate, isInfixOf, isPrefixOf, isSuffixOf, nub, partition, sort, sortOn, tails)
 import Data.List.NonEmpty qualified as NonEmpty
 import Data.Map.Strict qualified as Map
-import Data.Maybe (isJust, isNothing, listToMaybe, mapMaybe)
+import Data.Maybe (catMaybes, isJust, isNothing, listToMaybe, mapMaybe)
 import Data.Set qualified as Set
 import Data.Text qualified as Text
 import Data.Text.Encoding qualified as TextEncoding
@@ -31,15 +33,20 @@ import Data.Text.Read qualified as Text.Read
 import Data.Time.Clock (getCurrentTime)
 import Data.Time.Clock.POSIX (getPOSIXTime)
 import Data.Word (Word64)
+import Foreign.Marshal.Alloc (free, mallocBytes)
+import Foreign.Marshal.Utils (fillBytes)
 import GHC.Clock (getMonotonicTimeNSec)
 import Infernix.CLI qualified as CLI
 import Infernix.Cluster
+import Infernix.Cluster.ClaimPermissions qualified as ClaimPermissions
 import Infernix.Cluster.Command qualified as Command
-import Infernix.Cluster.Internal (captureClusterCommand, cleanupHarnessRuntimeState, requireBoundedCommandActivitiesQuiescent)
+import Infernix.Cluster.Internal (captureClusterCommand, cleanupHarnessRuntimeState, nodeMountedClaimPath, requireBoundedCommandActivitiesQuiescent)
 import Infernix.Cluster.PublishImages qualified as PublishImages
 import Infernix.Cluster.Subprocess qualified as Subprocess
 import Infernix.Config (Paths (..))
 import Infernix.Config qualified as Config
+import Infernix.Conversation.Hash qualified as ConversationHash
+import Infernix.Conversation.Reducer qualified as ConversationReducer
 import Infernix.Conversation.Topic qualified as ConversationTopic
 import Infernix.DescriptorSpace (establishBoundedDescriptorSpace)
 import Infernix.Error
@@ -47,6 +54,7 @@ import Infernix.Error
     finallyPreservingPrimary,
     runCleanupsPreservingFailures,
   )
+import Infernix.Evidence.Readiness qualified as Readiness
 import Infernix.ExecutionPlan qualified as ExecutionPlan
 import Infernix.ExecutionPlan.Window qualified as Window
 import Infernix.HostConfig qualified as HostConfig
@@ -62,10 +70,15 @@ import Infernix.Models
 import Infernix.Objects.Layout qualified as ObjLayout
 import Infernix.Objects.Presigned qualified as Presigned
 import Infernix.Routes qualified as Routes
+import Infernix.Runtime.Cache qualified as Cache
+import Infernix.Runtime.CacheClient qualified as CacheClient
+import Infernix.Runtime.Daemon (runProductionDaemon)
+import Infernix.Runtime.Enforcer.Internal (readCgroupMemoryAvailableMib, renderCgroupObservationFailure)
 import Infernix.Runtime.Pulsar
   ( PulsarTransport (..),
     PulsarWebSocketBase (..),
     RawTopicMessage (..),
+    clearServiceReadinessMarker,
     compactTopicAndWait,
     discoverPulsarTransport,
     publishDemoClientMessage,
@@ -79,12 +92,16 @@ import Infernix.Runtime.Pulsar
     unansweredRequests,
   )
 import Infernix.Runtime.Realness qualified as Realness
+import Infernix.Runtime.Worker (WorkerModelCacheConfig (..), ensureNativeRunnerContractCacheReady)
 import Infernix.Substrate (decodeCompiledRuntimePlanFile)
 import Infernix.Types
 import Infernix.Validation (CheckExecution (..), CheckOutcome (..), IntegrationGroup (..), runIntegrationGroups)
 import Infernix.Validation qualified as Validation
 import Infernix.Validation.Deadline qualified as Deadline
+import Infernix.Validation.Schedule (tryExecution)
 import Infernix.Web.Contracts qualified as Contracts
+import Network.HTTP.Client qualified as Http
+import Network.HTTP.Types.Status (statusCode)
 import Network.Socket
   ( Family (AF_INET),
     SockAddr (SockAddrInet),
@@ -104,17 +121,18 @@ import Network.WebSockets qualified as WebSockets
 import System.Directory
 import System.Environment (getArgs, getExecutablePath, withArgs)
 import System.Exit (ExitCode (ExitFailure, ExitSuccess))
-import System.FilePath (takeDirectory, (</>))
-import System.IO (BufferMode (LineBuffering), IOMode (WriteMode), hClose, hFlush, hSetBuffering, openFile, stdout)
+import System.FilePath (makeRelative, takeDirectory, takeExtension, (</>))
+import System.IO (BufferMode (LineBuffering), IOMode (WriteMode), hClose, hFlush, hSetBuffering, openBinaryTempFile, openFile, stdin, stdout)
 import System.IO.Error (catchIOError, isAlreadyInUseError, isDoesNotExistError)
 import System.Posix.Process (ProcessStatus (..), forkProcessWithUnmask, getProcessGroupID, getProcessStatus)
 import System.Posix.Signals (sigKILL, signalProcess)
 import System.Posix.Types (ProcessID)
 import System.Process
-  ( CreateProcess (cwd, std_err, std_out),
+  ( CreateProcess (cwd, std_err, std_in, std_out),
     ProcessHandle,
-    StdStream (UseHandle),
+    StdStream (CreatePipe, UseHandle),
     createProcess,
+    getPid,
     getProcessExitCode,
     proc,
     readProcess,
@@ -152,6 +170,8 @@ main = do
       | marker == integrationCliSelfExecMarker ->
           withArgs cliArguments CLI.main
     ["--integration-report", report] -> runIntegrationSuite (Just report)
+    ["--cgroup-pressure-fixture"] -> runCgroupPressureFixture
+    ["--isolated-engine-daemon", root] -> runIsolatedEngineDaemon root
     [] -> runIntegrationSuite Nothing
     _ -> fail "unexpected integration suite arguments"
 
@@ -166,10 +186,19 @@ runIntegrationSuite report = do
           mapM_ (\destination -> Aeson.encodeFile (takeDirectory destination </> "lane-budget.json") budgetReport) report
     calibrationRecord <- newIORef []
     budgetEntries <- newIORef []
-    exerciseRuntimeMode paths runtimeMode calibrationRecord budgetEntries recordBudget $ \entries -> do
+    catalogEntries <- newIORef []
+    exerciseRuntimeMode paths runtimeMode calibrationRecord budgetEntries recordBudget (\row -> modifyIORef' catalogEntries (row :)) $ \entries -> do
+      observedRows <- readIORef catalogEntries
+      let observedIds = Set.fromList (map Validation.catalogMatrixRow observedRows)
+          missingRows = filter ((`Set.notMember` observedIds) . Validation.catalogMatrixRow) (Validation.catalogRowsForLane Validation.IntegrationCatalog runtimeMode)
+          rowReport = Validation.CatalogReport runtimeMode (Validation.catalogFixtureVersion Validation.IntegrationCatalog) (observedRows <> missingRows)
       case report of
-        Just destination -> Aeson.encodeFile destination entries
-        Nothing -> assert (all ((== ExecutedPass) . executionOutcome) entries) "one or more integration groups failed"
+        Just destination -> do
+          Aeson.encodeFile (takeDirectory destination </> "catalog-rows.json") rowReport
+          Aeson.encodeFile destination entries
+        Nothing -> do
+          assert (all ((== ExecutedPass) . executionOutcome) entries) "one or more integration groups failed"
+          either fail pure (Validation.validateCatalogEvidence "standalone" runtimeMode Validation.IntegrationCatalog (Validation.CatalogEvidence "standalone" Validation.IntegrationCatalog rowReport))
       putStrLn "integration group execution complete"
 
 -- The integration image already contains the exact CLI modules under test.
@@ -186,27 +215,28 @@ withClusterLifecycle runtimeMode action =
   )
     `finallyPreservingPrimary` harnessClusterDown runtimeMode
 
-exerciseRuntimeMode :: Paths -> RuntimeMode -> IORef [(Text.Text, Validation.EngineCalibration)] -> IORef [Deadline.LaneBudgetEntry] -> (Deadline.LaneBudgetReport -> IO ()) -> ([CheckExecution] -> IO ()) -> IO ()
-exerciseRuntimeMode paths runtimeMode calibrationRecord budgetEntries recordBudget recordGroups =
+exerciseRuntimeMode :: Paths -> RuntimeMode -> IORef [(Text.Text, Validation.EngineCalibration)] -> IORef [Deadline.LaneBudgetEntry] -> (Deadline.LaneBudgetReport -> IO ()) -> (Validation.CatalogRow -> IO ()) -> ([CheckExecution] -> IO ()) -> IO ()
+exerciseRuntimeMode paths runtimeMode calibrationRecord budgetEntries recordBudget recordRow recordGroups =
   groupsRun
-    `finallyPreservingPrimary` ( measuredGroup budgetEntries "teardown" validateTeardown
-                                   `finally` (readIORef budgetEntries >>= recordBudget . Deadline.laneBudgetReport runtimeMode)
-                               )
+    `finallyPreservingPrimary` (readIORef budgetEntries >>= recordBudget . Deadline.laneBudgetReport runtimeMode)
   where
     groupsRun = do
-      materializeGeneratedSubstrate runtimeMode True
-      entries <-
-        runIntegrationGroups . map measured $
-          [ (IntegrationControlPlane, [], controlPlane),
-            (IntegrationStorage, [IntegrationControlPlane], storage),
-            (IntegrationPlatform, [IntegrationControlPlane], platform),
-            (IntegrationEngineCalibration, [IntegrationControlPlane], calibrate),
-            (IntegrationRuntime, [IntegrationControlPlane], runtime),
-            (IntegrationWeb, [IntegrationControlPlane], web),
-            (IntegrationConversation, [IntegrationControlPlane], conversation),
-            (IntegrationConfiguration, [IntegrationControlPlane], configuration),
-            (IntegrationAccess, [IntegrationControlPlane], access)
-          ]
+      let groups =
+            [ (IntegrationCluster, [], cluster),
+              (IntegrationStorage, [IntegrationCluster], storage),
+              (IntegrationRegistry, [IntegrationCluster], registry),
+              (IntegrationGateway, [IntegrationCluster], gateway),
+              (IntegrationPlatform, [IntegrationCluster], platform),
+              (IntegrationDemoDisabled, [IntegrationCluster], validateDemoUiDisabled paths runtimeMode),
+              (IntegrationDemoFixture, [IntegrationCluster], demoFixture),
+              (IntegrationEngineCalibration, [IntegrationDemoFixture], calibrate),
+              (IntegrationRuntime, [IntegrationDemoFixture], runtime),
+              (IntegrationWeb, [IntegrationDemoFixture], web),
+              (IntegrationConversation, [IntegrationEngineCalibration], conversation),
+              (IntegrationConfiguration, [IntegrationDemoFixture], configuration),
+              (IntegrationAccess, [IntegrationDemoFixture], access)
+            ]
+      entries <- runIntegrationGroups (map measured groups) (measuredGroup budgetEntries "teardown" validateTeardown)
       recordGroups entries
     measured (group, prerequisites, action) = (group, prerequisites, measuredGroup budgetEntries (show group) action)
     mode = showRuntimeMode runtimeMode
@@ -215,7 +245,10 @@ exerciseRuntimeMode paths runtimeMode calibrationRecord budgetEntries recordBudg
     baseUrl = routeBaseUrl paths
     expectedDispatch = expectedInferenceDispatchMode runtimeMode
 
-    controlPlane = do
+    cluster = do
+      materializeGeneratedSubstrate runtimeMode True
+      stagedMode <- Config.resolveRuntimeMode Nothing
+      assert (stagedMode == runtimeMode) "materialized configuration selects the harness substrate"
       when (Config.controlPlaneContext paths /= Config.OuterContainer) $
         validateEdgePortConflictAndRediscovery paths runtimeMode
       harnessClusterUp runtimeMode
@@ -234,23 +267,20 @@ exerciseRuntimeMode paths runtimeMode calibrationRecord budgetEntries recordBudg
       state <- currentState
       reportStep ("live retained object reconcile: " <> mode)
       validateLiveMinioOwnershipReconcile paths state runtimeMode
-      when (runtimeMode == LinuxCpu) $ do
-        reportStep "postgres lifecycle rebinding"
-        validatePostgresLifecycleRebinding paths runtimeMode =<< currentState
       detached <- usesDetachedRetainedSnapshot paths runtimeMode
       when detached $ do
         reportStep ("detached retained snapshot replay: " <> mode)
         validateDetachedRetainedSnapshotReplay paths runtimeMode
 
-    platform = do
+    registry = do
       reportStep ("registry populated-backing reconcile: " <> mode)
       state <- currentState
       validateRegistryPopulatedBackingReconcile paths state runtimeMode
       reportStep ("registry stateless pod reschedule: " <> mode)
       currentState >>= \current -> validateRegistryPodReschedule paths current runtimeMode
+    gateway = do
       routedState <- currentState
       reportStep ("route probes: " <> mode)
-      assertDeployedRouteInventory True routedState
       assert
         (not (any ((== "/minio/s3") . path) (routes routedState)))
         "the external MinIO gateway route is absent from the published route inventory"
@@ -258,18 +288,43 @@ exerciseRuntimeMode paths runtimeMode calibrationRecord budgetEntries recordBudg
       assert
         (authStatus == 200 && "\"issuer\"" `isInfixOf` authBody && "/auth/realms/infernix" `isInfixOf` authBody)
         "the auth prefix reaches the real Keycloak realm discovery endpoint"
+    platform = do
+      boundInventory <- requirePostgresBindings =<< currentState
       when (runtimeMode == LinuxCpu) $ do
-        reportStep "single-node topology schedules every workload"
-        validateNoPendingWorkloadReplicas routedState
-      validateDemoUiDisabled paths runtimeMode
+        reportStep "postgres lifecycle rebinding"
+        validatePostgresLifecycleRebinding paths runtimeMode boundInventory
 
-    calibrate = withRuntimeServiceDaemonIfNeeded paths runtimeMode . accountingExecutions $ do
-      state <- currentState
-      compiledPlan <- planFor state
-      calibrateIntegrationEngines paths state runtimeMode compiledPlan
-        >>= writeIORef calibrationRecord
+    demoFixture = do
+      materializeGeneratedSubstrate runtimeMode True
+      harnessClusterUp runtimeMode
+      when (runtimeMode == LinuxCpu) $ do
+        reportStep "single-node demo topology schedules every workload"
+        validateNoPendingWorkloadReplicas =<< currentState
 
-    runtime = withRuntimeServiceDaemonIfNeeded paths runtimeMode . accountingExecutions $ do
+    calibrate = do
+      withRuntimeServiceDaemonPidIfNeeded paths runtimeMode $ \daemonPid -> accountingExecutions $ do
+        state <- currentState
+        compiledPlan <- planFor state
+        calibrateIntegrationEngines paths state runtimeMode compiledPlan daemonPid
+          >>= writeIORef calibrationRecord
+      when (requiresHostServiceHarness paths runtimeMode) $ do
+        state <- currentState
+        compiledPlan <- planFor state
+        assertRoutedMpsLoss paths state compiledPlan
+
+    runtime = do
+      outcomes <- mapM tryExecution [baselineRuntime, mutationRuntime]
+      case [displayException failure | Left failure <- outcomes] of
+        [] -> pure ()
+        failures -> fail (intercalate "\n" failures)
+
+    mutationRuntime =
+      when (requiresHostServiceHarness paths runtimeMode) $ do
+        state <- currentState
+        compiledPlan <- planFor state
+        assertRoutedCatalogSubstitutions paths state compiledPlan
+
+    baselineRuntime = withRuntimeServiceDaemonIfNeeded paths runtimeMode . accountingExecutions $ do
       state <- currentState
       compiledPlan <- planFor state
       let activeModels = ExecutionPlan.compiledPlanConfiguredModels compiledPlan
@@ -288,8 +343,9 @@ exerciseRuntimeMode paths runtimeMode calibrationRecord budgetEntries recordBudg
       statusOutput <- captureInfernixOutput ["cluster", "status"]
       assert (("publicationInferenceDispatchMode: " <> expectedDispatch) `isInfixOf` statusOutput) "cluster status reports the inference dispatch mode"
       assertHostBatchStatus runtimeMode statusOutput
+      verifyArtifactOracleFixtures paths
       reportStep ("per-model inference: " <> mode)
-      validateCatalogModelInferenceForRuntime paths state runtimeMode compiledPlan
+      validateCatalogModelInferenceForRuntime paths state runtimeMode compiledPlan recordRow
       reportStep ("cache lifecycle: " <> mode)
       validateEngineCacheLifecycle paths state runtimeMode compiledPlan
       reportStep ("service runtime loop: " <> mode)
@@ -306,6 +362,7 @@ exerciseRuntimeMode paths runtimeMode calibrationRecord budgetEntries recordBudg
 
     web = do
       state <- currentState
+      assertDeployedRouteInventory True state
       homeResponse <- httpGet (baseUrl state <> "/")
       assert ("Infernix" `isInfixOf` homeResponse) "demo root serves the browser entrypoint"
       assertRoutedStaticContainment paths state (baseUrl state)
@@ -339,6 +396,8 @@ exerciseRuntimeMode paths runtimeMode calibrationRecord budgetEntries recordBudg
       reportStep ("durable Pulsar topic families: " <> mode)
       ensureLinuxGpuRepresentativeEngineDeployment runtimeMode activeModels representative
       validateDurableTopicFamilyRoundTrips paths runtimeMode budget representative
+      -- The routed round trip fills the representative model's engine cache.
+      requireVerifiedEngineCache paths state runtimeMode (Text.pack representative)
       validateMultiTurnConversationReachesEngine paths state runtimeMode budget (Text.pack representative)
       validateCoordinatorRestartWithQueuedPrompt paths state runtimeMode budget (Text.pack representative)
       validateRunningInferenceCancellation paths state runtimeMode budget (Text.pack representative)
@@ -386,6 +445,9 @@ exerciseRuntimeMode paths runtimeMode calibrationRecord budgetEntries recordBudg
       assert
         (all (\modelIdValue -> ("\"modelId\":\"" <> modelIdValue <> "\"") `isInfixOf` compact modelsResponse) activeModelIds)
         "model listing returns every generated active-mode catalog entry"
+      validateEagerCacheStaging paths state runtimeMode compiledPlan
+      when (runtimeMode /= LinuxGpu) $
+        validateLateCheckpointAdmission paths state runtimeMode compiledPlan
 
     access = do
       state <- currentState
@@ -409,12 +471,9 @@ exerciseRuntimeMode paths runtimeMode calibrationRecord budgetEntries recordBudg
       assert ("clusterPresent: False" `isInfixOf` downStatusOutput) "cluster status reports cluster absence after down"
       assert ("lifecyclePhase: cluster-absent" `isInfixOf` downStatusOutput) "cluster status reports the idle absent lifecycle phase after down"
 
--- | Phase 4 Sprint 4.50: the cache commands must change the engine-consumed
--- tree and report what the engine owner observed, and the model must infer
--- again from the rebuilt tree. The required speech row has a real checkpoint,
--- so a rebuild that publishes readiness without usable weights cannot pass the
--- final inference. Durable source objects are not touched by these commands;
--- inference after the rebuild is only possible if they stayed intact.
+-- | Check the cache owner through the routed service before and after
+-- eviction and verified reconstruction. The native speech cache covers a
+-- single payload. SmolLM2 covers the staged snapshot and the Python consumer.
 validateEngineCacheLifecycle ::
   Paths ->
   ClusterState ->
@@ -422,52 +481,304 @@ validateEngineCacheLifecycle ::
   ExecutionPlan.CompiledRuntimePlan ->
   IO ()
 validateEngineCacheLifecycle paths state runtimeMode compiledPlan = do
-  let modelName = requiredSpeechCohortModelId
-      -- Both models use the native engine on Linux GPU. GPU catalog validation
-      -- serially scales engine Deployments, so their emptyDir caches may have
-      -- disappeared by the time this check starts.
-      untouchedModelName = "llm-tinyllama-gguf"
-      untouchedLine =
-        captureInfernixOutput ["cache", "status", "--model", untouchedModelName] >>= \output ->
-          case [line | line <- lines output, ("cacheEntry: " <> untouchedModelName <> " -> ") `isPrefixOf` line] of
-            [single] -> pure single
-            found -> fail ("expected exactly one cache entry line for " <> untouchedModelName <> " but found " <> show found)
-      entryLine output =
-        case [line | line <- lines output, ("cacheEntry: " <> modelName <> " -> ") `isPrefixOf` line] of
-          [single] -> pure single
-          found -> fail ("expected exactly one cache entry line for " <> modelName <> " but found " <> show found <> " in:\n" <> output)
-  reportStep ("engine cache lifecycle: " <> modelName)
-  validateCatalogModelInference paths state runtimeMode compiledPlan modelName
-  validateCatalogModelInference paths state runtimeMode compiledPlan untouchedModelName
-  durableBefore <- durableModelObjectInventory paths state modelName
-  assert (not (null durableBefore)) ("durable MinIO holds source objects for " <> modelName)
-  initial <- captureInfernixOutput ["cache", "status", "--model", modelName] >>= entryLine
-  assert ("verified-ready" `isInfixOf` initial) ("the engine owner reports a verified cache before eviction: " <> initial)
-  untouchedBefore <- untouchedLine
-  assert ("verified-ready" `isInfixOf` untouchedBefore) ("the second required model's cache is verified before the first is evicted: " <> untouchedBefore)
-  evicted <- captureInfernixOutput ["cache", "evict", "--model", modelName]
-  evictedLine <- entryLine evicted
-  assert ("evictedCacheEntries: 1" `isInfixOf` evicted) ("eviction reports one changed cache entry: " <> evicted)
-  assert ("-> missing" `isInfixOf` evictedLine) ("eviction reports the cache missing: " <> evictedLine)
-  afterEvict <- captureInfernixOutput ["cache", "status", "--model", modelName] >>= entryLine
-  assert
-    ("verified-ready" `notElemString` afterEvict && "missing" `isInfixOf` afterEvict)
-    ("a fresh owner observation after eviction does not report the cache ready: " <> afterEvict)
-  rebuilt <- captureInfernixOutput ["cache", "rebuild", "--model", modelName]
-  rebuiltLine <- entryLine rebuilt
-  assert ("rebuiltCacheEntries: 1" `isInfixOf` rebuilt) ("rebuild reports one changed cache entry: " <> rebuilt)
-  assert ("-> verified-ready" `isInfixOf` rebuiltLine) ("rebuild reports a verified cache: " <> rebuiltLine)
-  afterRebuild <- captureInfernixOutput ["cache", "status", "--model", modelName] >>= entryLine
-  assert ("verified-ready" `isInfixOf` afterRebuild) ("a fresh owner observation after rebuild reports verified: " <> afterRebuild)
-  untouchedAfter <- untouchedLine
-  assert
-    ("verified-ready" `isInfixOf` untouchedAfter)
-    ("evicting and rebuilding one model leaves another model's verified cache intact: " <> untouchedAfter)
-  durableAfter <- durableModelObjectInventory paths state modelName
-  assert
-    (durableAfter == durableBefore)
-    ("evict and rebuild leave every durable source object unchanged (key, ETag, size): " <> show (durableBefore, durableAfter))
-  validateCatalogModelInference paths state runtimeMode compiledPlan modelName
+  validateLifecycle requiredSpeechCohortModelId "llm-tinyllama-gguf"
+  when (runtimeMode /= LinuxGpu) $
+    validateLifecycle "llm-smollm2-safetensors" requiredSpeechCohortModelId
+  where
+    validateLifecycle modelName untouchedModelName = do
+      let untouchedLine =
+            captureInfernixOutput ["cache", "status", "--model", untouchedModelName] >>= \output ->
+              case [line | line <- lines output, ("cacheEntry: " <> untouchedModelName <> " -> ") `isPrefixOf` line] of
+                [single] -> pure single
+                found -> fail ("expected exactly one cache entry line for " <> untouchedModelName <> " but found " <> show found)
+          entryLine output =
+            case [line | line <- lines output, ("cacheEntry: " <> modelName <> " -> ") `isPrefixOf` line] of
+              [single] -> pure single
+              found -> fail ("expected exactly one cache entry line for " <> modelName <> " but found " <> show found <> " in:\n" <> output)
+      reportStep ("engine cache lifecycle: " <> modelName)
+      validateRepresentativeInference paths state runtimeMode compiledPlan modelName
+      validateRepresentativeInference paths state runtimeMode compiledPlan untouchedModelName
+      durableBefore <- durableModelObjectInventory paths state modelName
+      assert (not (null durableBefore)) ("durable MinIO holds source objects for " <> modelName)
+      initial <- captureInfernixOutput ["cache", "status", "--model", modelName] >>= entryLine
+      assert ("verified-ready" `isInfixOf` initial) ("the engine owner reports a verified cache before eviction: " <> initial)
+      untouchedBefore <- untouchedLine
+      assert ("verified-ready" `isInfixOf` untouchedBefore) ("the second required model's cache is verified before the first is evicted: " <> untouchedBefore)
+      evicted <- captureInfernixOutput ["cache", "evict", "--model", modelName]
+      evictedLine <- entryLine evicted
+      assert ("evictedCacheEntries: 1" `isInfixOf` evicted) ("eviction reports one changed cache entry: " <> evicted)
+      assert ("-> missing" `isInfixOf` evictedLine) ("eviction reports the cache missing: " <> evictedLine)
+      afterEvict <- captureInfernixOutput ["cache", "status", "--model", modelName] >>= entryLine
+      assert
+        ("verified-ready" `notElemString` afterEvict && "missing" `isInfixOf` afterEvict)
+        ("a fresh owner observation after eviction does not report the cache ready: " <> afterEvict)
+      rebuilt <- captureInfernixOutput ["cache", "rebuild", "--model", modelName]
+      rebuiltLine <- entryLine rebuilt
+      assert ("rebuiltCacheEntries: 1" `isInfixOf` rebuilt) ("rebuild reports one changed cache entry: " <> rebuilt)
+      assert ("-> verified-ready" `isInfixOf` rebuiltLine) ("rebuild reports a verified cache: " <> rebuiltLine)
+      afterRebuild <- captureInfernixOutput ["cache", "status", "--model", modelName] >>= entryLine
+      assert
+        (afterRebuild == initial)
+        ("a fresh owner observation after rebuild reports the same verified layout: " <> show (initial, afterRebuild))
+      untouchedAfter <- untouchedLine
+      assert
+        (untouchedAfter == untouchedBefore)
+        ("evicting and rebuilding one model leaves another model's verified cache intact: " <> show (untouchedBefore, untouchedAfter))
+      durableAfter <- durableModelObjectInventory paths state modelName
+      assert
+        (durableAfter == durableBefore)
+        ("evict and rebuild leave every durable source object unchanged (key, ETag, size): " <> show (durableBefore, durableAfter))
+      validateRepresentativeInference paths state runtimeMode compiledPlan modelName
+
+-- | The producer's mounted-configuration failure and the consumer's use of an
+-- already verified generation are observed during the same isolated rollout.
+validateEagerCacheStaging :: Paths -> ClusterState -> RuntimeMode -> ExecutionPlan.CompiledRuntimePlan -> IO ()
+validateEagerCacheStaging paths state runtimeMode compiledPlan = do
+  let modelName = "llm-tinyllama-gguf"
+      modelIdValue = Text.pack modelName
+      activeModels = ExecutionPlan.compiledPlanConfiguredModels compiledPlan
+      engineCacheReady = requireVerifiedEngineCache paths state runtimeMode modelIdValue
+  model <- maybe (fail "the generated configuration omitted the staging fixture model") pure (find ((== modelIdValue) . modelId) activeModels)
+  staged <- awaitEagerCacheOutcome state runtimeMode model
+  assert (staged == Cache.CacheStaged) ("the configured coordinator staged " <> modelName <> ": " <> show staged)
+  inventory <- durableModelObjectInventory paths state modelName
+  assert (any containsSentinel inventory && any containsWeights inventory) "the producer stage contains a ready marker and nonempty durable weights"
+  ensureLinuxGpuRepresentativeEngineDeployment runtimeMode activeModels modelName
+  withRuntimeServiceDaemonIfNeeded paths runtimeMode $ do
+    validateRepresentativeInference paths state runtimeMode compiledPlan modelName
+    engineCacheReady
+    ( do
+        projectCoordinatorStagingConfig state False
+        failed <- awaitEagerCacheOutcome state runtimeMode model
+        assert (failed == Cache.CacheStagingFailed Cache.CacheStagingConfigurationUnavailable) $
+          "eager staging classifies the missing mounted manifest: " <> show failed
+        engineCacheReady
+        validateRepresentativeInference paths state runtimeMode compiledPlan modelName
+        engineCacheReady
+        retained <- durableModelObjectInventory paths state modelName
+        assert (retained == inventory) "producer failure leaves the weights used by the independent runtime case intact"
+        validateIncompleteWeightPrecondition model
+      )
+      `finallyPreservingPrimary` projectCoordinatorStagingConfig state True
+  where
+    containsSentinel (key, _, _) = "/.ready" `Text.isSuffixOf` key
+    containsWeights (key, _, size) = size /= "0" && any (`Text.isSuffixOf` key) ["/payload", ".gguf"]
+
+projectCoordinatorStagingConfig :: ClusterState -> Bool -> IO ()
+projectCoordinatorStagingConfig state available = do
+  let deployment = "deployment/infernix-coordinator"
+      setReplicas replicas = runKubectl state ["-n", "platform", "scale", deployment, "--replicas=" <> show (replicas :: Int)]
+      credentialsFile = Aeson.object ["key" .= ("minio.json" :: String), "path" .= ("minio.json" :: String)]
+      items = if available then Nothing else Just [credentialsFile]
+  setReplicas 0
+  awaitRecoveryCount "coordinator pods during cache staging fixture" (Just . length <$> coordinatorPods state)
+  runKubectl state ["-n", "platform", "patch", deployment, "--type=strategic", "-p", stagingProjection items]
+  setReplicas 1
+  waitForRollout state deployment
+  where
+    stagingProjection items =
+      LazyByteStringChar8.unpack . Aeson.encode $
+        Aeson.object
+          [ "spec"
+              .= Aeson.object
+                [ "template"
+                    .= Aeson.object
+                      [ "spec"
+                          .= Aeson.object
+                            [ "volumes"
+                                .= [ Aeson.object
+                                       [ "name" .= ("cluster-secrets" :: String),
+                                         "secret" .= Aeson.object ["items" .= (items :: Maybe [Aeson.Value])]
+                                       ]
+                                   ]
+                            ]
+                      ]
+                ]
+          ]
+
+validateLateCheckpointAdmission :: Paths -> ClusterState -> RuntimeMode -> ExecutionPlan.CompiledRuntimePlan -> IO ()
+validateLateCheckpointAdmission paths state runtimeMode compiledPlan = do
+  reportStep ("late checkpoint admission: " <> showRuntimeMode runtimeMode)
+  assert (clusterOwner state == HarnessOwned) "the late checkpoint fixture owns the validation cluster"
+  let lateModelId = "llm-smollm2-safetensors"
+      neighbor = "llm-tinyllama-gguf"
+      hostEngine = requiresHostServiceHarness paths runtimeMode
+      ownerIdentity =
+        kubectlOutputForState
+          state
+          [ "-n",
+            "platform",
+            "get",
+            "pods",
+            "-l",
+            "app.kubernetes.io/component=engine",
+            "-o",
+            "jsonpath={range .items[*]}{.metadata.uid}{\":\"}{.status.containerStatuses[0].restartCount}{\"\\n\"}{end}"
+          ]
+      restartEngine = do
+        let deployment = "infernix-engine"
+            workload = "deployment/" <> deployment
+            restoreEngine = do
+              replicas <- deploymentSpecReplicas state deployment
+              when (replicas == 0) $
+                runKubectl state ["-n", "platform", "scale", workload, "--current-replicas=0", "--replicas=1"]
+              waitForRollout state workload
+        replicas <- deploymentSpecReplicas state deployment
+        assert (replicas == 1) "the late admission fixture starts with one engine replica"
+        ( do
+            runKubectl state ["-n", "platform", "scale", workload, "--current-replicas=1", "--replicas=0"]
+            awaitRecoveryCount "engine pods before the cold admission test" (Just . length . lines <$> ownerIdentity)
+          )
+          `finallyPreservingPrimary` restoreEngine
+  model <- maybe (fail "the late checkpoint fixture model is absent") pure (findModel runtimeMode lateModelId)
+  originalInventory <- durableModelObjectInventory paths state (Text.unpack lateModelId)
+  withRuntimeServiceDaemonIfNeeded paths runtimeMode $ do
+    (_, outcomes) <-
+      CacheClient.runRoutedCacheAction paths runtimeMode Nothing (publishedDemoConfigPath state) Cache.EvictOwnedCache (Just lateModelId)
+    case outcomes of
+      [Cache.CacheOperationOutcome target (Cache.CacheMissing _) _] | target == lateModelId -> pure ()
+      _ -> fail ("could not evict the late model from the engine cache: " <> show outcomes)
+  stagingRestored <- newIORef False
+  let restoreStaging = do
+        restored <- readIORef stagingRestored
+        unless restored $ do
+          projectCoordinatorStagingConfig state True
+          writeIORef stagingRestored True
+  ( do
+      projectCoordinatorStagingConfig state False
+      failed <- awaitEagerCacheOutcome state runtimeMode model
+      assert (failed == Cache.CacheStagingFailed Cache.CacheStagingConfigurationUnavailable) "the coordinator still routes while its staging input is held back"
+      withWithheldModelReadiness paths state lateModelId $ do
+        unless hostEngine restartEngine
+        withRuntimeServiceDaemonPidIfNeeded paths runtimeMode $ \daemonPid -> do
+          linuxOwner <- if hostEngine then pure [] else lines <$> ownerIdentity
+          assert (hostEngine || length linuxOwner == 1) "one engine owns the late checkpoint fixture"
+          let fixture = NonEmpty.head (catalogCasesForFamily (resultFamilyForDescriptor model))
+          refused <- submitCatalogCase paths state compiledPlan model fixture
+          let refusedResult = catalogEvidenceResult refused
+          assert (status refusedResult == "failed") "inference must refuse an unpublished checkpoint"
+          case inferenceError (payload refusedResult) of
+            Just ModelRequirementUnderivable {inferenceErrorModelId = name, inferenceErrorReason = reason} ->
+              assert (name == lateModelId && reason == "the coordinator has not published staged checkpoint readiness for the model") "the refusal names the withheld readiness and the matching model"
+            other -> fail ("the withheld model returned the wrong terminal result: " <> show other)
+          void (catalogTypedRefusal lateModelId refused)
+          logBeforeStaging <- readEngineLogText paths state runtimeMode
+          let requestPrefix = "engineExecutionAccounted: request=" <> catalogEvidenceRequest refused <> " "
+          assert (not (any (Text.isPrefixOf requestPrefix) (Text.lines logBeforeStaging))) "the refused request did not invoke an engine worker"
+          validateRepresentativeInference paths state runtimeMode compiledPlan (Text.unpack neighbor)
+          requireVerifiedEngineCache paths state runtimeMode neighbor
+          restoreStaging
+          staged <- awaitEagerCacheOutcome state runtimeMode model
+          assert (staged == Cache.CacheStaged) "the coordinator completed the late checkpoint publication"
+          completed <- submitCatalogCase paths state compiledPlan model fixture >>= collectCatalogEvidence paths state model
+          void $ awaitEngineEvidence paths state runtimeMode engineEvidenceWaitMillis "late model admission" $ \logs ->
+            find (== "engineModelAdmissionReady: " <> lateModelId) (Text.lines logs)
+          verifyCatalogSemantics paths state compiledPlan model completed
+          requireVerifiedEngineCache paths state runtimeMode lateModelId
+          placement <- observeEngineExecution paths state model (catalogEvidenceRequest completed)
+          let proof = placement >>= AesonTypes.parseMaybe (Aeson.withObject "late checkpoint worker" (\fields -> (,) <$> fields .: "daemonPid" <*> fields .: "weightsSha256"))
+          case proof of
+            Just (observedPid, weights) ->
+              assert (maybe True ((== (observedPid :: Int)) . fromIntegral) daemonPid && Text.length weights == 64) "the completed request observed the checkpoint digest on the original engine"
+            Nothing -> fail "the late checkpoint completion omitted engine placement or weight identity"
+          unless hostEngine $ do
+            finalOwner <- lines <$> ownerIdentity
+            assert (finalOwner == linuxOwner) "the Linux engine pod and restart count stayed unchanged through late admission"
+    )
+    `finallyPreservingPrimary` restoreStaging
+  restoredInventory <- durableModelObjectInventory paths state (Text.unpack lateModelId)
+  assert (restoredInventory == originalInventory) "late admission preserves all durable checkpoint object identities"
+
+-- | Withhold only the selected model's readiness marker and retain a durable
+-- copy for restoration. The coordinator publishes the marker during the test.
+withWithheldModelReadiness :: Paths -> ClusterState -> Text.Text -> IO a -> IO a
+withWithheldModelReadiness paths state modelName action =
+  withMinioPortForward paths state $ \localPort -> do
+    manager <- Http.newManager Http.defaultManagerSettings
+    let presigned = integrationMinioPresignedConfig localPort
+        marker = ObjLayout.modelReadySentinelKey modelName
+        send verb method bytes = do
+          now <- getCurrentTime
+          let url = Presigned.presignedUrlForRequest presigned (Presigned.PresignedRequest verb marker now)
+          request <- Http.parseRequest (Text.unpack (Presigned.unPresignedUrl url))
+          response <-
+            Http.httpLbs
+              request
+                { Http.method = method,
+                  Http.checkResponse = \_ _ -> pure (),
+                  Http.requestBody = Http.RequestBodyBS bytes
+                }
+              manager
+          pure (statusCode (Http.responseStatus response), LazyByteString.toStrict (Http.responseBody response))
+        readMarker = send Presigned.HttpGet "GET" ByteString.empty
+        saveMarker = do
+          (code, bytes) <- readMarker
+          assert (code == 200 && bytes == "ready\n") "the fixture starts with a verified staging marker"
+          (backup, handle) <- openBinaryTempFile (buildRoot paths) "late-model-ready-backup"
+          ByteString.hPut handle bytes `finally` hClose handle
+          putStrLn ("late checkpoint fixture recovery copy: " <> backup)
+          pure backup
+        restoreMarker backup = do
+          bytes <- ByteString.readFile backup
+          (code, _) <- readMarker
+          when (code == 404) $ do
+            (putCode, _) <- send Presigned.HttpPut "PUT" bytes
+            assert (putCode == 200) ("restore the readiness marker from " <> backup)
+          (verifiedCode, verifiedBytes) <- readMarker
+          assert (verifiedCode == 200 && verifiedBytes == bytes) ("verify the readiness marker against " <> backup)
+          removeFile backup
+    bracketPreservingPrimary saveMarker restoreMarker $ \_ -> do
+      (deleted, _) <- send Presigned.HttpDelete "DELETE" ByteString.empty
+      (remaining, _) <- readMarker
+      assert (deleted == 204 && remaining == 404) "only the selected model's durable readiness is withheld"
+      action
+
+requireVerifiedEngineCache :: Paths -> ClusterState -> RuntimeMode -> Text.Text -> IO ()
+requireVerifiedEngineCache paths state runtimeMode modelIdValue = do
+  (_, observations) <-
+    CacheClient.runRoutedCacheAction paths runtimeMode Nothing (publishedDemoConfigPath state) Cache.ObserveCache (Just modelIdValue)
+  case observations of
+    [Cache.CacheOperationOutcome target (Cache.CacheVerifiedReady _) _]
+      | target == modelIdValue -> pure ()
+    _ -> fail ("the engine cache owner did not observe a verified generation for " <> Text.unpack modelIdValue <> ": " <> show observations)
+
+awaitEagerCacheOutcome :: ClusterState -> RuntimeMode -> ModelDescriptor -> IO Cache.CacheStagingOutcome
+awaitEagerCacheOutcome state runtimeMode model = do
+  outcome <- Deadline.awaitEvidence monotonicMillis (threadDelay 1000000) 180000 (coordinatorLogText state) (listToMaybe . mapMaybe matches . Text.lines)
+  evidence <- either (\failure -> fail ("no eager staging outcome for " <> Text.unpack (modelId model) <> ": " <> show failure)) (pure . Deadline.evidenceValue) outcome
+  putStrLn ("coordinator-staging-observation: " <> show evidence)
+  pure (Cache.stagingOutcome evidence)
+  where
+    matches line = do
+      json <- Text.stripPrefix "serviceEagerModelCacheOutcome: " line
+      evidence <- Aeson.decodeStrict' (TextEncoding.encodeUtf8 json)
+      if Cache.stagingRuntimeMode evidence == runtimeMode && Cache.stagingModelId evidence == modelId model
+        then Just evidence
+        else Nothing
+
+validateIncompleteWeightPrecondition :: ModelDescriptor -> IO ()
+validateIncompleteWeightPrecondition model = do
+  root <- testRootPath "incomplete-staged-weights"
+  withTestRoot root $ do
+    let generation = root </> Text.unpack (modelId model)
+        cacheConfig =
+          WorkerModelCacheConfig
+            { workerModelCacheRoot = Text.pack root,
+              workerModelCacheQuotaBytes = 1024 * 1024 * 1024,
+              workerMinioEndpoint = "http://127.0.0.1:1",
+              workerMinioModelsBucket = "infernix-models",
+              workerMinioDemoArtifactsBucket = "infernix-demo-objects",
+              workerMinioRegion = "us-east-1",
+              workerMinioAccessKey = "fixture",
+              workerMinioSecretKey = "fixture"
+            }
+    createDirectory generation
+    writeFile (generation </> ".ready") "native-model-cache-ready\n"
+    ByteString.writeFile (generation </> "payload") ByteString.empty
+    observed <- Cache.observeCacheEntry cacheConfig model
+    assert (Cache.cacheEntryStateLabel observed == "incomplete") "a marker and an empty weight remain an incomplete generation"
+    precondition <- ensureNativeRunnerContractCacheReady model (Just cacheConfig)
+    assert (either ((== "model_cache_not_populated") . errorCode) (const False) precondition) "native inference cannot receive the incomplete generation"
 
 -- | Sorted (key, ETag, size) identities of the durable model objects, read
 -- through a signed bucket listing against the live MinIO. A truncated listing
@@ -476,17 +787,7 @@ durableModelObjectInventory :: Paths -> ClusterState -> String -> IO [(Text.Text
 durableModelObjectInventory paths state modelName =
   withMinioPortForward paths state $ \localPort -> do
     now <- getCurrentTime
-    let presigned =
-          Presigned.PresignedUrlConfig
-            { Presigned.presignedScheme = "http",
-              Presigned.presignedEndpoint = Text.pack ("127.0.0.1:" <> show localPort),
-              Presigned.presignedPathPrefix = "",
-              Presigned.presignedRegion = "us-east-1",
-              Presigned.presignedAccessKeyId = "minioadmin",
-              Presigned.presignedSecretAccessKey = "minioadmin123",
-              Presigned.presignedExpirySeconds = 900,
-              Presigned.presignedSessionToken = Nothing
-            }
+    let presigned = integrationMinioPresignedConfig localPort
         listUrl =
           Text.unpack
             ( Presigned.unPresignedUrl
@@ -514,287 +815,424 @@ durableModelObjectInventory paths state modelName =
       fail "durable model listing was truncated"
     sort <$> mapM identityOf entries
 
-validateCatalogModelInference ::
+data CatalogOracle
+  = CatalogText Realness.TextExpectation
+  | CatalogArtifact [AesonTypes.Pair] (Maybe Realness.TextExpectation)
+
+data CatalogCase = CatalogCase
+  { catalogCaseId :: Text.Text,
+    catalogCasePrompt :: Text.Text,
+    catalogCaseInput :: Maybe (Text.Text, ByteString.ByteString),
+    catalogCaseOracle :: CatalogOracle
+  }
+
+data CatalogEvidence = CatalogEvidence
+  { catalogEvidenceCase :: CatalogCase,
+    catalogEvidenceContext :: Text.Text,
+    catalogEvidenceRequest :: Text.Text,
+    catalogEvidenceResult :: InferenceResult,
+    catalogEvidenceArtifact :: Maybe (Text.Text, ByteString.ByteString)
+  }
+
+newtype CatalogRejection = CatalogRejection Realness.RealnessRefusal
+  deriving (Show)
+
+instance Exception CatalogRejection where
+  displayException (CatalogRejection reason) = Text.unpack (Realness.realnessRefusalText reason)
+
+requireRealness :: Either Realness.RealnessRefusal a -> IO a
+requireRealness = either (throwIO . CatalogRejection) pure
+
+catalogRealnessVersion :: Text.Text
+catalogRealnessVersion = Validation.catalogFixtureVersion Validation.IntegrationCatalog
+
+catalogRealnessUser :: Text.Text
+catalogRealnessUser = "integration-user"
+
+catalogCasesForFamily :: ResultFamily -> NonEmpty.NonEmpty CatalogCase
+catalogCasesForFamily family =
+  case family of
+    LlmText ->
+      answer "capital" "What is the capital city of France? Answer in one short sentence." ("paris" NonEmpty.:| []) ["cold", "ice", "green"]
+        NonEmpty.:| [ answer "temperature" "Complete this sentence with one temperature word: An ice cube feels ___ to the touch." ("cold" NonEmpty.:| ["chilly", "cool"]) ["paris", "green"],
+                      answer "held-out-grass" "What color is fresh grass? Answer in one short sentence." ("green" NonEmpty.:| ["verdant"]) ["paris", "cold", "ice"]
+                    ]
+    SpeechTranscription ->
+      spoken "address" 0 2400 addressWords
+        NonEmpty.:| [spoken "appeal" 3080 10700 appealWords, spoken "held-out-address" 150 2200 addressWords]
+    SourceSeparation ->
+      separation "d-major" [294, 370, 440] 82
+        NonEmpty.:| [separation "f-major" [349, 440, 523] 82, separation "held-out-g-major" [392, 494, 587] 82]
+    AudioToMidi -> melodyCases
+    MusicTranscription -> melodyCases
+    OpticalMusicRecognition ->
+      score "ascending" scoreImagePngBytes [60, 62, 64, 65, 67, 69, 71, 72]
+        NonEmpty.:| [ score "descending" $(embedFile "test/fixtures/omr-v1-descending.png") [72, 71, 69, 67, 65, 64, 62, 60],
+                      score "held-out-score" $(embedFile "test/fixtures/omr-v1-held-out.png") [64, 67, 69, 71, 72, 69, 65, 62]
+                    ]
+    ImageGeneration ->
+      picture "red" "A centered, solid bright red circle on a white background, simple graphic." 0
+        NonEmpty.:| [ picture "blue" "A centered, solid bright blue circle on a white background, simple graphic." 2,
+                      picture "held-out-blue-square" "A large bright blue square in the center of a white page." 2
+                    ]
+    VideoGeneration ->
+      moving "red-right" "A bright red ball rolls from the left edge to the right edge of a white scene. Fixed camera." 0 1
+        NonEmpty.:| [ moving "blue-left" "A bright blue ball rolls from the right edge to the left edge of a white scene. Fixed camera." 2 (-1),
+                      moving "held-out-red-left" "A red toy car moves from right to left across a plain white backdrop. Fixed camera." 0 (-1)
+                    ]
+    AudioGeneration ->
+      speechOutput "library" "The library opens in the morning." ("library" NonEmpty.:| []) ("in the morning" NonEmpty.:| [])
+        NonEmpty.:| [ speechOutput "market" "The market closes in the evening." ("market" NonEmpty.:| []) ("in the evening" NonEmpty.:| []),
+                      speechOutput "held-out-train" "The train arrives before noon." ("train" NonEmpty.:| []) ("before noon" NonEmpty.:| [])
+                    ]
+  where
+    answer label prompt accepted conflicting = CatalogCase label prompt Nothing (CatalogText (Realness.AnswerPhrases accepted conflicting))
+    spoken label start end expected =
+      CatalogCase label ("Transcribe the recording " <> label <> ".") (Just (".wav", speechClip start end)) (CatalogText expected)
+    addressWords = Realness.TranscriptAnchors (("my fellow americans" NonEmpty.:| ["my fellow american"]) NonEmpty.:| []) ["ask not what your country"]
+    appealWords =
+      Realness.TranscriptAnchors
+        ( ("ask not what your country" NonEmpty.:| [])
+            NonEmpty.:| ["what you can do for your country" NonEmpty.:| ["what you could do for your country"]]
+        )
+        ["my fellow americans"]
+    separation :: Text.Text -> [Int] -> Int -> CatalogCase
+    separation label chord bass =
+      media
+        label
+        ("Separate the sources in the mixture " <> label <> ".")
+        (Just (".wav", separationMixtureFor (map fromIntegral chord) (fromIntegral bass)))
+        ["frequencies" .= (take 1 chord <> [bass])]
+    melodyCases =
+      melody "c-major" [60, 64, 67, 72, 67, 64]
+        NonEmpty.:| [melody "d-minor" [62, 65, 69, 74, 69, 65], melody "held-out-a-major" [57, 61, 64, 73, 64, 61]]
+    melody :: Text.Text -> [Int] -> CatalogCase
+    melody label pitches =
+      media label ("Transcribe the melody " <> label <> ".") (Just (".wav", instrumentArpeggioFor pitches)) ["pitches" .= pitches, "noteSeconds" .= (0.4 :: Double)]
+    score :: Text.Text -> ByteString.ByteString -> [Int] -> CatalogCase
+    score label bytes pitches =
+      media label ("Transcribe the notes on the score " <> label <> ".") (Just (".png", bytes)) ["pitches" .= pitches]
+    picture :: Text.Text -> Text.Text -> Int -> CatalogCase
+    picture label prompt primary = media label prompt Nothing ["primary" .= primary]
+    moving :: Text.Text -> Text.Text -> Int -> Int -> CatalogCase
+    moving label prompt primary direction = media label prompt Nothing ["primary" .= primary, "direction" .= direction]
+    media label prompt inputValue parameters = CatalogCase label prompt inputValue (CatalogArtifact parameters Nothing)
+    speechOutput label prompt subject timing =
+      CatalogCase label prompt Nothing (CatalogArtifact [] (Just (Realness.TranscriptAnchors (subject NonEmpty.:| [timing]) [])))
+
+-- | Cache controls use a genuine result from their selected model before and
+-- after the transition. The catalog gate separately exercises the full set of
+-- controlled inputs for every row.
+validateRepresentativeInference ::
   Paths ->
   ClusterState ->
   RuntimeMode ->
   ExecutionPlan.CompiledRuntimePlan ->
   String ->
   IO ()
-validateCatalogModelInference paths state runtimeMode compiledPlan modelIdValue = do
-  model <-
-    case findModel runtimeMode (Text.pack modelIdValue) of
-      Just descriptor -> pure descriptor
-      Nothing ->
-        fail ("model " <> modelIdValue <> " is not in the " <> showRuntimeMode runtimeMode <> " catalog")
-  maybeInputObjectRef <- ensureCatalogInputObject paths state runtimeMode model
-  let requestUserIdValue = "integration-user"
-      requestContextIdValue = Text.pack ("catalog-" <> sanitizeFileToken modelIdValue)
-  requestIdValue <-
+validateRepresentativeInference paths state runtimeMode compiledPlan modelIdValue = do
+  model <- maybe (fail ("catalog model missing: " <> modelIdValue)) pure (findModel runtimeMode (Text.pack modelIdValue))
+  let fixture = NonEmpty.head (catalogCasesForFamily (resultFamilyForDescriptor model))
+  evidence <- submitCatalogCase paths state compiledPlan model fixture >>= collectCatalogEvidence paths state model
+  verifyCatalogSemantics paths state compiledPlan model evidence
+
+allowedCatalogOutcome :: Text.Text -> Validation.CatalogRowStatus -> Bool
+allowedCatalogOutcome identifier outcome =
+  outcome == Validation.RowCompleted
+    || (identifier `notElem` Validation.catalogMandatoryModelIds && outcome == Validation.RowRefused)
+
+probeCatalogModel :: Paths -> ClusterState -> RuntimeMode -> ExecutionPlan.CompiledRuntimePlan -> String -> IO Validation.CatalogRowStatus
+probeCatalogModel paths state runtimeMode compiledPlan modelIdValue = do
+  model <- maybe (fail ("catalog model missing: " <> modelIdValue)) pure (findModel runtimeMode identifier)
+  case catalogCasesForFamily (resultFamilyForDescriptor model) of
+    first NonEmpty.:| remaining -> do
+      firstResult <- submitCatalogCase paths state compiledPlan model first
+      if status (catalogEvidenceResult firstResult) == "failed"
+        then catalogTypedRefusal identifier firstResult
+        else do
+          firstEvidence <- collectCatalogEvidence paths state model firstResult
+          following <- traverse (traverse (observeTrial model) . caseTrials) remaining
+          case traverse sequenceA following of
+            Left Validation.RowBreached -> pure Validation.RowBreached
+            Left _ -> pure Validation.RowFailed
+            Right completedGroups -> do
+              mapM_ (mapM_ (assertDistinctCatalogArtifacts identifier firstEvidence)) completedGroups
+              verifyCatalogSemantics paths state compiledPlan model firstEvidence
+              mapM_ (verifyTrials model) completedGroups
+              pure Validation.RowCompleted
+  where
+    identifier = Text.pack modelIdValue
+    observeTrial model fixture = do
+      result <- submitCatalogCase paths state compiledPlan model fixture
+      if status (catalogEvidenceResult result) == "failed"
+        then Left <$> catalogTypedRefusal identifier result
+        else Right <$> collectCatalogEvidence paths state model result
+    -- The native model samples its next token. This case uses a fixed set of
+    -- independent requests and records every response before scoring agreement.
+    caseTrials fixture
+      | identifier == "llm-tinyllama-gguf" && catalogCaseId fixture == "temperature" =
+          ( \trial ->
+              fixture
+                { catalogCaseId = "german-capital-" <> Text.pack (show trial),
+                  catalogCasePrompt = "What is the capital city of Germany? Answer in one short sentence.",
+                  catalogCaseOracle = CatalogText germanCapitalAnswer
+                }
+          )
+            <$> (1 NonEmpty.:| [2 .. (7 :: Int)])
+      | otherwise = fixture NonEmpty.:| []
+    verifyTrials model (single NonEmpty.:| []) =
+      verifyCatalogSemantics paths state compiledPlan model single
+    verifyTrials model trials = do
+      matches <- forM trials $ \evidence -> do
+        verdict <- try @CatalogRejection (verifyCatalogSemantics paths state compiledPlan model evidence)
+        case verdict of
+          Right () -> pure True
+          Left (CatalogRejection (Realness.RealnessIncorrectAnswer _)) -> pure False
+          Left failure -> throwIO failure
+      let accepted = length (filter id (NonEmpty.toList matches))
+      putStrLn ("realness factual answers " <> show accepted <> "/" <> show (length matches) <> " for " <> Text.unpack identifier)
+      assert (accepted >= 4) "the native model must name Germany's capital in at least four of seven trials"
+    germanCapitalAnswer =
+      Realness.AnswerWithOpening
+        "berlin"
+        ( "the capital city of germany is berlin"
+            NonEmpty.:| [ "the capital of germany is berlin",
+                          "germany's capital is berlin",
+                          "the german capital is berlin",
+                          "berlin is germany's capital",
+                          "berlin is the capital of germany",
+                          "berlin is the capital city of germany",
+                          "berlin is the german capital"
+                        ]
+        )
+        ["paris", "berlin or", "not berlin", "not the capital", "berlin is not", "incorrect"]
+
+submitCatalogCase ::
+  Paths ->
+  ClusterState ->
+  ExecutionPlan.CompiledRuntimePlan ->
+  ModelDescriptor ->
+  CatalogCase ->
+  IO CatalogEvidence
+submitCatalogCase paths state compiledPlan model probe = do
+  let identifier = modelId model
+      -- The native completion runner takes raw model input. Frame the probe
+      -- as a TinyLlama chat turn while keeping the answer absent from the input.
+      fixture
+        | identifier == "llm-tinyllama-gguf" =
+            probe
+              { catalogCasePrompt =
+                  "<|system|>\nYou answer factual questions concisely.</s>\n<|user|>\n"
+                    <> catalogCasePrompt probe
+                    <> "</s>\n<|assistant|>\n"
+              }
+        | otherwise = probe
+      label = catalogCaseId fixture
+      context = Text.intercalate "-" [catalogRealnessVersion, identifier, label]
+  inputRef <- forM (catalogCaseInput fixture) $ \(suffix, bytes) -> do
+    let ref =
+          Contracts.ObjectRef
+            { Contracts.objectBucket = "infernix-demo-objects",
+              Contracts.objectKey = Text.intercalate "/" ["integration-inputs", runtimeModeId (runtimeMode model), catalogRealnessVersion, identifier, label <> suffix]
+            }
+    uploadIntegrationInputObject paths state ref bytes
+    pure (objectRefText ref)
+  identity <-
     publishInferenceRequest
       paths
       compiledPlan
       InferenceRequest
-        { requestModelId = Text.pack modelIdValue,
-          inputText = Text.pack ("integration coverage for " <> modelIdValue),
-          inputObjectRef = maybeInputObjectRef,
-          requestUserId = Just requestUserIdValue,
-          requestContextId = Just requestContextIdValue
+        { requestModelId = identifier,
+          inputText = catalogCasePrompt fixture,
+          inputObjectRef = inputRef,
+          requestUserId = Just catalogRealnessUser,
+          requestContextId = Just context
         }
-  maybeResult <- waitForPublishedResult paths compiledPlan requestIdValue
-  -- Per-model evidence for the cohort log: without it the run records only
-  -- that the per-model step started, and a failure names one model while the
-  -- other fifteen outcomes go unrecorded.
-  forM_ maybeResult $ \observed ->
-    putStrLn
-      ( "integration-model: "
-          <> modelIdValue
-          <> " -> status="
-          <> Text.unpack (status observed)
-          <> failurePayloadSuffix (payload observed)
-      )
-  case maybeResult of
-    -- Phase 6 Sprint 6.37: a missing result on apple-silicon is the OS-OOM-kill
-    -- symptom (the on-host daemon died before publishing). The Phase 4 Sprint
-    -- 4.26 admission control makes an over-budget model publish a clean
-    -- status=failed instead, so a truly missing result now means a stall or a
-    -- SIGKILL — never a fabricated pass — and is named as such.
-    Nothing ->
-      fail
-        ( "service daemon did not publish a result for "
-            <> modelIdValue
-            <> " (apple-silicon: an OS OOM-kill or stall, not a clean fail-closed;"
-            <> " Phase 4 Sprint 4.26 admission control must fail an over-budget"
-            <> " model as a clean status=failed with a result)"
-        )
-    Just resultValue -> do
-      assert
-        (resultModelId resultValue == Text.pack modelIdValue)
-        ("inference returns the selected model id for " <> modelIdValue)
-      assert
-        (resultRuntimeMode resultValue == runtimeMode)
-        ("service daemon preserves the runtime mode in published results for " <> modelIdValue)
-      -- Phase 4 Sprint 4.34: admission happens on the engine, and Sprint 4.39
-      -- made the quantity it admits against derive from the model's own
-      -- artifact. This harness therefore states no prediction at all: it holds
-      -- the engine's published result to the shape a refusal must have. The
-      -- retired form predicted an exact payload from a declared budget, which is
-      -- only possible while the requirement is a constant this process can read.
-      when (modelIdValue `elem` requiredRealOutputCohortModelIds) $
-        assert
-          (status resultValue == "completed")
-          ( "the selected real-output cohort row must complete inference for "
-              <> modelIdValue
-              <> failurePayloadSuffix (payload resultValue)
-          )
-      case status resultValue of
-        "failed" -> do
-          -- Name the model and show the payload. A bare label says only that
-          -- \*some* model among the configured set published an untyped failure,
-          -- which is not enough to act on: the run tears its cluster down before
-          -- the result files can be read, so whatever this message omits is
-          -- gone. The sibling assertions below already append 'modelIdValue'.
-          --
-          -- The condition stays strict on purpose. A published failure is either
-          -- a refusal, which carries its typed cause, or an execution failure,
-          -- which means a configured model cannot run on this lane -- and on a
-          -- validation cohort that has to surface rather than pass.
-          assert
-            (isJust (inferenceError (payload resultValue)))
-            ( "a model the executing machine cannot fund publishes a typed "
-                <> "terminal error, but "
-                <> modelIdValue
-                <> " published status=failed with no typed inferenceError"
-                <> failurePayloadSuffix (payload resultValue)
-            )
-          assert
-            (typedRefusalIsWellFormed (inferenceError (payload resultValue)))
-            ( "the typed refusal for "
-                <> modelIdValue
-                <> " names its own cause: a limit-exceeded refusal reports an "
-                <> "observation strictly above the limit it names, and an "
-                <> "underivable requirement names the artifact family and the reason"
-            )
-          assert
-            (isNothing (inlineOutput (payload resultValue)) && isNothing (objectRef (payload resultValue)))
-            "a model the executing machine cannot fund does not masquerade as real output"
-          putStrLn
-            ( "resource memory admission fail-closed for "
-                <> modelIdValue
-                <> ": "
-                <> show (inferenceError (payload resultValue))
-            )
-        _ -> do
-          assert
-            (status resultValue == "completed")
-            ( "inference completes for "
-                <> modelIdValue
-                <> failurePayloadSuffix (payload resultValue)
-            )
+  observed <-
+    waitForPublishedResult paths compiledPlan identity
+      >>= maybe (fail ("no routed result for " <> Text.unpack identity <> ", model " <> Text.unpack identifier)) pure
+  assert
+    ( requestId observed == identity
+        && resultModelId observed == identifier
+        && resultRuntimeMode observed == runtimeMode model
+        && resultUserId observed == catalogRealnessUser
+        && resultContextId observed == context
+    )
+    $ "routed result association mismatch for " <> Text.unpack identity <> ": " <> show observed
+  putStrLn ("integration-model: " <> Text.unpack identifier <> " -> status=" <> Text.unpack (status observed) <> " " <> Text.unpack label <> failurePayloadSuffix (payload observed))
+  pure
+    CatalogEvidence
+      { catalogEvidenceCase = fixture,
+        catalogEvidenceContext = context,
+        catalogEvidenceRequest = identity,
+        catalogEvidenceResult = observed,
+        catalogEvidenceArtifact = Nothing
+      }
 
-          -- Phase 6 Sprint 6.2: assert the per-family real-output result
-          -- contract, dispatched on ResultFamily (shape + type, never golden
-          -- strings). One DRY suite reads the active substrate's catalog and
-          -- traverses the README rows; the assertions pass only when a real
-          -- engine ran on cohort hardware (Section P: results name the single
-          -- substrate exercised).
-          assertResultFamilyContract (resultFamilyForDescriptor model) modelIdValue (payload resultValue)
-          -- Phase 4 Sprint 4.23: fail-closed object-ref check. The status ==
-          -- "completed" assertion above already fails the row on status=failed
-          -- (realness is the engine's job). For the artifact families we add a
-          -- light existence/non-empty fetch of the returned object reference via
-          -- the live MinIO port-forward (plus a magic-bytes container probe), but
-          -- never assert dimensions / stem count / sample rate.
-          measuredArtifactBytes <-
-            assertResultObjectRefFetchable
-              paths
-              state
-              (resultFamilyForDescriptor model)
-              modelIdValue
-              (Just (requestUserIdValue, requestContextIdValue))
-              (payload resultValue)
-          -- Phase 4 Sprint 4.50: the behavioral acceptance. A completed status
-          -- with a well-shaped payload is what a constant-returning transform
-          -- also produces, so the success is put to
-          -- 'Infernix.Runtime.Realness' with the run's own evidence: the model
-          -- identity the result carried, the artifact extent this run measured,
-          -- and — for the families whose output is a function of the prompt — a
-          -- second independently chosen prompt whose answer must differ.
-          assertRealInferenceSuccess
-            paths
-            compiledPlan
-            model
-            modelIdValue
-            maybeInputObjectRef
-            (requestUserIdValue, requestContextIdValue)
-            measuredArtifactBytes
-            (observeEngineExecution paths state runtimeMode)
-            resultValue
+catalogTypedRefusal :: Text.Text -> CatalogEvidence -> IO Validation.CatalogRowStatus
+catalogTypedRefusal identifier evidence = do
+  let result = catalogEvidenceResult evidence
+      contents = payload result
+      reason = inferenceError contents
+  assert
+    ( typedRefusalIsWellFormed reason
+        && maybe False ((== identifier) . inferenceErrorModelId) reason
+        && isNothing (inlineOutput contents)
+        && isNothing (objectRef contents)
+    )
+    ("expected a typed admission refusal for the selected row: " <> show result)
+  putStrLn ("realness expected refusal " <> Text.unpack identifier <> ": " <> show reason)
+  pure $ case reason of
+    Just ModelMemoryLimitExceeded {inferenceErrorSource = source}
+      | source == cappedEngineResidentCeilingSource -> Validation.RowBreached
+    _ -> Validation.RowRefused
 
--- | Phase 4 Sprint 4.50 — put one claimed success to the behavioral acceptance.
---
--- For a prompt-sensitive family this issues a second request with an
--- independently chosen prompt and requires the two answers to differ, which is
--- the one condition a plausible constant cannot satisfy. For an artifact family
--- the output is bytes rather than a function of the prompt, so the acceptance
--- drops input sensitivity and keeps identity, observed execution, and a
--- positive extent.
-assertRealInferenceSuccess ::
+-- | Collect request-owned evidence before the family verifier interprets it.
+collectCatalogEvidence :: Paths -> ClusterState -> ModelDescriptor -> CatalogEvidence -> IO CatalogEvidence
+collectCatalogEvidence paths state model evidence = do
+  let result = catalogEvidenceResult evidence
+      contents = payload result
+      identifier = modelId model
+      fixture = catalogEvidenceCase evidence
+      request = catalogEvidenceRequest evidence
+      family = resultFamilyForDescriptor model
+  assert (status result == "completed" && isNothing (inferenceError contents)) $
+    "the designated semantic probe must complete for " <> Text.unpack identifier <> ": " <> show result
+  assert (resultMatrixRowId result == matrixRowId model && resultSelectedEngine result == selectedEngine model) $
+    "the routed completion must name the selected catalog row and engine: " <> show result
+  assertResultFamilyContract family (Text.unpack identifier) contents
+  observed <- observeEngineExecution paths state model request
+  artifact <- forM (objectRef contents) $ \reference -> do
+    assertGeneratedObjectRefOwnership (catalogRealnessUser, catalogEvidenceContext evidence) reference
+    (reference,) <$> fetchObjectRefBytes paths state reference
+  let observation =
+        Realness.InferenceExecutionObservation
+          { Realness.observationInput = catalogCasePrompt fixture,
+            Realness.observationResultModelId = resultModelId result,
+            Realness.observationStatus = status result,
+            Realness.observationEngineExecuted = isJust observed,
+            Realness.observationInlineOutput = inlineOutput contents,
+            Realness.observationArtifactBytes = toInteger . ByteString.length . snd <$> artifact
+          }
+      acceptance = Realness.acceptArtifactInference (Realness.RealInferenceCase identifier [observation])
+  requireRealness acceptance
+  forM_ observed $ \placement ->
+    putStrLn ("realness worker " <> Text.unpack request <> " " <> LazyByteStringChar8.unpack (Aeson.encode placement))
+  pure evidence {catalogEvidenceArtifact = artifact}
+
+assertDistinctCatalogArtifacts :: Text.Text -> CatalogEvidence -> CatalogEvidence -> IO ()
+assertDistinctCatalogArtifacts identifier first second =
+  case (catalogEvidenceArtifact first, catalogEvidenceArtifact second) of
+    (Just (_, firstBytes), Just (_, secondBytes)) ->
+      requireRealness (Realness.acceptDistinctArtifacts identifier firstBytes secondBytes)
+    _ -> pure ()
+
+verifyCatalogSemantics ::
   Paths ->
+  ClusterState ->
   ExecutionPlan.CompiledRuntimePlan ->
   ModelDescriptor ->
-  String ->
-  Maybe Text.Text ->
-  (Text.Text, Text.Text) ->
-  Maybe Integer ->
-  (Text.Text -> Text.Text -> IO Bool) ->
-  InferenceResult ->
+  CatalogEvidence ->
   IO ()
-assertRealInferenceSuccess paths compiledPlan model modelIdValue maybeInputObjectRef (requestUserIdValue, requestContextIdValue) measuredArtifactBytes observeEngine resultValue
-  | resultFamilyForDescriptor model == LlmText = do
-      let secondPrompt =
-            Text.pack
-              ( "name one distinct property of the number seventeen for "
-                  <> modelIdValue
-              )
-      secondRequestId <-
-        publishInferenceRequest
-          paths
-          compiledPlan
-          InferenceRequest
-            { requestModelId = Text.pack modelIdValue,
-              inputText = secondPrompt,
-              inputObjectRef = maybeInputObjectRef,
-              requestUserId = Just requestUserIdValue,
-              requestContextId = Just requestContextIdValue
-            }
-      maybeSecond <- waitForPublishedResult paths compiledPlan secondRequestId
-      secondResult <-
-        maybe
-          ( fail
-              ( "the second independently chosen prompt for "
-                  <> modelIdValue
-                  <> " published no result, so input sensitivity is unproven"
-              )
-          )
-          pure
-          maybeSecond
-      firstExecuted <- observeEngine (requestId resultValue) (Text.pack modelIdValue)
-      secondExecuted <- observeEngine (requestId secondResult) (Text.pack modelIdValue)
-      let realCase =
-            Realness.RealInferenceCase
-              { Realness.realCaseModelId = Text.pack modelIdValue,
-                Realness.realCaseObservations =
-                  [ observationFrom firstExecuted firstPrompt resultValue,
-                    observationFrom secondExecuted secondPrompt secondResult
-                  ]
-              }
-      case Realness.acceptInputSensitiveInference realCase of
-        Right () -> pure ()
-        Left refusal ->
-          fail
-            ( "the claimed inference success for "
-                <> modelIdValue
-                <> " is not evidence of a real inference: "
-                <> Text.unpack (Realness.realnessRefusalText refusal)
-            )
-  | otherwise = do
-      executed <- observeEngine (requestId resultValue) (Text.pack modelIdValue)
-      let singleCase =
-            Realness.RealInferenceCase
-              { Realness.realCaseModelId = Text.pack modelIdValue,
-                Realness.realCaseObservations = [observationFrom executed firstPrompt resultValue]
-              }
-      case Realness.acceptArtifactInference singleCase of
-        Right () -> pure ()
-        Left refusal ->
-          fail
-            ( "the claimed inference success for "
-                <> modelIdValue
-                <> " is not evidence of a real inference: "
-                <> Text.unpack (Realness.realnessRefusalText refusal)
-            )
+verifyCatalogSemantics paths state compiledPlan model evidence =
+  case catalogCaseOracle fixture of
+    CatalogText expected -> do
+      output <- maybe (fail "semantic probe omitted its inline output") pure (inlineOutput (payload result))
+      verifyText expected output
+    CatalogArtifact parameters validateSpeech -> do
+      (reference, bytes) <- maybe (fail "semantic probe did not collect its artifact") pure (catalogEvidenceArtifact evidence)
+      let digest = ByteString8.unpack (Base16.encode (SHA256.hash bytes))
+      putStrLn ("realness artifact " <> Text.unpack request <> " " <> Text.unpack reference <> " sha256=" <> digest)
+      nonce <- getMonotonicTimeNSec
+      let directory = buildRoot paths </> "semantic-oracle-" <> show nonce
+      bracketPreservingPrimary (createDirectory directory) (const (removePathForcibly directory)) $ \() -> do
+        let resultFile = directory </> "artifact"
+            inputFile = directory </> "input"
+            decodedFile = directory </> "decoded.wav"
+            report = directory </> "properties.json"
+            arguments = Aeson.object (parameters <> ["input" .= inputFile, "decoded" .= decodedFile])
+        ByteString.writeFile resultFile bytes
+        forM_ (catalogCaseInput fixture) $ \(_, inputBytes) -> ByteString.writeFile inputFile inputBytes
+        runArtifactOracle paths family resultFile arguments report request
+        forM_ validateSpeech $ \expected -> do
+          decoded <- ByteString.readFile decodedFile
+          speech <- maybe (fail "the independent speech model is absent from this lane") pure (findModel (runtimeMode model) (Text.pack requiredSpeechCohortModelId))
+          let transcriptionCase =
+                CatalogCase
+                  { catalogCaseId = label <> "-decoded",
+                    catalogCasePrompt = "Transcribe the decoded audio recording.",
+                    catalogCaseInput = Just (".wav", decoded),
+                    catalogCaseOracle = CatalogText expected
+                  }
+          transcription <- submitCatalogCase paths state compiledPlan speech transcriptionCase
+          verified <- collectCatalogEvidence paths state speech transcription
+          verifyCatalogSemantics paths state compiledPlan speech verified
   where
-    firstPrompt = Text.pack ("integration coverage for " <> modelIdValue)
-    -- Whether the engine executed is read from the engine's own log, not from
-    -- the published result: a result and the flag that vouches for it would
-    -- otherwise come from the same self-report. The artifact extent is the
-    -- number this run measured by fetching the object, never a stand-in
-    -- derived from the reference existing.
-    observationFrom executed promptValue observed =
-      Realness.InferenceExecutionObservation
-        { Realness.observationInput = promptValue,
-          Realness.observationResultModelId = resultModelId observed,
-          Realness.observationStatus = status observed,
-          Realness.observationEngineExecuted = executed,
-          Realness.observationInlineOutput = inlineOutput (payload observed),
-          Realness.observationArtifactBytes = measuredArtifactBytes
-        }
+    fixture = catalogEvidenceCase evidence
+    label = catalogCaseId fixture
+    request = catalogEvidenceRequest evidence
+    result = catalogEvidenceResult evidence
+    family = resultFamilyForDescriptor model
+    verifyText expected output = do
+      putStrLn ("realness text " <> Text.unpack request <> " " <> Text.unpack label <> ": " <> Text.unpack output)
+      requireRealness (Realness.acceptTextSemantics label (catalogCasePrompt fixture) expected output)
 
--- | Phase 4 Sprint 4.50 — read the engine's own record of one request.
---
--- The engine writes @engineProcessed: request=<id> model=<model> status=<s>@
--- after it has handled a request. The harness reads that line from the engine
--- log (the host daemon's log file on the Apple lane, the engine pods' logs on
--- the cluster lanes), which is a channel independent of the result topic the
--- claimed success arrived on. The line is polled for because a log line can
--- trail the result it describes.
-observeEngineExecution :: Paths -> ClusterState -> RuntimeMode -> Text.Text -> Text.Text -> IO Bool
-observeEngineExecution paths state runtimeMode requestIdValue modelNameValue =
-  isRight
+runArtifactOracle :: Paths -> ResultFamily -> FilePath -> Aeson.Value -> FilePath -> Text.Text -> IO ()
+runArtifactOracle paths family resultFile parameters report request = do
+  let oracle =
+        hostToolProcessForPaths
+          paths
+          HostTools.HostPython3
+          [ "-B",
+            repoRoot paths </> "test" </> "integration" </> "realness_oracle.py",
+            Text.unpack (resultFamilyId family),
+            resultFile,
+            LazyByteStringChar8.unpack (Aeson.encode parameters)
+          ]
+  outcome <- withLoggedProcess report oracle (timeout 60000000 . waitForProcess)
+  properties <- readDaemonLogSnapshot report
+  putStrLn ("realness decoded " <> Text.unpack request <> " " <> properties)
+  assert (outcome == Just ExitSuccess) ("independent " <> Text.unpack (resultFamilyId family) <> " oracle rejected " <> Text.unpack request <> ": " <> properties)
+
+verifyArtifactOracleFixtures :: Paths -> IO ()
+verifyArtifactOracleFixtures paths = do
+  let report = buildRoot paths </> "realness-decoder-controls.log"
+      oracle = hostToolProcessForPaths paths HostTools.HostPython3 ["-B", repoRoot paths </> "test" </> "integration" </> "test_realness_oracle.py"]
+  outcome <- withLoggedProcess report oracle (timeout 60000000 . waitForProcess)
+  properties <- readDaemonLogSnapshot report
+  putStrLn ("realness decoder controls: " <> properties)
+  assert (outcome == Just ExitSuccess) "the independent decoder must pass its positive and negative fixture assertions"
+
+-- | Observe the same request in the engine-owned placement log.
+observeEngineExecution :: Paths -> ClusterState -> ModelDescriptor -> Text.Text -> IO (Maybe Aeson.Value)
+observeEngineExecution paths state model request =
+  either (const Nothing) (Just . Deadline.evidenceValue)
     <$> Deadline.awaitEvidence
       monotonicMillis
       (threadDelay 2000000)
-      60000
-      (readEngineLogText paths state runtimeMode)
-      (\logText -> if wanted `Text.isInfixOf` logText then Just () else Nothing)
+      engineEvidenceWaitMillis
+      (readEngineLogText paths state (runtimeMode model))
+      (listToMaybe . mapMaybe matchedWorker . Text.lines)
   where
-    wanted =
-      "engineProcessed: request="
-        <> requestIdValue
-        <> " model="
-        <> modelNameValue
-        <> " status=completed"
+    matchedWorker line = do
+      encoded <- Text.stripPrefix "engineExecutionPlacement: " line
+      value <- either (const Nothing) Just (Aeson.eitherDecodeStrict' (TextEncoding.encodeUtf8 encoded))
+      matches <- AesonTypes.parseMaybe (Aeson.withObject "worker invocation" matchesPlacement) value
+      if matches then Just value else Nothing
+    matchesPlacement fields = do
+      observedRequest <- fields .: "request"
+      observedModel <- fields .: "model"
+      lane <- fields .: "lane"
+      workerPid <- fields .: "workerPid"
+      daemonPid <- fields .: "daemonPid"
+      pure
+        ( observedRequest == request
+            && observedModel == modelId model
+            && lane == runtimeLaneId (runtimeLane model)
+            && (workerPid :: Int) > 0
+            && daemonPid > 0
+            && workerPid /= daemonPid
+        )
 
 -- | The engine's own log: the host daemon's log file on the Apple lane, the
 -- engine pods' logs on the cluster lanes.
@@ -820,8 +1258,9 @@ calibrateIntegrationEngines ::
   ClusterState ->
   RuntimeMode ->
   ExecutionPlan.CompiledRuntimePlan ->
+  Maybe ProcessID ->
   IO [(Text.Text, Validation.EngineCalibration)]
-calibrateIntegrationEngines paths state runtimeMode compiledPlan =
+calibrateIntegrationEngines paths state runtimeMode compiledPlan daemonPid =
   mapM calibrate ["llm-smollm2-safetensors", "llm-tinyllama-gguf"]
   where
     activeModels = ExecutionPlan.compiledPlanConfiguredModels compiledPlan
@@ -842,12 +1281,16 @@ calibrateIntegrationEngines paths state runtimeMode compiledPlan =
           jointPromptLimit = fromIntegral (executionContextLength shape - executionGenerationBound shape)
           repeatPrompt repetitions =
             "Continue repeating the word cat, separated by spaces. " <> Text.replicate repetitions " cat"
-          measure prompt = do
-            requestIdValue <- execute model prompt
+          collect requestIdValue = do
             sample <- waitForEngineCost paths state runtimeMode requestIdValue model
             putStrLn ("engine-calibration-observation: " <> Text.unpack requestIdValue <> " " <> show sample)
             pure sample
-      _ <- measure (repeatPrompt 8)
+          measure prompt = execute model prompt >>= collect
+      firstRequest <- execute model (repeatPrompt 8)
+      assertWorkerPlacement paths state (readEngineLogText paths state runtimeMode) descriptor daemonPid firstRequest
+      _ <- collect firstRequest
+      when (runtimeMode == LinuxCpu && not native) $
+        assertCgroupAdmissionRefusal paths state compiledPlan model
       short <- measure (repeatPrompt 32)
       let repetitions :: Word64 -> Int
           repetitions limit = fromInteger (toInteger limit - toInteger (Validation.samplePromptPositions short) + 32)
@@ -922,6 +1365,494 @@ calibrateIntegrationEngines paths state runtimeMode compiledPlan =
               putStrLn ("engine-calibration-empty-completion: " <> Text.unpack requestIdValue <> " model=" <> Text.unpack model)
               executeWithAttempts (attempts - 1) model prompt
         _ -> fail ("calibration did not receive real output for " <> Text.unpack model <> ": " <> show result)
+
+assertRoutedMpsLoss :: Paths -> ClusterState -> ExecutionPlan.CompiledRuntimePlan -> IO ()
+assertRoutedMpsLoss paths state compiledPlan = withMpsLossProject paths $ \root -> do
+  binary <- getExecutablePath
+  let logPath = buildRoot paths </> "integration-mps-loss.log"
+      readFixtureLog = Text.pack <$> readDaemonLogSnapshot logPath
+  clearServiceReadinessMarker paths
+  withLoggedServiceDaemon paths binary ["--isolated-engine-daemon", root] logPath $ \daemon _ -> do
+    waitForFileWithLog (serviceReadinessMarkerPath paths) logPath hostServiceDaemonReadinessAttempts
+    daemonPid <- getPid daemon >>= maybe (fail "the accelerator-loss daemon did not expose its process identity") pure
+    rejected <- requestResult "llm-smollm2-safetensors"
+    assert
+      ( status rejected == "failed"
+          && resultModelId rejected == "llm-smollm2-safetensors"
+          && maybe False (\reason -> "the admitted mps backend is unavailable" `Text.isInfixOf` reason && mpsLossMarker `Text.isInfixOf` reason) (inlineOutput (payload rejected))
+      )
+      ("the isolated device loss must refuse at MPS placement: " <> show rejected)
+    unaffected <- requestResult "llm-tinyllama-gguf"
+    assert
+      ( status unaffected == "completed"
+          && resultModelId unaffected == "llm-tinyllama-gguf"
+          && maybe False (not . Text.null . Text.strip) (inlineOutput (payload unaffected))
+      )
+      ("the isolated PyTorch fault must leave native Metal inference available: " <> show unaffected)
+    descriptor <- maybe (fail "the native Metal control is absent from the catalog") pure (findModel AppleSilicon "llm-tinyllama-gguf")
+    assertWorkerPlacement paths state readFixtureLog descriptor (Just daemonPid) (requestId unaffected)
+    reportStep ("isolated MPS loss: refused " <> Text.unpack (requestId rejected) <> ", unaffected Metal request " <> Text.unpack (requestId unaffected))
+  where
+    requestResult model = do
+      request <-
+        publishInferenceRequest
+          paths
+          compiledPlan
+          InferenceRequest
+            { requestModelId = model,
+              inputText = "What is a common color of a ripe lemon? Answer with one word.",
+              inputObjectRef = Nothing,
+              requestUserId = Just "integration-calibration",
+              requestContextId = Just ("isolated-mps-loss-" <> model)
+            }
+      waitForPublishedResult paths compiledPlan request >>= maybe (fail "the isolated MPS loss request did not settle") pure
+
+runIsolatedEngineDaemon :: FilePath -> IO ()
+runIsolatedEngineDaemon root = do
+  paths <- Config.discoverPaths
+  let isolatedPaths = paths {repoRoot = root, buildRoot = root </> ".build"}
+  runProductionDaemon isolatedPaths AppleSilicon Nothing (Just (Config.generatedDemoConfigPath paths)) Engine Nothing
+
+data CatalogMutation
+  = SuppressInvocation
+  | WithholdWeights
+  | MaskFailure
+  | EchoPrompt
+  | SubstituteArtifact
+  | MisassociateArtifact
+
+catalogMutationId :: CatalogMutation -> Text.Text
+catalogMutationId mutation =
+  case mutation of
+    SuppressInvocation -> "missing-invocation"
+    WithholdWeights -> "withheld-weights"
+    MaskFailure -> "masked-failure"
+    EchoPrompt -> "prompt-echo"
+    SubstituteArtifact -> "constant-artifact"
+    MisassociateArtifact -> "wrong-association"
+
+catalogMutationProject :: CatalogMutation -> FilePath
+catalogMutationProject mutation =
+  case mutation of
+    SubstituteArtifact -> "pytorch"
+    MisassociateArtifact -> "pytorch"
+    _ -> "transformers"
+
+assertRoutedCatalogSubstitutions :: Paths -> ClusterState -> ExecutionPlan.CompiledRuntimePlan -> IO ()
+assertRoutedCatalogSubstitutions paths state compiledPlan = do
+  textModel <- requireModel "llm-smollm2-safetensors"
+  artifactModel <- requireModel "audio-demucs-htdemucs"
+  unaffectedModel <- requireModel "llm-tinyllama-gguf"
+  (artifactFirst, artifactSecond) <-
+    case catalogCasesForFamily SourceSeparation of
+      first NonEmpty.:| second : _ -> pure (first, second)
+      _ -> fail "the artifact substitution requires two independent realness fixtures"
+  let textFirst = NonEmpty.head (catalogCasesForFamily LlmText)
+      prefix label fixture = fixture {catalogCaseId = label <> "-" <> catalogCaseId fixture}
+  artifactBaseline <- withRuntimeServiceDaemonIfNeeded paths AppleSilicon $ do
+    _ <- acceptCase textModel (prefix "baseline" textFirst)
+    baseline <- acceptCase artifactModel (prefix "baseline" artifactFirst)
+    maybe (fail "the genuine separation result did not produce an artifact") pure (catalogEvidenceArtifact baseline)
+  let runMutation mutation =
+        withCatalogMutationProject paths mutation artifactBaseline $ \root -> do
+          let label = catalogMutationId mutation
+              tracePath = root </> "mutation.trace"
+              textCase = prefix label textFirst
+              artifactCase = prefix label artifactFirst
+          withCatalogMutationDaemon paths root $ do
+            case mutation of
+              SuppressInvocation -> do
+                requireRoutedFailure textModel textCase ["worker omitted its placement observation"]
+                requireWitness tracePath [("invocation-suppressed", [])]
+              WithholdWeights -> do
+                requireRoutedFailure textModel textCase ["weights-withheld", "model.safetensors"]
+                requireWitness tracePath [("checkpoint-withheld", [])]
+              MaskFailure -> do
+                requireRoutedFailure textModel textCase ["worker omitted its placement observation"]
+                requireWitness tracePath [("checkpoint-withheld", []), ("failure-masked:", ["model.safetensors"])]
+              EchoPrompt -> do
+                expectRejection (Realness.RealnessPromptEcho (catalogCaseId textCase)) $
+                  void (acceptCase textModel textCase)
+                requireWitness tracePath [("output-replaced-with-prompt", [])]
+              SubstituteArtifact -> do
+                -- The same valid artifact satisfies the first oracle. Its identical
+                -- bytes must be rejected across different requests before scoring
+                -- the second, where those bytes describe the wrong mixture.
+                first <- acceptCase artifactModel artifactCase
+                second <- collectCase artifactModel (prefix label artifactSecond)
+                expectRejection (Realness.RealnessConstantOutput (modelId artifactModel)) $
+                  assertDistinctCatalogArtifacts (modelId artifactModel) first second
+                requireWitness tracePath [("valid-artifact-substituted", []), ("valid-artifact-substituted", [])]
+              MisassociateArtifact -> do
+                expectRejection (Realness.RealnessArtifactOwnershipMismatch (fst artifactBaseline)) $
+                  void (collectCase artifactModel artifactCase)
+                requireWitness tracePath [("different-context-reference-substituted", [])]
+            unaffected <- acceptCase unaffectedModel (prefix (label <> "-unaffected") textFirst)
+            putStrLn ("realness mutation rejected " <> Text.unpack label <> ", unaffected request " <> Text.unpack (catalogEvidenceRequest unaffected))
+      mutations = [SuppressInvocation, WithholdWeights, MaskFailure, EchoPrompt, SubstituteArtifact, MisassociateArtifact]
+  failed <- fmap catMaybes $ forM mutations $ \mutation -> do
+    outcome <- tryExecution (runMutation mutation)
+    case outcome of
+      Left failure -> do
+        let label = Text.unpack (catalogMutationId mutation)
+        putStrLn ("realness mutation check failed " <> label <> ": " <> displayException failure)
+        pure (Just label)
+      Right () -> pure Nothing
+  withRuntimeServiceDaemonIfNeeded paths AppleSilicon $ do
+    restoredText <- acceptCase textModel (prefix "restored" textFirst)
+    restoredArtifact <- acceptCase artifactModel (prefix "restored" artifactFirst)
+    putStrLn ("realness baseline restored " <> show (map catalogEvidenceRequest [restoredText, restoredArtifact]))
+  assert (null failed) ("unverified routed substitutions: " <> intercalate ", " failed)
+  where
+    requireModel identifier =
+      maybe (fail ("missing routed realness model: " <> Text.unpack identifier)) pure (findModel AppleSilicon identifier)
+    collectCase model fixture =
+      submitCatalogCase paths state compiledPlan model fixture >>= collectCatalogEvidence paths state model
+    acceptCase model fixture = do
+      collected <- collectCase model fixture
+      verifyCatalogSemantics paths state compiledPlan model collected
+      pure collected
+    requireRoutedFailure model fixture symptoms = do
+      evidence <- submitCatalogCase paths state compiledPlan model fixture
+      let result = catalogEvidenceResult evidence
+          contents = payload result
+          expected = maybe False (\diagnostic -> all (`Text.isInfixOf` diagnostic) symptoms) (inlineOutput contents)
+      assert (status result == "failed" && isNothing (objectRef contents) && expected) $
+        "the mutant must publish the intended routed failure: " <> show result
+    expectRejection expected action = do
+      observed <- try @CatalogRejection action
+      case observed of
+        Left (CatalogRejection reason) | reason == expected -> pure ()
+        _ -> fail ("expected semantic rejection " <> show expected <> ", observed " <> show observed)
+    requireWitness tracePath expectedRecords = do
+      witness <- TextEncoding.decodeUtf8 <$> ByteString.readFile tracePath
+      let records = Text.lines witness
+          matches (marker, []) record = marker == record
+          matches (marker, details) record =
+            marker `Text.isPrefixOf` record && all (`Text.isInfixOf` record) details
+      assert
+        (length records == length expectedRecords && and (zipWith matches expectedRecords records))
+        $ "isolated worker did not reach the intended substitution: " <> Text.unpack witness
+      putStrLn ("realness mutation witness: " <> Text.unpack witness)
+
+withCatalogMutationDaemon :: Paths -> FilePath -> IO a -> IO a
+withCatalogMutationDaemon paths root action = do
+  binary <- getExecutablePath
+  let logPath = hostServiceDaemonLogPath paths
+  clearServiceReadinessMarker paths
+  withLoggedServiceDaemon paths binary ["--isolated-engine-daemon", root] logPath $ \_ _ -> do
+    waitForFileWithLog (serviceReadinessMarkerPath paths) logPath hostServiceDaemonReadinessAttempts
+    action
+
+withCatalogMutationProject ::
+  Paths ->
+  CatalogMutation ->
+  (Text.Text, ByteString.ByteString) ->
+  (FilePath -> IO a) ->
+  IO a
+withCatalogMutationProject paths mutation (baselineRef, baselineBytes) action = do
+  nonce <- getMonotonicTimeNSec
+  let root = runtimeRoot paths </> "catalog-mutation-" <> show nonce
+      project = catalogMutationProject mutation
+      engineProjects = "python" </> "engines"
+      originalProject = repoRoot paths </> engineProjects </> project
+      clonedProject = root </> engineProjects </> project
+      originalSource = repoRoot paths </> "python" </> "adapters"
+      baselinePath = root </> "baseline.zip"
+      report = root </> "builder.log"
+  before <- adapterSourceIdentity originalSource
+  bracketPreservingPrimary (createDirectory root) (const (removePathForcibly root)) $ \() -> do
+    createDirectoryIfMissing True (takeDirectory clonedProject)
+    createDirectory (root </> ".build")
+    (copied, _, diagnostics) <- readProcessWithExitCode "/bin/cp" ["-cR", originalProject, clonedProject] ""
+    assert (copied == ExitSuccess) ("could not clone the framework project for the substitution: " <> diagnostics)
+    ByteString.writeFile baselinePath baselineBytes
+    let tool =
+          hostToolProcessForPaths
+            paths
+            HostTools.HostPython3
+            [ "-B",
+              repoRoot paths </> "test" </> "integration" </> "realness_mutations.py",
+              originalSource,
+              root,
+              project,
+              Text.unpack (catalogMutationId mutation),
+              baselinePath,
+              Text.unpack baselineRef
+            ]
+    prepared <- withLoggedProcess report tool (timeout 60000000 . waitForProcess)
+    buildLog <- readDaemonLogSnapshot report
+    assert (prepared == Just ExitSuccess) ("isolated adapter build failed: " <> buildLog)
+    putStrLn ("realness mutation fixture: " <> buildLog)
+    action root
+      `finallyPreservingPrimary` do
+        after <- adapterSourceIdentity originalSource
+        assert (after == before) "the original adapter package changed during the isolated substitution"
+  where
+    adapterSourceIdentity directory = do
+      names <- sort <$> listDirectory directory
+      forM (filter ((== ".py") . takeExtension) names) $ \name -> do
+        bytes <- ByteString.readFile (directory </> name)
+        pure (name, SHA256.hash bytes)
+
+-- | Clone the prepared framework project on Apple. Its editable adapter path
+-- still points to the original production sources. Only the cloned PyTorch
+-- backend reports device loss, and the daemon runs the ordinary broker loop.
+withMpsLossProject :: Paths -> (FilePath -> IO a) -> IO a
+withMpsLossProject paths action = do
+  nonce <- getMonotonicTimeNSec
+  let root = runtimeRoot paths </> "integration-mps-loss-" <> show nonce
+      engines = "python" </> "engines"
+      original = repoRoot paths </> engines </> "transformers"
+      cloned = root </> engines </> "transformers"
+  bracketPreservingPrimary (createDirectory root) (const (removePathForcibly root)) $ \() -> do
+    createDirectoryIfMissing True (takeDirectory cloned)
+    createDirectory (root </> ".build")
+    (exitCode, _, diagnostics) <- readProcessWithExitCode "/bin/cp" ["-cR", original, cloned] ""
+    assert (exitCode == ExitSuccess) ("could not clone the prepared PyTorch project: " <> diagnostics)
+    sourceBackend <- mpsBackendPath original
+    let clonedBackend = cloned </> makeRelative original sourceBackend
+    clonedRoot <- canonicalizePath cloned
+    resolvedBackend <- canonicalizePath clonedBackend
+    assert ((clonedRoot <> "/") `isPrefixOf` resolvedBackend) "the isolated MPS backend file must be inside the cloned project"
+    before <- ByteString.readFile sourceBackend
+    clonedBytes <- ByteString.readFile clonedBackend
+    assert (clonedBytes == before) "the cloned backend starts with the production bytes"
+    let productionLine = "    return torch._C._mps_is_available()"
+        originalSource = TextEncoding.decodeUtf8 before
+        fixtureLines = "    import sys\n    print('" <> mpsLossMarker <> "', file=sys.stderr)\n    return False"
+    assert (Text.count productionLine originalSource == 1) "the prepared PyTorch build has one MPS availability boundary"
+    let changed = TextEncoding.encodeUtf8 (Text.replace productionLine fixtureLines originalSource)
+    ByteString.writeFile clonedBackend changed
+    putStrLn ("production MPS backend SHA-256: " <> ByteString8.unpack (Base16.encode (SHA256.hash before)))
+    putStrLn ("isolated MPS backend SHA-256: " <> ByteString8.unpack (Base16.encode (SHA256.hash changed)))
+    action root `finallyPreservingPrimary` do
+      after <- ByteString.readFile sourceBackend
+      assert (after == before) "the production PyTorch backend retains its original bytes"
+  where
+    mpsBackendPath project = do
+      let library = project </> ".venv" </> "lib"
+      versions <- listDirectory library
+      candidates <- filterM doesFileExist [library </> version </> "site-packages" </> "torch" </> "backends" </> "mps" </> "__init__.py" | version <- versions]
+      case candidates of
+        [backend] -> pure backend
+        _ -> fail "the prepared PyTorch project does not have one MPS backend"
+
+mpsLossMarker :: Text.Text
+mpsLossMarker = "infernix-isolated-mps-loss"
+
+assertCgroupAdmissionRefusal :: Paths -> ClusterState -> ExecutionPlan.CompiledRuntimePlan -> Text.Text -> IO ()
+assertCgroupAdmissionRefusal paths state compiledPlan model = withCgroupPressure paths state $ do
+  request <-
+    publishInferenceRequest
+      paths
+      compiledPlan
+      InferenceRequest
+        { requestModelId = model,
+          inputText = "Name an animal that lives in the ocean.",
+          inputObjectRef = Nothing,
+          requestUserId = Just "integration-calibration",
+          requestContextId = Just "cgroup-admission-refusal"
+        }
+  observed <- timeout 60000000 (waitForPublishedResult paths compiledPlan request)
+  result <- maybe (fail "cgroup admission did not publish a terminal result") pure (join observed)
+  case inferenceError (payload result) of
+    Just ModelMemoryLimitExceeded {inferenceErrorModelId, inferenceErrorRequiredMib, inferenceErrorAvailableMib, inferenceErrorResource, inferenceErrorSource} ->
+      assert
+        ( status result == "failed"
+            && resultModelId result == model
+            && inferenceErrorModelId == model
+            && inferenceErrorResource == PodRam
+            && inferenceErrorSource == cgroupMemoryHeadroomSource
+            && inferenceErrorAvailableMib < inferenceErrorRequiredMib
+        )
+        ("the real cgroup headroom refused the admitted worker: " <> show result)
+    _ -> fail ("expected a typed cgroup headroom refusal, observed " <> show result)
+  let publishedMarker = "engineCgroupRefusalPublished: request=" <> request
+      acknowledgedMarker = "engineCgroupRefusalAcknowledged: request=" <> request
+      order logText = do
+        let relevant = filter (`elem` [publishedMarker, acknowledgedMarker]) (Text.lines logText)
+        if acknowledgedMarker `elem` relevant then Just relevant else Nothing
+  trace <- awaitEngineEvidence paths state LinuxCpu engineEvidenceWaitMillis "settlement of the cgroup admission refusal" order
+  assert (trace == [publishedMarker, acknowledgedMarker]) "the engine published its typed refusal before acknowledging the batch"
+  reportStep ("cgroup admission refused before acknowledgement: " <> Text.unpack request)
+
+-- | Hold anonymous pages in the engine's actual cgroup. The helper leaves
+-- space for settlement, exits on EOF, and has its own deadline.
+withCgroupPressure :: Paths -> ClusterState -> IO a -> IO a
+withCgroupPressure paths state action = do
+  pod <- requireEnginePod
+  bracketPreservingPrimary (makeFixtureDirectory pod) (removeFixtureDirectory pod) $ \directory -> do
+    let fixture = directory </> "fixture"
+    executablePath <- getExecutablePath
+    runKubectl state ["-n", "platform", "cp", executablePath, pod <> ":" <> fixture]
+    runKubectl state ["-n", "platform", "exec", pod, "--", "chmod", "0700", fixture]
+    runPressure pod fixture
+  where
+    logPath = buildRoot paths </> "integration-cgroup-pressure.log"
+    fixtureDirectoryPrefix = "/tmp/infernix-cgroup-validation."
+    requireEnginePod = do
+      pods <- kubectlOutputForState state ["-n", "platform", "get", "pods", "-l", "app.kubernetes.io/component=engine", "-o", "name"]
+      case mapMaybe (Text.stripPrefix "pod/" . Text.pack) (lines pods) of
+        [enginePod] -> pure (Text.unpack enginePod)
+        _ -> fail "the cgroup pressure probe requires exactly one engine pod"
+    makeFixtureDirectory pod = do
+      directory <-
+        dropWhileEnd isSpace
+          <$> kubectlOutputForState state ["-n", "platform", "exec", pod, "--", "mktemp", "-d", fixtureDirectoryPrefix <> "XXXXXX"]
+      unless (fixtureDirectoryPrefix `isPrefixOf` directory && length directory == length fixtureDirectoryPrefix + 6 && all (`notElem` ("/ \n" :: String)) (drop (length fixtureDirectoryPrefix) directory)) $
+        fail "the cgroup fixture directory did not match its requested template"
+      pure directory
+    removeFixtureDirectory pod directory =
+      runCleanupsPreservingFailures
+        [ runKubectl state ["-n", "platform", "exec", pod, "--", "rm", "-f", directory </> "fixture"],
+          runKubectl state ["-n", "platform", "exec", pod, "--", "rmdir", directory]
+        ]
+    runPressure pod fixture = bracketPreservingPrimary (openFile logPath WriteMode) hClose $ \logHandle -> do
+      processSpec <-
+        hostToolProcessForPaths
+          paths
+          HostTools.HostKubectl
+          [ "--kubeconfig",
+            kubeconfigPath state,
+            "-n",
+            "platform",
+            "exec",
+            "-i",
+            pod,
+            "--",
+            fixture,
+            "--cgroup-pressure-fixture"
+          ]
+      bracketPreservingPrimary
+        ( do
+            (maybeInput, _, _, processHandle) <-
+              createProcess processSpec {std_in = CreatePipe, std_out = UseHandle logHandle, std_err = UseHandle logHandle}
+            case maybeInput of
+              Just input -> pure (input, processHandle)
+              Nothing -> stopChildProcess processHandle >> fail "cgroup pressure helper did not expose its control pipe"
+        )
+        ( \(input, processHandle) ->
+            ( do
+                hClose input
+                exited <- timeout 10000000 (waitForProcess processHandle)
+                assert (exited == Just ExitSuccess) "the cgroup pressure helper released its memory"
+            )
+              `finallyPreservingPrimary` stopChildProcess processHandle
+        )
+        ( \_ -> do
+            ready <-
+              Deadline.awaitEvidence
+                monotonicMillis
+                (threadDelay 100000)
+                30000
+                (Text.pack <$> readDaemonLogSnapshot logPath)
+                (find ("cgroup pressure ready " `Text.isPrefixOf`) . Text.lines)
+            case ready of
+              Right evidence -> reportStep (Text.unpack (Deadline.evidenceValue evidence)) >> action
+              Left _ -> readDaemonLogSnapshot logPath >>= fail . ("cgroup pressure helper failed to start: " <>)
+        )
+
+runCgroupPressureFixture :: IO ()
+runCgroupPressureFixture = do
+  available <- readHeadroom
+  assert (available > readyHeadroom) "the test engine begins with unpressured cgroup headroom"
+  deadline <- (+ 20000) <$> monotonicMillis
+  holdMemory deadline available
+  where
+    reserve = 256
+    chunk = 16
+    readyHeadroom = reserve + 3 * chunk
+    chunkBytes = chunk * 1024 * 1024
+    holdMemory deadline available
+      | available > readyHeadroom = do
+          now <- monotonicMillis
+          assert (now < deadline) ("timed out applying cgroup pressure with " <> show available <> " MiB still available")
+          -- Reclaim can release file cache while the fixture commits anonymous
+          -- pages. Decide each allocation from the live counter.
+          bracket (mallocBytes chunkBytes) free $ \block -> do
+            fillBytes block 1 chunkBytes
+            readHeadroom >>= holdMemory deadline
+      | otherwise = do
+          assert (available >= reserve) ("cgroup headroom fell below the settlement reserve: " <> show available <> " MiB")
+          putStrLn ("cgroup pressure ready " <> show available <> " MiB")
+          hFlush stdout
+          void (timeout 120000000 (ByteString.hGet stdin 1))
+    readHeadroom = do
+      observed <- readCgroupMemoryAvailableMib
+      case observed of
+        Left reason -> fail (renderCgroupObservationFailure reason)
+        Right Nothing -> fail "the fixture requires a finite engine cgroup limit"
+        Right (Just available) -> pure available
+
+assertWorkerPlacement :: Paths -> ClusterState -> IO Text.Text -> ModelDescriptor -> Maybe ProcessID -> Text.Text -> IO ()
+assertWorkerPlacement paths state readEngineLog model daemonPid request = do
+  binding <- maybe (fail "the placement probe has no compiled engine binding") pure (engineBindingForSelectedEngine mode (selectedEngine model))
+  matched <-
+    Deadline.awaitEvidence
+      monotonicMillis
+      (threadDelay 2000000)
+      engineEvidenceWaitMillis
+      readEngineLog
+      selectRecords
+  record <- requireOneRecord matched
+  rawInventory <- fetchObjectRefBytes paths state ("infernix-models/" <> modelId model <> "/.infernix-artifact-inventory.json")
+  let expectedDigest = TextEncoding.decodeUtf8 (Base16.encode (SHA256.hash rawInventory))
+      workerProcess = placementWorkerPid record
+      daemonProcess = placementDaemonPid record
+      expectedBackend = case runtimeLane model of
+        AppleSiliconHost
+          | engineBindingAdapterType binding == NativeProcessRunner -> "WORKER_BACKEND_METAL"
+          | otherwise -> "WORKER_BACKEND_MPS"
+        KindLinuxGpuGpu -> "WORKER_BACKEND_CUDA"
+        _ -> "WORKER_BACKEND_CPU"
+  assert (placementModel record == modelId model && placementAdapter record == engineBindingAdapterId binding) "worker placement preserves the compiled model and adapter"
+  assert (placementLane record == runtimeLaneId (runtimeLane model) && placementBackend record == expectedBackend) "the worker produced output on the admitted backend"
+  assert (not (ByteString.null rawInventory) && placementWeightsSha256 record == expectedDigest) "the worker's weight inventory matches the staged MinIO inventory"
+  assert (daemonProcess > 0 && workerProcess > 0 && daemonProcess /= workerProcess) "the admitted daemon observed its distinct worker process"
+  assert (maybe True ((== daemonProcess) . fromIntegral) daemonPid) "the Apple daemon started after broker reconciliation owns the observed worker"
+  assert (placementResidentCeilingMib record > 0) "worker placement reports its admitted resident ceiling"
+  reportStep ("inference execution placement: " <> Text.unpack request <> " " <> show record)
+  where
+    mode = runtimeMode model
+    selectRecords engineLog =
+      case mapMaybe selectedRecord (Text.lines engineLog) of
+        [] -> Nothing
+        entries -> Just entries
+    requireOneRecord observation =
+      case fmap Deadline.evidenceValue observation of
+        Right [entry] -> pure entry
+        observed -> fail ("expected one worker placement for " <> Text.unpack request <> ": " <> show observed)
+    selectedRecord line = do
+      encoded <- Text.stripPrefix "engineExecutionPlacement: " line
+      value <- either (const Nothing) Just (Aeson.eitherDecodeStrict' (TextEncoding.encodeUtf8 encoded))
+      AesonTypes.parseMaybe (Aeson.withObject "worker placement" parsePlacement) value
+    parsePlacement fields = do
+      observedRequest <- fields .: "request"
+      if observedRequest /= request
+        then fail "different request"
+        else
+          WorkerPlacementTrace
+            <$> fields .: "model"
+            <*> fields .: "adapter"
+            <*> fields .: "lane"
+            <*> fields .: "backend"
+            <*> fields .: "weightsSha256"
+            <*> fields .: "daemonPid"
+            <*> fields .: "workerPid"
+            <*> fields .: "residentCeilingMib"
+
+data WorkerPlacementTrace = WorkerPlacementTrace
+  { placementModel :: Text.Text,
+    placementAdapter :: Text.Text,
+    placementLane :: Text.Text,
+    placementBackend :: Text.Text,
+    placementWeightsSha256 :: Text.Text,
+    placementDaemonPid :: Int,
+    placementWorkerPid :: Int,
+    placementResidentCeilingMib :: Int
+  }
+  deriving (Show)
 
 waitForEngineCost ::
   Paths ->
@@ -1227,121 +2158,184 @@ validateKilledEngineRedelivery paths state runtimeMode budget modelIdText = do
         ( Text.replicate 48 "Describe the history of mathematics and its discoveries in detail. "
             <> "Continue this account. Validation token: "
         )
-    let registration = "prompt=" <> Contracts.unMessageId (durablePromptRefMessageId promptRef)
-    logBeforeKill <- awaitEngineEvidence paths state runtimeMode 300000 "registration of the request to be killed" $ \engineLog ->
-      if registration `Text.isInfixOf` engineLog then Just engineLog else Nothing
-    unless (requiresHostServiceHarness paths runtimeMode) $
-      runKubectl
-        state
-        ["-n", "platform", "delete", "pod", "-l", "app.kubernetes.io/name=infernix-engine", "--grace-period=0", "--force", "--wait=false"]
+    let promptId = durablePromptRefMessageId promptRef
+    logBeforeKill <- awaitEngineEvidence paths state runtimeMode 300000 "the execution to be interrupted" $ \engineLog ->
+      if engineStartedFor promptId engineLog then Just engineLog else Nothing
+    assert (engineRegistrationsFor promptId logBeforeKill == 1) "the interrupted engine received the prompt once"
+    unless (requiresHostServiceHarness paths runtimeMode) $ do
+      enginePods <- lines <$> kubectlOutputForState state ["-n", "platform", "get", "pods", "-l", "app.kubernetes.io/component=engine", "-o", "name"]
+      [victimPod] <- filterM (enginePodStarted state promptId) enginePods
+      runKubectl state ["-n", "platform", "delete", victimPod, "--grace-period=0", "--force", "--timeout=60s"]
     -- On the host lane, leaving this bracket terminates the daemon.
     pure (promptRef, logBeforeKill)
   withRuntimeServiceDaemonIfNeeded paths runtimeMode $ do
-    unless (requiresHostServiceHarness paths runtimeMode) $ do
-      threadDelay 5000000
+    unless (requiresHostServiceHarness paths runtimeMode) $
       waitForRollout state "deployment/infernix-engine"
+    let promptId = durablePromptRefMessageId promptRef
     result <-
       waitForConversationResultPayloadForPrompt
         paths
         runtimeMode
         context
-        (durablePromptRefMessageId promptRef)
+        promptId
     assert (Contracts.inferenceResultStatus result == "completed") "the redelivered request completes"
     logAfterKill <- readEngineLogText paths state runtimeMode
-    let duplicates = Validation.duplicateExecutionRegistrations (logBeforeKill <> "\n" <> logAfterKill)
-    assert (not (null duplicates)) "execution accounting saw the redelivery of a deliberately killed engine"
-    putStrLn ("engine-redelivery-observed: " <> show duplicates)
+    assert
+      (engineRegistrationsFor promptId (logBeforeKill <> "\n" <> logAfterKill) == 2 && engineRegistrationsFor promptId logAfterKill == 1)
+      "the broker delivered the same prompt once to the interrupted engine and once to its successor"
+    assertContextPromptAndResultCounts paths runtimeMode context 1
+    _ <- awaitResultBridgeEvidence state engineEvidenceWaitMillis context promptId "resultBridgeAck: "
+    putStrLn ("engine-redelivery-observed: " <> Text.unpack (Contracts.unMessageId promptId))
+  where
+    enginePodStarted clusterState promptId pod =
+      engineStartedFor promptId . Text.pack <$> kubectlOutputForState clusterState ["-n", "platform", "logs", pod, "--all-containers=true"]
 
--- | Phase 7 Sprint 7.30 — a coordinator killed with work outstanding must
--- resume that work from durable state.
---
--- Prompt A is dispatched and prompt B is durably queued behind it. The
--- coordinator pod is then killed with no grace, so A is incomplete and its
--- single-flight state existed only in the dead process. The replacement must
--- rebuild the reducer from the retained history: A's result must still be
--- published exactly once and B must dispatch and complete without being
--- resubmitted.
+-- | Hold the fixture's producers to interrupt the same durable conversation
+-- during dispatch and again during writeback. Each replacement starts with
+-- zero surviving coordinator processes. The last replacement must acknowledge
+-- the same broker result and dispatch the queued prompt on the recovered prefix.
 validateCoordinatorRestartWithQueuedPrompt :: Paths -> ClusterState -> RuntimeMode -> PromptBudget -> Text.Text -> IO ()
 validateCoordinatorRestartWithQueuedPrompt paths state runtimeMode budget modelIdText = do
   reportStep ("coordinator restart with queued work: " <> showRuntimeMode runtimeMode)
   context <- createDurablePromptContext paths runtimeMode budget modelIdText "restart"
   waitForDispatcherDiscovery paths context
-  firstPrompt <- submitDurablePrompt paths runtimeMode context "restart-a"
-  secondPrompt <- submitDurablePrompt paths runtimeMode context "restart-b"
-  -- The kill must land while A is executing, so the engine's own process-start
-  -- record for A precedes it rather than a sleep standing in for that.
-  awaitEngineEvidence paths state runtimeMode engineEvidenceWaitMillis "the engine starting the prompt in flight" $ \logText ->
-    if engineStartedFor (durablePromptRefMessageId firstPrompt) logText then Just () else Nothing
-  runKubectl
-    state
-    [ "-n",
-      "platform",
-      "delete",
-      "pod",
-      "-l",
-      "app.kubernetes.io/name=infernix-coordinator",
-      "--grace-period=0",
-      "--force",
-      "--wait=false"
-    ]
-  -- Let the deployment controller observe the missing pod before waiting on
-  -- the rollout, so the wait cannot return against the pod that was killed.
-  threadDelay 5000000
-  waitForRollout state "deployment/infernix-coordinator"
-  restartStartedAt <- realToFrac <$> getPOSIXTime
-  -- The replacement coordinator rediscovers the context before it can
-  -- dispatch; its own session record is the evidence, and recovery after it is
-  -- the two serial executions the kill left outstanding.
+  compiledPlan <- requireCompiledRuntimePlanFile (generatedDemoConfigPath state)
+  requestTopic <-
+    maybe (fail "the coordinator plan has no request topic") pure $
+      listToMaybe (ExecutionPlan.compiledDaemonRequestTopics (ExecutionPlan.compiledPlanCoordinatorDaemon compiledPlan))
+  let topic = durablePromptConversationTopic context
+      contextText = Contracts.unContextId (durablePromptContextId context)
+      deployment = "infernix-coordinator"
+      bridgeTopic = ExecutionPlan.compiledDaemonResultTopic (ExecutionPlan.compiledPlanCoordinatorDaemon compiledPlan)
+      bridgeSubscription = "result-bridge-" <> Text.unpack (runtimeModeId runtimeMode)
+      PromptBudget promptSeconds = budget
+      bridgeEvidenceMillis = ceiling (promptSeconds * 1000)
+      listCoordinatorPods = coordinatorPods state
+      readConversation = readRawTopicPayloads paths runtimeMode Nothing topic 256
+      restoreCoordinator = do
+        replicas <- deploymentSpecReplicas state deployment
+        when (replicas == 0) $
+          runKubectl state ["-n", "platform", "scale", "deployment/" <> deployment, "--current-replicas=0", "--replicas=1"]
+        waitForRollout state ("deployment/" <> deployment)
+  transport <- maybe (fail "Pulsar transport is required for coordinator recovery") pure =<< discoverPulsarTransport paths runtimeMode Nothing
+  requestProducerTopic <- integrationPersistentTopicPath requestTopic
+  conversationProducerTopic <- integrationPersistentTopicPath topic
+  [originalPod] <- listCoordinatorPods
+  replicas <- deploymentSpecReplicas state deployment
+  assert (replicas == 1) "the recovery fixture starts with one coordinator replica"
+  let websocketBase = pulsarWebSocketBase transport
+      holdProducer producerTopic producerName =
+        withIntegrationPulsarClient websocketBase (integrationSocketPath websocketBase ("producer/" <> producerTopic) [("producerName", producerName <> Text.unpack contextText)])
+      readBridgeStats = readPulsarTopicStatsPayload transport bridgeTopic
+      stopCoordinator pod = do
+        runKubectl state ["-n", "platform", "scale", "deployment/" <> deployment, "--current-replicas=1", "--replicas=0"]
+        runKubectl state ["-n", "platform", "delete", pod, "--grace-period=0", "--force", "--ignore-not-found", "--wait=false"]
+        awaitRecoveryCount "coordinator pods during restart" (Just . length <$> listCoordinatorPods)
+        awaitRecoveryCount "result bridge consumers during restart" (pulsarSubscriptionConsumerCount bridgeSubscription <$> readBridgeStats)
+      interruptDispatch _ = do
+        let publishFailure = " for " <> requestTopic <> " failed; retrying deduplicated publish:"
+        priorFailures <- Text.count publishFailure <$> coordinatorLogText state
+        firstId <- durablePromptRefMessageId <$> submitDurablePrompt paths runtimeMode context "restart-a"
+        secondId <- durablePromptRefMessageId <$> submitDurablePrompt paths runtimeMode context "restart-b"
+        blocked <- Deadline.awaitEvidence monotonicMillis (threadDelay 500000) engineEvidenceWaitMillis (coordinatorLogText state) (additionalOccurrence publishFailure priorFailures)
+        either (fail . ("the dispatch publish was never interrupted: " <>) . show) (const (pure ())) blocked
+        engineLog <- readEngineLogText paths state runtimeMode
+        assert (all ((== 0) . (`engineRegistrationsFor` engineLog)) [firstId, secondId]) "the held request producer prevents engine dispatch"
+        stopCoordinator originalPod
+        pure (firstId, secondId)
+      interruptWriteback _ = do
+        (firstId, secondId) <-
+          holdProducer requestProducerTopic "dispatcher-" interruptDispatch `finallyPreservingPrimary` restoreCoordinator
+        [intermediatePod] <- listCoordinatorPods
+        assert (intermediatePod /= originalPod) "a single replacement coordinator resumes dispatch"
+        waitForDispatcherDiscovery paths context
+        firstDelivery <- awaitResultBridgeEvidence state bridgeEvidenceMillis context firstId "resultBridgeWriteback: "
+        before <- readConversation
+        assert (null (conversationResultPayloads before)) "the held result producer prevents writeback before the coordinator stops"
+        engineLog <- readEngineLogText paths state runtimeMode
+        assert (engineRegistrationsFor secondId engineLog == 0) "the second durable prompt remains queued"
+        stopCoordinator intermediatePod
+        pure (intermediatePod, firstId, secondId, firstDelivery)
+  (intermediatePod, firstId, secondId, firstDelivery) <-
+    holdProducer conversationProducerTopic "infernix-result-bridge-" interruptWriteback `finallyPreservingPrimary` restoreCoordinator
+  [replacementPod] <- listCoordinatorPods
+  assert (replacementPod `notElem` [originalPod, intermediatePod]) "a single new coordinator owns writeback recovery"
   waitForDispatcherDiscovery paths context
   discoveredAt <- realToFrac <$> getPOSIXTime
-  let PromptBudget promptSeconds = budget
-      recoveryDeadline = discoveredAt + 2 * promptSeconds
-  firstResult <-
-    waitForConversationResultPayloadForPromptBefore
-      paths
-      runtimeMode
-      (durablePromptConversationTopic context)
-      (durablePromptRefMessageId firstPrompt)
-      recoveryDeadline
-  secondOutcome <-
-    try @SomeException $
-      waitForConversationResultPayloadForPromptBefore
-        paths
-        runtimeMode
-        (durablePromptConversationTopic context)
-        (durablePromptRefMessageId secondPrompt)
-        recoveryDeadline
-  recoveredAt <- realToFrac <$> getPOSIXTime
-  putStrLn ("coordinator-restart-recovery-seconds: " <> show (recoveredAt - restartStartedAt :: Double))
-  secondResult <-
-    case secondOutcome of
-      Right resultPayload -> pure resultPayload
-      Left failure -> do
-        -- The cluster is torn down after a failed run, so the replacement
-        -- coordinator's own account of what it restored is captured here.
-        coordinatorLog <-
-          try @SomeException $
-            kubectlOutputForState
-              state
-              ["-n", "platform", "logs", "-l", "app.kubernetes.io/name=infernix-coordinator", "--all-containers=true", "--tail=400"]
-        putStrLn ("coordinator-log-after-restart:\n" <> either show id coordinatorLog)
-        fail ("the prompt queued behind the killed coordinator's in-flight prompt was never dispatched: " <> show failure)
+  let recoveryDeadline = discoveredAt + 2 * promptSeconds
+  firstResult <- waitForConversationResultPayloadForPromptBefore paths runtimeMode topic firstId recoveryDeadline
+  secondResult <- waitForConversationResultPayloadForPromptBefore paths runtimeMode topic secondId recoveryDeadline
+  acknowledgedDelivery <- awaitResultBridgeEvidence state engineEvidenceWaitMillis context firstId "resultBridgeAck: "
+  assert (acknowledgedDelivery == firstDelivery) "the replacement acknowledges the same broker result delivery"
+  _ <- awaitResultBridgeEvidence state engineEvidenceWaitMillis context secondId "resultBridgeAck: "
+  awaitRecoveryCount "result bridge backlog and unacknowledged messages" (bridgeOutstanding bridgeSubscription <$> readBridgeStats)
   assert (Contracts.inferenceResultStatus firstResult == "completed") "the prompt in flight at the kill completes"
   assert (Contracts.inferenceResultStatus secondResult == "completed") "the prompt queued behind it dispatches and completes without resubmission"
-  threadDelay 10000000
-  messages <- readRawTopicPayloads paths runtimeMode Nothing (durablePromptConversationTopic context) 256
-  let resultsFor promptRef = length (conversationResultPayloadsForPrompt (durablePromptRefMessageId promptRef) messages)
-  assert
-    (resultsFor firstPrompt == 1 && resultsFor secondPrompt == 1)
-    ( "each prompt has exactly one visible result after the restart: "
-        <> show (resultsFor firstPrompt, resultsFor secondPrompt)
-    )
+  assertContextPromptAndResultCounts paths runtimeMode context 2
+  messages <- readConversation
   engineLog <- readEngineLogText paths state runtimeMode
+  assertQueuedEnginePrefix context firstId secondId messages engineLog
   assert
-    ( engineRegistrationsFor (durablePromptRefMessageId firstPrompt) engineLog == 1
-        && engineRegistrationsFor (durablePromptRefMessageId secondPrompt) engineLog == 1
-    )
+    (engineRegistrationsFor firstId engineLog == 1 && engineRegistrationsFor secondId engineLog == 1)
     "each prompt executed exactly once across the coordinator restart"
+  validateDurableContextPromptRoundTrip paths runtimeMode budget modelIdText "after-coordinator-restart"
+  where
+    additionalOccurrence marker previous logText
+      | Text.count marker logText > previous = Just ()
+      | otherwise = Nothing
+    bridgeOutstanding subscription payload = do
+      fields <- pulsarSubscriptionStats subscription payload
+      AesonTypes.parseMaybe (\stats -> (+) <$> stats .: "msgBacklog" <*> stats .: "unackedMessages") fields
+
+awaitRecoveryCount :: Text.Text -> IO (Maybe Int) -> IO ()
+awaitRecoveryCount label readCount = do
+  outcome <- Readiness.awaitReadinessObservable (Readiness.budgetDeadline 120 500000) (classify <$> readCount)
+  Readiness.foldReadiness pure onFailure onFailure outcome
+  where
+    classify (Just 0) = Readiness.Measured (Right ())
+    classify (Just present) = Readiness.Measured (Left (Readiness.Progress present 0 label))
+    classify Nothing = Readiness.Unobservable ("missing count for " <> label)
+    onFailure progress = fail ("recovery did not settle " <> Text.unpack label <> ": " <> show progress)
+
+coordinatorPods :: ClusterState -> IO [String]
+coordinatorPods state =
+  lines <$> kubectlOutputForState state ["-n", "platform", "get", "pods", "-l", "app.kubernetes.io/name=infernix-coordinator", "-o", "name"]
+
+awaitResultBridgeEvidence :: ClusterState -> Integer -> DurablePromptContext -> Contracts.MessageId -> Text.Text -> IO Text.Text
+awaitResultBridgeEvidence state milliseconds context promptId boundary = do
+  outcome <- Deadline.awaitEvidence monotonicMillis (threadDelay 500000) milliseconds (coordinatorLogText state) (listToMaybe . mapMaybe (Text.stripPrefix prefix) . Text.lines)
+  either (\failure -> fail ("missing " <> Text.unpack prefix <> show failure)) (pure . Deadline.evidenceValue) outcome
+  where
+    prefix = boundary <> "context=" <> Contracts.unContextId (durablePromptContextId context) <> " prompt=" <> Contracts.unMessageId promptId <> " brokerMessage="
+
+assertQueuedEnginePrefix :: DurablePromptContext -> Contracts.MessageId -> Contracts.MessageId -> [RawTopicMessage] -> Text.Text -> IO ()
+assertQueuedEnginePrefix context firstId secondId rawMessages engineLog = do
+  messages <- traverse decodeEvent rawMessages
+  let (beforeResult, matchingResult) = break (resultFor firstId) messages
+  assert (any ((== secondId) . Contracts.conversationMessageId) beforeResult) "the queued prompt precedes the first writeback in retained history"
+  firstResult <- maybe (fail "the first writeback is absent from retained history") pure (listToMaybe matchingResult)
+  let projection = ConversationReducer.foldEvents (durablePromptContextId context) (beforeResult <> [firstResult])
+      offset = length (ConversationReducer.reducerMessages projection) - 1
+      prefixHash = ConversationHash.unPrefixHash (ConversationReducer.reducerPrefixHash projection)
+  assert
+    ( Text.unwords
+        [ "engineConversationPrefix: context=" <> Contracts.unContextId (durablePromptContextId context),
+          "prompt=" <> Contracts.unMessageId secondId,
+          "offset=" <> Text.pack (show offset),
+          "hash=" <> prefixHash,
+          "turns=3 "
+        ]
+        `Text.isInfixOf` engineLog
+    )
+    "the engine verified the queued prompt with the preceding completed exchange in its reconstructed prefix"
+  where
+    decodeEvent raw =
+      Contracts.ConversationMessage (Contracts.MessageId (rawTopicMessageId raw))
+        <$> either fail pure (Aeson.eitherDecodeStrict' (rawTopicMessagePayload raw))
+    resultFor promptId message =
+      case Contracts.conversationMessageEvent message of
+        Contracts.ConversationInferenceResultEvent payload -> Contracts.inferenceResultUserPromptMessageId payload == promptId
+        _ -> False
 
 -- | Phase 5 Sprint 5.13 — the routed half of static containment.
 --
@@ -1388,66 +2382,13 @@ assertRoutedStaticContainment _paths _state baseUrl = do
     bodyLooksLikeHostFile body =
       "root:x:" `isInfixOf` body || "/bin/bash" `isInfixOf` body
 
--- | Phase 4 Sprint 4.23 — for artifact result families, fetch the returned
--- object reference through the live MinIO port-forward and assert it exists
--- and is non-empty, with a best-effort container magic-bytes probe. The text
--- families carry no object reference and are skipped. We never inspect the
--- artifact's internal shape (that is the engine's realness contract).
--- Phase 4 Sprint 4.50: the measured extent is returned rather than discarded,
--- because the behavioral acceptance needs the number this run observed and not
--- a second, independent claim that the object exists.
-assertResultObjectRefFetchable :: Paths -> ClusterState -> ResultFamily -> String -> Maybe (Text.Text, Text.Text) -> ResultPayload -> IO (Maybe Integer)
-assertResultObjectRefFetchable paths state resultFamily modelIdValue expectedOwnership payloadValue
-  | resultFamily == SpeechTranscription =
-      case inlineOutput payloadValue of
-        Just text -> do
-          assert
-            ( expectedSpeechTranscript `Text.isInfixOf` normalizeSpeechTranscript text
-                && isNothing (objectRef payloadValue)
-            )
-            ( "speech transcription for "
-                <> modelIdValue
-                <> " does not match the spoken fixture: "
-                <> Text.unpack text
-            )
-          pure Nothing
-        Nothing ->
-          fail ("speech transcription must return inline output for " <> modelIdValue)
-  | not (resultFamilyIsArtifact resultFamily) = pure Nothing
-  | otherwise =
-      case objectRef payloadValue of
-        Nothing ->
-          fail ("artifact family result for " <> modelIdValue <> " carried no object reference to fetch")
-        Just ref -> do
-          assertGeneratedObjectRefOwnership expectedOwnership ref
-          fetched <- fetchObjectRefBytes paths state ref
-          assert
-            (not (ByteString.null fetched))
-            ("returned object ref " <> Text.unpack ref <> " for " <> modelIdValue <> " is fetchable and non-empty")
-          assert
-            (objectMagicBytesPlausible ref fetched)
-            ("returned object ref " <> Text.unpack ref <> " for " <> modelIdValue <> " starts with a plausible container signature")
-          when (resultFamily == SourceSeparation) $
-            assert
-              (Realness.sourceSeparationArchiveHasStems fetched)
-              ("source separation for " <> modelIdValue <> " must return at least two distinct non-silent WAV stems")
-          pure (Just (toInteger (ByteString.length fetched)))
-
-assertGeneratedObjectRefOwnership :: Maybe (Text.Text, Text.Text) -> Text.Text -> IO ()
-assertGeneratedObjectRefOwnership Nothing _ = pure ()
-assertGeneratedObjectRefOwnership (Just (userIdText, contextIdText)) ref =
-  case Text.breakOn "/" ref of
-    (bucket, keyWithSlash)
-      | not (Text.null keyWithSlash) -> do
-          let objectKeyValue = Text.drop 1 keyWithSlash
-              expectedPrefix =
-                ObjLayout.generatedObjectPrefix
-                  (Contracts.UserId userIdText)
-                  (Contracts.ContextId contextIdText)
-          assert
-            (bucket == "infernix-demo-objects" && expectedPrefix `Text.isPrefixOf` objectKeyValue)
-            ("generated artifact object ref is scoped to " <> Text.unpack expectedPrefix <> ": " <> Text.unpack ref)
-    _ -> fail ("generated artifact object reference is not bucket/key: " <> Text.unpack ref)
+assertGeneratedObjectRefOwnership :: (Text.Text, Text.Text) -> Text.Text -> IO ()
+assertGeneratedObjectRefOwnership (userIdText, contextIdText) reference =
+  requireRealness $
+    Realness.acceptArtifactAssociation
+      "infernix-demo-objects"
+      (ObjLayout.generatedObjectPrefix (Contracts.UserId userIdText) (Contracts.ContextId contextIdText))
+      reference
 
 -- | Fetch the bytes of an @infernix-demo-objects@ object reference
 -- (@bucket\/key@) through a presigned GET minted against the live MinIO
@@ -1498,42 +2439,42 @@ fetchObjectRefBytes paths state ref =
                   )
     _ -> fail ("returned object reference is not a bucket/key pair: " <> Text.unpack ref)
 
--- | Best-effort container magic-bytes probe keyed off the object-ref
--- extension. Recognizes PNG / RIFF (WAV) / MThd (MIDI) / PK (ZIP) / ftyp
--- (MP4). Unknown extensions (e.g. MusicXML) pass on non-empty bytes alone.
-objectMagicBytesPlausible :: Text.Text -> ByteString.ByteString -> Bool
-objectMagicBytesPlausible ref bytes
-  | hasExtension ".png" = startsWith (ByteString.pack [137, 80, 78, 71])
-  | hasExtension ".wav" = startsWith (ByteString8.pack "RIFF")
-  | hasExtension ".mid" || hasExtension ".midi" = startsWith (ByteString8.pack "MThd")
-  | hasExtension ".zip" = startsWith (ByteString8.pack "PK")
-  | hasExtension ".mp4" = ByteString8.pack "ftyp" `ByteString.isInfixOf` ByteString.take 12 bytes
-  | otherwise = not (ByteString.null bytes)
-  where
-    hasExtension extension = extension `Text.isSuffixOf` ref
-    startsWith signature = signature `ByteString.isPrefixOf` bytes
-
 validateCatalogModelInferenceForRuntime ::
   Paths ->
   ClusterState ->
   RuntimeMode ->
   ExecutionPlan.CompiledRuntimePlan ->
+  (Validation.CatalogRow -> IO ()) ->
   IO ()
-validateCatalogModelInferenceForRuntime paths state runtimeMode compiledPlan =
-  case runtimeMode of
-    LinuxGpu -> validateLinuxGpuCatalogModelInferenceSerially paths state compiledPlan activeModels
-    _ -> forM_ activeModels $ \model ->
-      validateCatalogModelInference paths state runtimeMode compiledPlan (Text.unpack (modelId model))
+validateCatalogModelInferenceForRuntime paths state runtimeMode compiledPlan recordRow = do
+  let configuredFamilies = Set.fromList (map resultFamilyForDescriptor activeModels)
+  forM_ [minBound .. maxBound] $ \family ->
+    unless (Set.member family configuredFamilies) $
+      putStrLn ("realness family unavailable on " <> showRuntimeMode runtimeMode <> ": " <> Text.unpack (resultFamilyId family))
+  outcomes <- runRows
+  let failures = catMaybes outcomes
+  assert (null failures) ("routed semantic checks failed for " <> intercalate ", " failures)
   where
     activeModels = ExecutionPlan.compiledPlanConfiguredModels compiledPlan
+    runRows = case runtimeMode of
+      LinuxGpu -> validateLinuxGpuCatalogModelInferenceSerially activeModels runRow
+      _ -> mapM runRow activeModels
+    runRow model = do
+      let identifier = Text.unpack (modelId model)
+      observed <- tryExecution (probeCatalogModel paths state runtimeMode compiledPlan identifier)
+      let outcome = fromRight Validation.RowFailed observed
+      recordRow (Validation.catalogRowForModel Validation.IntegrationCatalog outcome model)
+      if allowedCatalogOutcome (modelId model) outcome
+        then pure Nothing
+        else do
+          putStrLn ("realness row failed " <> identifier <> ": " <> either displayException show observed)
+          pure (Just identifier)
 
 validateLinuxGpuCatalogModelInferenceSerially ::
-  Paths ->
-  ClusterState ->
-  ExecutionPlan.CompiledRuntimePlan ->
   [ModelDescriptor] ->
-  IO ()
-validateLinuxGpuCatalogModelInferenceSerially paths state compiledPlan activeModels = do
+  (ModelDescriptor -> IO a) ->
+  IO [a]
+validateLinuxGpuCatalogModelInferenceSerially activeModels runRow = do
   let (pythonNativeModels, nativeModels) = partition linuxGpuModelUsesPythonNativeEngine activeModels
   pythonNativeDeployments <-
     forM pythonNativeModels $ \model -> do
@@ -1544,17 +2485,17 @@ validateLinuxGpuCatalogModelInferenceSerially paths state compiledPlan activeMod
           . nub
           $ map snd pythonNativeDeployments
   prepareLinuxGpuEngineDeployment Nothing
-  forM_ (map (Text.unpack . modelId) nativeModels) (validateCatalogModelInference paths state LinuxGpu compiledPlan)
-  forM_ perEngineNames $ \engineName -> do
-    reportStep ("linux-gpu per-engine deployment: " <> Text.unpack engineName)
-    prepareLinuxGpuEngineDeployment (Just engineName)
-    forM_
-      [ Text.unpack (modelId model)
-      | (model, deploymentName) <- pythonNativeDeployments,
-        deploymentName == engineName
-      ]
-      (validateCatalogModelInference paths state LinuxGpu compiledPlan)
-  prepareLinuxGpuEngineDeployment Nothing
+  nativeOutcomes <- mapM runRow nativeModels
+  otherOutcomes <-
+    forM
+      perEngineNames
+      ( \engineName -> do
+          reportStep ("linux-gpu per-engine deployment: " <> Text.unpack engineName)
+          prepareLinuxGpuEngineDeployment (Just engineName)
+          forM [model | (model, deploymentName) <- pythonNativeDeployments, deploymentName == engineName] runRow
+      )
+      `finallyPreservingPrimary` prepareLinuxGpuEngineDeployment Nothing
+  pure (nativeOutcomes <> concat otherOutcomes)
 
 ensureLinuxGpuRepresentativeEngineDeployment :: RuntimeMode -> [ModelDescriptor] -> String -> IO ()
 ensureLinuxGpuRepresentativeEngineDeployment runtimeMode activeModels representativeModelId =
@@ -1617,17 +2558,7 @@ uploadIntegrationInputObject :: Paths -> ClusterState -> Contracts.ObjectRef -> 
 uploadIntegrationInputObject paths state objectReference payloadBytes = do
   withMinioPortForward paths state $ \localPort -> do
     now <- getCurrentTime
-    let presigned =
-          Presigned.PresignedUrlConfig
-            { Presigned.presignedScheme = "http",
-              Presigned.presignedEndpoint = Text.pack ("127.0.0.1:" <> show localPort),
-              Presigned.presignedPathPrefix = "",
-              Presigned.presignedRegion = "us-east-1",
-              Presigned.presignedAccessKeyId = "minioadmin",
-              Presigned.presignedSecretAccessKey = "minioadmin123",
-              Presigned.presignedExpirySeconds = 900,
-              Presigned.presignedSessionToken = Nothing
-            }
+    let presigned = integrationMinioPresignedConfig localPort
         signedUrl =
           Text.unpack
             (Presigned.unPresignedUrl (Presigned.presignedPutUrl presigned now objectReference))
@@ -1665,6 +2596,19 @@ withMinioPortForward paths state action = do
   withLoggedProcess logPath loadProcess $ \processHandle -> do
     waitForMinioPortForward localPort processHandle logPath
     action localPort
+
+integrationMinioPresignedConfig :: Int -> Presigned.PresignedUrlConfig
+integrationMinioPresignedConfig localPort =
+  Presigned.PresignedUrlConfig
+    { Presigned.presignedScheme = "http",
+      Presigned.presignedEndpoint = Text.pack ("127.0.0.1:" <> show localPort),
+      Presigned.presignedPathPrefix = "",
+      Presigned.presignedRegion = "us-east-1",
+      Presigned.presignedAccessKeyId = "minioadmin",
+      Presigned.presignedSecretAccessKey = "minioadmin123",
+      Presigned.presignedExpirySeconds = 900,
+      Presigned.presignedSessionToken = Nothing
+    }
 
 allocateLoopbackPort :: IO Int
 allocateLoopbackPort =
@@ -1777,12 +2721,21 @@ sanitizeFileToken =
 speechWavBytes :: ByteString.ByteString
 speechWavBytes = $(embedFile "test/fixtures/speech-jfk.wav")
 
+-- The versioned JFK fixture is 16 kHz mono PCM with its data at byte 78.
+speechClip :: Int -> Int -> ByteString.ByteString
+speechClip startMillis endMillis =
+  encodePcm16WavBytes 16000 1 $
+    ByteString.take ((endMillis - startMillis) * 32) (ByteString.drop (78 + startMillis * 32) speechWavBytes)
+
 -- | Phase 4 Sprint 4.23 — a real music-like mixture for source separation:
 -- a sustained major triad (vocal/harmony stand-in), a low bass tone, and a
 -- rhythmic percussive pulse, rendered 44.1 kHz stereo so Demucs / Open-Unmix
 -- run on a genuine multi-source mixture instead of silence.
 separationMixtureWavBytes :: ByteString.ByteString
-separationMixtureWavBytes =
+separationMixtureWavBytes = separationMixtureFor [261.63, 329.63, 392.0] 82.41
+
+separationMixtureFor :: [Double] -> Double -> ByteString.ByteString
+separationMixtureFor chordFrequencies bassFrequency =
   encodePcm16Wav 44100 2 interleaved
   where
     sampleRate = 44100 :: Int
@@ -1798,8 +2751,8 @@ separationMixtureWavBytes =
     rightAt index = clampToInt16 (0.32 * (0.6 * chord index + 0.3 * pulse index + bass index))
     chord index =
       let t = timeOf index
-       in sum [sin (2 * pi * freq * t) | freq <- [261.63, 329.63, 392.0]]
-    bass index = sin (2 * pi * 82.41 * timeOf index)
+       in sum [sin (2 * pi * freq * t) | freq <- chordFrequencies]
+    bass index = sin (2 * pi * bassFrequency * timeOf index)
     pulse index =
       let t = timeOf index
           -- A two-per-second percussive click train with a fast decay.
@@ -1813,13 +2766,16 @@ separationMixtureWavBytes =
 -- sustained sawtooth notes at 22.05 kHz mono, each with an attack/decay
 -- envelope so the transcriber sees separable note onsets.
 instrumentArpeggioWavBytes :: ByteString.ByteString
-instrumentArpeggioWavBytes =
+instrumentArpeggioWavBytes = instrumentArpeggioFor [60, 64, 67, 72, 67, 64]
+
+instrumentArpeggioFor :: [Int] -> ByteString.ByteString
+instrumentArpeggioFor pitches =
   encodePcm16Wav 22050 1 (concatMap noteSamples arpeggio)
   where
     sampleRate = 22050 :: Int
     noteSeconds = 0.4 :: Double
     noteSampleCount = round (noteSeconds * fromIntegral sampleRate) :: Int
-    arpeggio = [261.63, 329.63, 392.0, 523.25, 392.0, 329.63] :: [Double]
+    arpeggio = map (\pitch -> 440 * 2 ** (fromIntegral (pitch - 69) / 12)) pitches
     noteSamples frequency =
       [ noteAmplitude frequency index | index <- [0 .. noteSampleCount - 1]
       ]
@@ -1844,7 +2800,11 @@ clampToInt16 amplitude =
 
 -- | Build a canonical 16-bit PCM WAV from a flat (interleaved) sample list.
 encodePcm16Wav :: Int -> Int -> [Int] -> ByteString.ByteString
-encodePcm16Wav sampleRate channels samples =
+encodePcm16Wav sampleRate channels =
+  encodePcm16WavBytes sampleRate channels . ByteString.concat . map (littleEndian16 . wrapInt16)
+
+encodePcm16WavBytes :: Int -> Int -> ByteString.ByteString -> ByteString.ByteString
+encodePcm16WavBytes sampleRate channels sampleBytes =
   ByteString.concat
     [ ByteString8.pack "RIFF",
       littleEndian32 (36 + payloadLength),
@@ -1863,7 +2823,6 @@ encodePcm16Wav sampleRate channels samples =
   where
     blockAlign = channels * 2
     byteRate = sampleRate * blockAlign
-    sampleBytes = ByteString.concat (map (littleEndian16 . wrapInt16) samples)
     payloadLength = ByteString.length sampleBytes
 
 -- | Phase 4 Sprint 4.23 / Wave K -- a real single-staff score IMAGE
@@ -1960,37 +2919,12 @@ assertResultFamilyContract resultFamily modelIdValue payloadValue
   where
     familyLabel = Text.unpack (resultFamilyId resultFamily)
 
-expectedSpeechTranscript :: Text.Text
-expectedSpeechTranscript =
-  "ask not what your country can do for you ask what you can do for your country"
-
 -- | Wave 4.1's selected spoken-utterance proof. Other speech families may
 -- still publish a typed underivable-requirement refusal until their checkpoint
 -- readers land; this row may not, because it is the routed real-output receipt
 -- that closes the phase's speech sprint.
 requiredSpeechCohortModelId :: String
 requiredSpeechCohortModelId = "speech-whisper-small"
-
--- Required positive controls span text, speech, and generated media. Typed
--- admission refusals remain useful negative evidence for other catalog rows,
--- but cannot turn any of these required successes into a passing result.
-requiredRealOutputCohortModelIds :: [String]
-requiredRealOutputCohortModelIds =
-  [ "llm-smollm2-safetensors",
-    requiredSpeechCohortModelId,
-    "audio-demucs-htdemucs"
-  ]
-
-normalizeSpeechTranscript :: Text.Text -> Text.Text
-normalizeSpeechTranscript =
-  Text.unwords
-    . Text.words
-    . Text.map
-      ( \character ->
-          if character `elem` (['A' .. 'Z'] <> ['a' .. 'z'])
-            then toLowerAscii character
-            else ' '
-      )
 
 expectedArtifactSuffixes :: ResultFamily -> [Text.Text]
 expectedArtifactSuffixes resultFamily =
@@ -2920,41 +3854,39 @@ openBusyTcpPortOnce port =
     )
 
 validateDemoUiDisabled :: Paths -> RuntimeMode -> IO ()
-validateDemoUiDisabled paths runtimeMode =
-  ( do
-      materializeGeneratedSubstrate runtimeMode False
-      harnessClusterUp runtimeMode
-      state <- maybe (fail "cluster state was not available after demo-disabled cluster up") pure =<< loadClusterState paths
-      assert (clusterPresent state) "cluster up records cluster presence when demo_ui is disabled"
-      assertDeployedRouteInventory False state
-      coordinatorReplicas <- deploymentSpecReplicas state "infernix-coordinator"
-      assert (coordinatorReplicas == 1) "production demo_ui=false topology keeps exactly one coordinator"
-      when (runtimeMode /= AppleSilicon) $ do
-        engineReplicas <- deploymentSpecReplicas state "infernix-engine"
-        assert (engineReplicas == 1) "production demo_ui=false Linux topology keeps exactly one engine process"
-      assert (not (any ((== "/") . path) (routes state))) "route inventory omits the browser root when demo_ui is disabled"
-      assert (not (any ((== "/api") . path) (routes state))) "route inventory omits the demo API when demo_ui is disabled"
-      let baseUrl = routeBaseUrl paths state
-      forM_ ["/", "/api/publication", "/auth/realms/infernix/.well-known/openid-configuration", "/ws", "/api/objects/list", "/minio/s3"] $ \absentRoute -> do
-        (absentStatus, _) <- httpGetWithStatus (baseUrl <> absentRoute)
-        assert (absentStatus == 404) ("the real Gateway returns 404 for the unpublished route " <> absentRoute)
-      registryCatalogResponse <- httpGet (baseUrl <> "/registry/_catalog")
-      pulsarAdminResponse <- httpGet (baseUrl <> "/pulsar/admin/admin/v2/clusters")
-      (pulsarHttpStatus, _) <- httpGetWithStatus (baseUrl <> "/pulsar/ws/v2/producer/public/default/demo")
-      assert
-        ("repositories" `isInfixOf` registryCatalogResponse)
-        "the registry remains published when demo_ui is disabled"
-      assert
-        (not (any ((== "/minio/s3") . path) (routes state)))
-        "Phase 3 Sprint 3.13: the /minio/s3 external gateway route is removed from the published route inventory"
-      assert
-        ("[\"infernix-infernix-pulsar\"]" `isInfixOf` compact pulsarAdminResponse)
-        "pulsar admin remains published when demo_ui is disabled"
-      assert
-        (pulsarHttpStatus == 405)
-        "pulsar websocket route remains published when demo_ui is disabled"
-  )
-    `finallyPreservingPrimary` (materializeGeneratedSubstrate runtimeMode True >> harnessClusterUp runtimeMode)
+validateDemoUiDisabled paths runtimeMode = do
+  materializeGeneratedSubstrate runtimeMode False
+  harnessClusterUp runtimeMode
+  state <- maybe (fail "cluster state was not available after demo-disabled cluster up") pure =<< loadClusterState paths
+  assert (clusterPresent state) "cluster up records cluster presence when demo_ui is disabled"
+  assertDeployedRouteInventory False state
+  coordinatorReplicas <- deploymentSpecReplicas state "infernix-coordinator"
+  assert (coordinatorReplicas == 1) "production demo_ui=false topology keeps exactly one coordinator"
+  when (runtimeMode /= AppleSilicon) $ do
+    engineReplicas <- deploymentSpecReplicas state "infernix-engine"
+    assert (engineReplicas == 1) "production demo_ui=false Linux topology keeps exactly one engine process"
+  validateNoPendingWorkloadReplicas state
+  assert (not (any ((== "/") . path) (routes state))) "route inventory omits the browser root when demo_ui is disabled"
+  assert (not (any ((== "/api") . path) (routes state))) "route inventory omits the demo API when demo_ui is disabled"
+  let baseUrl = routeBaseUrl paths state
+  forM_ ["/", "/api/publication", "/auth/realms/infernix/.well-known/openid-configuration", "/ws", "/api/objects/list", "/minio/s3"] $ \absentRoute -> do
+    (absentStatus, _) <- httpGetWithStatus (baseUrl <> absentRoute)
+    assert (absentStatus == 404) ("the real Gateway returns 404 for the unpublished route " <> absentRoute)
+  registryCatalogResponse <- httpGet (baseUrl <> "/registry/_catalog")
+  pulsarAdminResponse <- httpGet (baseUrl <> "/pulsar/admin/admin/v2/clusters")
+  (pulsarHttpStatus, _) <- httpGetWithStatus (baseUrl <> "/pulsar/ws/v2/producer/public/default/demo")
+  assert
+    ("repositories" `isInfixOf` registryCatalogResponse)
+    "the registry remains published when demo_ui is disabled"
+  assert
+    (not (any ((== "/minio/s3") . path) (routes state)))
+    "Phase 3 Sprint 3.13: the /minio/s3 external gateway route is removed from the published route inventory"
+  assert
+    ("[\"infernix-infernix-pulsar\"]" `isInfixOf` compact pulsarAdminResponse)
+    "pulsar admin remains published when demo_ui is disabled"
+  assert
+    (pulsarHttpStatus == 405)
+    "pulsar websocket route remains published when demo_ui is disabled"
 
 resolveInfernixExecutable :: IO FilePath
 resolveInfernixExecutable = getExecutablePath
@@ -3012,10 +3944,12 @@ httpGetWithStatus url = do
     Just (body, statusCodeValue) -> pure (statusCodeValue, body)
     Nothing -> fail ("failed to parse curl status output for " <> url)
 
--- | The live storage owner retains a readable object across reconciliation.
+-- | Check the live claim owner and the object bytes across reconciliation.
 validateLiveMinioOwnershipReconcile :: Paths -> ClusterState -> RuntimeMode -> IO ()
 validateLiveMinioOwnershipReconcile paths state runtimeMode = do
   now <- getPOSIXTime
+  retainedClaim <- requireMinioDataClaim state
+  owner <- maybe (fail "the MinIO data claim has no declared owner") pure (ClaimPermissions.claimOwner retainedClaim)
   let canaryToken = show (round (now * 1000000) :: Integer)
       canary =
         Contracts.ObjectRef
@@ -3023,12 +3957,48 @@ validateLiveMinioOwnershipReconcile paths state runtimeMode = do
             Contracts.objectKey = Text.pack ("phase2-ownership-canary/" <> canaryToken)
           }
       expectedBytes = ByteString8.pack ("retained-minio-ownership-" <> canaryToken)
+      pod = "infernix-minio-" <> show (ordinal retainedClaim)
+      podExec args = ["-n", "platform", "exec", pod, "--"] <> args
+      observedOwner current file = trim <$> kubectlOutputForState current (podExec ["stat", "-c", "%u:%g", file])
+      assertOwner current file = do
+        actual <- observedOwner current file
+        assert (actual == owner) ("MinIO retained ownership differs at " <> file <> ": observed " <> actual <> ", expected " <> owner)
+  mountPath <- podMountPathForVolume state "platform" pod "data"
+  assert (not (null mountPath)) "the MinIO data claim has a live pod mount"
+  let probeDirectory = "ha-smoke"
+      probeName = "phase2-owner-" <> canaryToken
+      probePath = mountPath </> probeDirectory </> probeName
+      nodePath = nodeMountedClaimPath retainedClaim </> probeDirectory </> probeName
+      removeProbe = runKubectl state (podExec ["rm", "-f", probePath])
+  node <- trim <$> kubectlOutputForState state ["-n", "platform", "get", "pod", pod, "-o", "jsonpath={.spec.nodeName}"]
+  let setProbeOwner value =
+        void (captureClusterCommand paths (Command.dockerSetDirectoryOwner (Command.NodeName node) (Command.Owner value) nodePath))
   uploadIntegrationInputObject paths state canary expectedBytes
   beforeBytes <- fetchObjectRefBytes paths state (objectRefText canary)
   assert (beforeBytes == expectedBytes) "the MinIO ownership canary is readable before live reconciliation"
-  harnessClusterUp runtimeMode
-  afterBytes <- fetchObjectRefBytes paths state (objectRefText canary)
-  assert (afterBytes == expectedBytes) "a live cluster reconciliation preserves readable MinIO object bytes"
+  runKubectl state (podExec ["mkdir", "-p", mountPath </> probeDirectory])
+  finallyPreservingPrimary
+    ( do
+        runKubectl state (podExec ["touch", probePath])
+        assertOwner state mountPath
+        assertOwner state probePath
+        finallyPreservingPrimary
+          ( do
+              setProbeOwner "0:0"
+              observed <- observedOwner state probePath
+              assert (observed == "0:0") "the isolated MinIO ownership probe was corrupted"
+              rejected <- try @IOException (assertOwner state probePath)
+              assert (either (isInfixOf "MinIO retained ownership differs" . displayException) (const False) rejected) "corrupt ownership fails the storage assertion"
+          )
+          (setProbeOwner owner)
+        harnessClusterUp runtimeMode
+        reconciled <- maybe (fail "cluster state was not available after MinIO reconciliation") pure =<< loadClusterState paths
+        assertOwner reconciled mountPath
+        assertOwner reconciled probePath
+        afterBytes <- fetchObjectRefBytes paths reconciled (objectRefText canary)
+        assert (afterBytes == expectedBytes) "a live cluster reconciliation preserves readable MinIO object bytes"
+    )
+    removeProbe
 
 -- | Phase 3 Sprint 3.17: run a second complete reconcile while the registry's
 -- MinIO backing is populated. Cluster-up can return only after its publication
@@ -3507,11 +4477,7 @@ validateDetachedRetainedSnapshotReplay paths runtimeMode = do
       (fail "cluster state was not available before retained snapshot validation")
       pure
       =<< loadClusterState paths
-  retainedClaim <-
-    maybe
-      (fail "the cluster state did not contain a non-Patroni MinIO data claim")
-      pure
-      (find isMinioDataClaim (claims state))
+  retainedClaim <- requireMinioDataClaim state
   now <- getPOSIXTime
   let token = show (round (now * 1000000) :: Integer)
       podName = "infernix-minio-" <> show (ordinal retainedClaim)
@@ -3624,6 +4590,10 @@ validateDetachedRetainedSnapshotReplay paths runtimeMode = do
         && not incomingResiduePresent
     )
     "cluster recreate recovers the last committed snapshot before claim preparation, removes partial swap residue, replays the canary, and provisions fresh registry storage"
+
+requireMinioDataClaim :: ClusterState -> IO PersistentClaim
+requireMinioDataClaim state =
+  maybe (fail "the cluster state did not contain a MinIO data claim") pure (find isMinioDataClaim (claims state))
   where
     isMinioDataClaim persistentClaim =
       namespace persistentClaim == "platform"
@@ -3786,16 +4756,21 @@ remotePathExists state podName pathValue =
       ]
 
 withRuntimeServiceDaemonIfNeeded :: Paths -> RuntimeMode -> IO a -> IO a
-withRuntimeServiceDaemonIfNeeded paths runtimeMode action
+withRuntimeServiceDaemonIfNeeded paths runtimeMode action =
+  withRuntimeServiceDaemonPidIfNeeded paths runtimeMode (const action)
+
+withRuntimeServiceDaemonPidIfNeeded :: Paths -> RuntimeMode -> (Maybe ProcessID -> IO a) -> IO a
+withRuntimeServiceDaemonPidIfNeeded paths runtimeMode action
   | requiresHostServiceHarness paths runtimeMode =
       let readinessMarker = serviceReadinessMarkerPath paths
           logPath = hostServiceDaemonLogPath paths
        in do
             catchIOError (removeFile readinessMarker) ignoreMissing
-            withRuntimeServiceDaemon paths $ do
+            withRuntimeServiceDaemon paths $ \processHandle -> do
               waitForFileWithLog readinessMarker logPath hostServiceDaemonReadinessAttempts
-              action
-  | otherwise = action
+              daemonPid <- getPid processHandle >>= maybe (fail "ready host daemon did not expose its process identity") pure
+              action (Just daemonPid)
+  | otherwise = action Nothing
   where
     ignoreMissing err
       | isDoesNotExistError err = pure ()
@@ -4225,11 +5200,16 @@ pulsarTopicStatsUrl transport topicValue = do
 
 pulsarSubscriptionConsumerCount :: String -> LazyByteString.ByteString -> Maybe Int
 pulsarSubscriptionConsumerCount subscriptionName statsPayload = do
+  fields <- pulsarSubscriptionStats subscriptionName statsPayload
+  Aeson.Array consumersArray <- AesonKeyMap.lookup (AesonKey.fromString "consumers") fields
+  pure (length consumersArray)
+
+pulsarSubscriptionStats :: String -> LazyByteString.ByteString -> Maybe Aeson.Object
+pulsarSubscriptionStats subscriptionName statsPayload = do
   Aeson.Object root <- Aeson.decode statsPayload :: Maybe Aeson.Value
   Aeson.Object subscriptionsObject <- AesonKeyMap.lookup (AesonKey.fromString "subscriptions") root
   Aeson.Object subscriptionObject <- AesonKeyMap.lookup (AesonKey.fromString subscriptionName) subscriptionsObject
-  Aeson.Array consumersArray <- AesonKeyMap.lookup (AesonKey.fromString "consumers") subscriptionObject
-  pure (length consumersArray)
+  pure subscriptionObject
 
 -- | The argument vector is passed as given. The self-exec marker belongs to a
 -- command this suite runs against its own image; the host inference daemon is
@@ -4287,7 +5267,7 @@ stopChildProcess processHandle =
 -- lane's ceiling, and a real result larger than it killed the consumer loop with
 -- a heap overflow the moment the first model completed. The two process images
 -- are kept apart so that ceiling cannot reach inference again.
-withRuntimeServiceDaemon :: Paths -> IO a -> IO a
+withRuntimeServiceDaemon :: Paths -> (ProcessHandle -> IO a) -> IO a
 withRuntimeServiceDaemon paths action = do
   infernixExecutable <- resolveHostServiceDaemonExecutable paths
   let logPath = hostServiceDaemonLogPath paths
@@ -4298,7 +5278,7 @@ withRuntimeServiceDaemon paths action = do
     infernixExecutable
     ["service"]
     logPath
-    (\_processHandle _logPath -> action)
+    (\processHandle _logPath -> action processHandle)
 
 -- | The installed operator CLI under the configured build root. It is a fixed
 -- path rather than a discovered one, and its absence is a named refusal: a
@@ -4343,23 +5323,64 @@ expectedInferenceDispatchMode runtimeMode =
 -- deleted. Its subject is **storage determinism**, not availability: the PV
 -- inventory and the PVC rebinding identity across a lifecycle cycle, which is
 -- Phase 2 doctrine. It injects no failure and does not depend on a replica.
-validatePostgresLifecycleRebinding :: Paths -> RuntimeMode -> ClusterState -> IO ()
-validatePostgresLifecycleRebinding paths runtimeMode state = do
-  inventoryBefore <- postgresPersistentVolumeInventory state
-  assert (not (Map.null inventoryBefore)) "operator-managed PostgreSQL persistent-volume inventory is present before cluster lifecycle rebind validation"
-  boundVolumesBefore <- postgresBoundVolumeNames state
-  assert (boundVolumesBefore == Map.keysSet inventoryBefore) "operator-managed PostgreSQL PVCs bind to the full deterministic Patroni PV inventory before cluster lifecycle rebind validation"
+requirePostgresBindings :: ClusterState -> IO (Map.Map String String)
+requirePostgresBindings state = do
+  inventory <- postgresPersistentVolumeInventory state
+  assert (not (Map.null inventory)) "the deterministic Patroni PV inventory is present"
+  boundVolumes <- postgresBoundVolumeNames state "postgres-operator.crunchydata.com/cluster=keycloak-postgresql"
+  assert (boundVolumes == Map.keysSet inventory) "operator-managed PostgreSQL PVCs bind to the full deterministic Patroni PV inventory"
+  pure inventory
+
+validatePostgresLifecycleRebinding :: Paths -> RuntimeMode -> Map.Map String String -> IO ()
+validatePostgresLifecycleRebinding paths runtimeMode inventoryBefore = do
   harnessClusterDown runtimeMode
   harnessClusterUp runtimeMode
   reboundState <- maybe (fail "cluster state was not available after lifecycle rebind validation") pure =<< loadClusterState paths
   waitForRollout reboundState "deployment/keycloak-postgresql-pgbouncer"
-  inventoryAfter <- postgresPersistentVolumeInventory reboundState
+  inventoryAfter <- requirePostgresBindings reboundState
   assert (inventoryAfter == inventoryBefore) "operator-managed PostgreSQL lifecycle reuses the same deterministic Patroni PV inventory and host paths after cluster down and cluster up"
-  boundVolumesAfter <- postgresBoundVolumeNames reboundState
-  assert (boundVolumesAfter == Map.keysSet inventoryAfter) "operator-managed PostgreSQL PVCs rebind onto the deterministic Patroni PV inventory after cluster down and cluster up"
+  validateUnboundPostgresClaim reboundState
 
-postgresPvcBindings :: ClusterState -> IO (Map.Map String String)
-postgresPvcBindings state = do
+-- | The probe requests a nonexistent manual PV under a test-only selector.
+-- A requested PV name on a pending claim cannot establish a bound volume.
+validateUnboundPostgresClaim :: ClusterState -> IO ()
+validateUnboundPostgresClaim state = do
+  now <- getPOSIXTime
+  let token = show (round (now * 1000000) :: Integer)
+      probeName = "infernix-postgres-rebind-probe-" <> token
+      probeLabel = "infernix.io/rebinding-probe"
+      selector = Text.unpack probeLabel <> "=" <> token
+      manifest =
+        Aeson.object
+          [ "apiVersion" .= ("v1" :: String),
+            "kind" .= ("PersistentVolumeClaim" :: String),
+            "metadata" .= Aeson.object ["name" .= probeName, "labels" .= Map.singleton probeLabel token],
+            "spec"
+              .= Aeson.object
+                [ "accessModes" .= (["ReadWriteOnce"] :: [String]),
+                  "storageClassName" .= ("infernix-manual" :: String),
+                  "volumeName" .= probeName,
+                  "resources" .= Aeson.object ["requests" .= Aeson.object ["storage" .= ("1Mi" :: String)]]
+                ]
+          ]
+      probeCheck = Validation.IntegrationCheck IntegrationPlatform
+  reportStep "postgres lifecycle rebinding rejects a pending claim"
+  finallyPreservingPrimary
+    ( do
+        void (kubectlOutputWithInput state ["-n", "platform", "create", "-f", "-"] (LazyByteStringChar8.unpack (Aeson.encode manifest)))
+        runKubectl state ["-n", "platform", "wait", "--for=jsonpath={.status.phase}=Pending", "pvc/" <> probeName, "--timeout=60s"]
+        probe <- Validation.runOwnedChecks [probeCheck] [(probeCheck, [], void (postgresBoundVolumeNames state selector))]
+        case probe of
+          [CheckExecution {executionOutcome = ExecutedFailure reason}] ->
+            assert
+              (("PostgreSQL claim " <> probeName <> " has no bound volume (phase Pending)") `isInfixOf` reason)
+              "the rebinding check rejects the live pending claim with its name and phase"
+          _ -> fail "the PostgreSQL platform check accepted a live pending claim"
+    )
+    (runKubectl state ["-n", "platform", "delete", "pvc", probeName, "--ignore-not-found=true", "--wait=true", "--timeout=60s"])
+
+postgresBoundVolumeNames :: ClusterState -> String -> IO (Set.Set String)
+postgresBoundVolumeNames state selector = do
   bindingLines <-
     lines
       <$> kubectlOutputForState
@@ -4369,21 +5390,17 @@ postgresPvcBindings state = do
           "get",
           "pvc",
           "-l",
-          "postgres-operator.crunchydata.com/cluster=keycloak-postgresql",
+          selector,
           "-o",
-          "jsonpath={range .items[*]}{.metadata.name}{\"\\t\"}{.spec.volumeName}{\"\\n\"}{end}"
+          "jsonpath={range .items[*]}{.metadata.name}{\"\\t\"}{.spec.volumeName}{\"\\t\"}{.status.phase}{\"\\n\"}{end}"
         ]
-  pure
-    ( Map.fromList
-        [ binding
-        | lineValue <- bindingLines,
-          Just binding <- [parsePvcBinding lineValue]
-        ]
-    )
-
-postgresBoundVolumeNames :: ClusterState -> IO (Set.Set String)
-postgresBoundVolumeNames state =
-  Set.fromList . Map.elems <$> postgresPvcBindings state
+  Set.fromList <$> traverse requireBoundVolume bindingLines
+  where
+    requireBoundVolume lineValue =
+      case splitTabs lineValue of
+        [name, volume, "Bound"] | not (null name) && not (null volume) -> pure volume
+        [name, _, phase] | not (null name) -> fail ("PostgreSQL claim " <> name <> " has no bound volume (phase " <> phase <> ")")
+        _ -> fail ("invalid PostgreSQL claim binding observation: " <> lineValue)
 
 postgresPersistentVolumeInventory :: ClusterState -> IO (Map.Map String String)
 postgresPersistentVolumeInventory state = do
@@ -4404,13 +5421,6 @@ postgresPersistentVolumeInventory state = do
         ]
     )
 
-parsePvcBinding :: String -> Maybe (String, String)
-parsePvcBinding lineValue =
-  case splitTabs lineValue of
-    [pvcName, pvName]
-      | not (null pvcName) && not (null pvName) -> Just (pvcName, pvName)
-    _ -> Nothing
-
 parsePersistentVolumeInventory :: String -> Maybe (String, String)
 parsePersistentVolumeInventory lineValue =
   case splitTabs lineValue of
@@ -4423,12 +5433,15 @@ patroniPostgresPersistentVolumePrefix :: String
 patroniPostgresPersistentVolumePrefix = "platform-infernix-keycloak-postgresql-"
 
 kubectlOutputForState :: ClusterState -> [String] -> IO String
-kubectlOutputForState state args = do
+kubectlOutputForState state args = kubectlOutputWithInput state args ""
+
+kubectlOutputWithInput :: ClusterState -> [String] -> String -> IO String
+kubectlOutputWithInput state args input = do
   (exitCode, stdoutOutput, stderrOutput) <-
     readProcessWithExitCode
       "kubectl"
       (["--kubeconfig", kubeconfigPath state] <> args)
-      ""
+      input
   assert (exitCode == ExitSuccess) ("kubectl command succeeded: " <> stderrOutput)
   pure stdoutOutput
 

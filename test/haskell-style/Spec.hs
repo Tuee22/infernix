@@ -10,7 +10,7 @@ import Data.Maybe (isJust)
 import Data.Text.IO.Utf8 qualified as Text.Utf8
 import GHC.RTS.Flags qualified as RTSFlags
 import Infernix.BuildMemory
-  ( ToolchainTestSuite (UnitSuite),
+  ( ToolchainTestSuite (FoundationUnitSuite, UnitSuite),
     allToolchainTestSuites,
     toolchainTestSuiteName,
   )
@@ -518,15 +518,13 @@ assertComponentRtsClosure = do
     cabalSource
     "executable infernix"
     "-rtsopts=ignoreAll -with-rtsopts=-xr8192M"
-  assertComponentOption
-    cabalSource
-    "test-suite infernix-unit"
-    "-rtsopts -with-rtsopts=-M1024M"
-  when
-    ( "-rtsopts=ignoreAll"
-        `isInfixOf` componentBody cabalSource "test-suite infernix-unit"
-    )
-    (fail "haskell-style-check: the unit component must retain its intentional -rtsopts surface")
+  let rtsFixtureSuites = [UnitSuite, FoundationUnitSuite]
+  forM_ rtsFixtureSuites $ \suite -> do
+    let componentName = "test-suite " <> toolchainTestSuiteName suite
+    assertComponentOption cabalSource componentName "-rtsopts -with-rtsopts=-M1024M"
+    when
+      ("-rtsopts=ignoreAll" `isInfixOf` componentBody cabalSource componentName)
+      (fail (componentName <> " must retain its bounded child-fixture RTS surface"))
   mapM_
     ( \suite ->
         assertComponentOption
@@ -534,7 +532,7 @@ assertComponentRtsClosure = do
           ("test-suite " <> toolchainTestSuiteName suite)
           "-rtsopts=ignoreAll -with-rtsopts=-M1024M"
     )
-    (filter (/= UnitSuite) allToolchainTestSuites)
+    (filter (`notElem` rtsFixtureSuites) allToolchainTestSuites)
   assertComponentOption
     cabalFormatSource
     "test-suite infernix-cabal-format"

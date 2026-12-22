@@ -85,6 +85,23 @@ pass that reads the in-memory `TokenStore`. The inline `.app-shell` markup itsel
 preserved so the existing imperative `captureRefs` bootstrap path against hardcoded DOM IDs
 keeps working; the gate is purely a CSS visibility toggle.
 
+## Generated Result Controls
+
+Chat and Files render the same preview and download controls for generated results. Files reads
+the authenticated user's object inventory directly from the webapp. Opening a preview requests
+the scoped bytes and reports a failed fetch or decode at the control. A redraw of the active
+authenticated view keeps the control for the same artifact, including a preview that is still
+loading. A download saves the complete returned bytes. The browser releases object URLs when
+their media elements leave the view and after handing a download to the browser.
+
+The base routed check uses the real engine to produce an object in the authenticated user's
+scope. It redraws Files while the audio preview loads, verifies decoded audio, downloads and
+compares the bytes, and exercises a corrupt preview and a missing download target. It uses the
+Files surface independently of conversation creation and replay.
+
+Granted previews keep their matching mount when Artifacts or Files redraws an active authenticated
+view. The retained grant is bound to the issuing session and expires at the reported deadline.
+
 ## Authentication Entry Points
 
 The landing card surfaces two OIDC Application Initiated Action (AIA) entry points against
@@ -160,7 +177,7 @@ demo Pulsar topics (`demo.user.<userId>.contexts`, `demo.user.<userId>.drafts`, 
   and emits `web/dist/app.js`
 - handwritten PureScript modules import generated modules from `web/src/Generated/` for shared
   types; they do not declare their own request or response types
-- frontend tests use `purescript-spec` under `web/test/*.purs` and run via `spago test`
+- frontend tests use `purescript-spec` in workspace packages under `web/test-packages/` and run via `spago test --package`
 - `infernix test unit` invokes `spago test` alongside the Haskell unit suites
 
 ## Shared Contracts

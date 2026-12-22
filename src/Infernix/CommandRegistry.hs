@@ -64,6 +64,7 @@ data Command
   | InternalValidateDarwinInstalledPythonSourceIsolationCommand
   | InternalPulsarRoundTripCommand FilePath String String
   | InternalPlaywrightPrepareEngineCommand String
+  | InternalPlaywrightGenerateArtifactCommand String String
   deriving (Eq, Show)
 
 data CommandFamily = CommandFamily
@@ -481,6 +482,14 @@ internalCommandFamily =
               commandParse = \case
                 ["internal", "playwright", "prepare-engine", modelIdValue] ->
                   Just (InternalPlaywrightPrepareEngineCommand modelIdValue)
+                _ -> Nothing
+            },
+          CommandSpec
+            { commandUsageSuffix = "internal playwright generate-artifact USER_ID CONTEXT_ID",
+              commandDescription = "generates a scoped separation artifact for the base browser checks under harness ownership",
+              commandParse = \case
+                ["internal", "playwright", "generate-artifact", user, context] ->
+                  Just (InternalPlaywrightGenerateArtifactCommand user context)
                 _ -> Nothing
             }
         ]

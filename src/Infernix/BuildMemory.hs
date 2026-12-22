@@ -92,6 +92,10 @@ module Infernix.BuildMemory
     -- * Toolchain spawn boundary
     ToolchainInvocation (..),
     ToolchainTestSuite (..),
+    UnitGroup (..),
+    CompileFixtureScope (..),
+    unitGroupId,
+    parseUnitGroup,
     NvidiaValidationTest (..),
     nvidiaValidationTestOption,
     allToolchainTestSuites,
@@ -164,9 +168,11 @@ where
 import Control.Concurrent.MVar (MVar, newMVar, withMVar)
 import Control.Exception (IOException, bracket, try)
 import Control.Monad (filterM, unless, void)
+import Data.Aeson (FromJSON (parseJSON), ToJSON (toJSON), withText)
 import Data.Char (isDigit)
 import Data.List qualified as List
 import Data.Maybe (isNothing)
+import Data.Text qualified as Text
 import Data.Word (Word64)
 import Infernix.HostClaimants
   ( censusForeignToolchainClaimants,
@@ -786,8 +792,11 @@ exactlyOne values =
 data ToolchainInvocation
   = -- | @cabal build all --enable-tests@ — the largest memory consumer in the gate set.
     ToolchainBuildAll
+  | ToolchainBuildControlPlane
   | -- | @cabal test \<suite\>@ for one of the root package's declared suites.
     ToolchainTest ToolchainTestSuite
+  | ToolchainTestUnitGroup UnitGroup
+  | ToolchainTestCompileFixtureScope CompileFixtureScope
   | -- | The exact Cabal-format check in its solver-isolated package.
     ToolchainCabalFormat
   | -- | One fixed Darwin-only Apple materializer cohort mode.
@@ -795,6 +804,16 @@ data ToolchainInvocation
   | ToolchainNvidiaValidationTest NvidiaValidationTest
   | ToolchainIntegration FilePath
   deriving (Eq, Show)
+
+data CompileFixtureScope = FoundationCompileFixtures | ClusterTeardownCompileFixtures | RuntimeCompileFixtures
+  deriving (Eq, Show)
+
+compileFixtureScopeOption :: CompileFixtureScope -> String
+compileFixtureScopeOption scope =
+  case scope of
+    FoundationCompileFixtures -> "--foundation-fixtures"
+    ClusterTeardownCompileFixtures -> "--cluster-teardown-fixtures"
+    RuntimeCompileFixtures -> "--runtime-fixtures"
 
 data NvidiaValidationTest
   = NvidiaWatchdog
@@ -811,11 +830,54 @@ nvidiaValidationTestOption test =
     NvidiaCompetingTenant -> "--nvidia-competing-tenant"
     NvidiaHostCeiling -> "--nvidia-host-ceiling"
 
+-- | Individually callable groups within the root Haskell unit test target.
+data UnitGroup
+  = UnitFoundation
+  | UnitStorage
+  | UnitRegistry
+  | UnitRuntime
+  | UnitWeb
+  | UnitValidation
+  | UnitConversation
+  | UnitConfiguration
+  | UnitAccess
+  | UnitSubprocess
+  | UnitSharedAssertions
+  deriving (Bounded, Enum, Eq, Ord, Show)
+
+unitGroupId :: UnitGroup -> String
+unitGroupId group =
+  case group of
+    UnitFoundation -> "foundation"
+    UnitStorage -> "recorded-storage"
+    UnitRegistry -> "registry"
+    UnitRuntime -> "runtime"
+    UnitWeb -> "web"
+    UnitValidation -> "validation"
+    UnitConversation -> "conversation"
+    UnitConfiguration -> "configuration"
+    UnitAccess -> "access"
+    UnitSubprocess -> "bounded-subprocess"
+    UnitSharedAssertions -> "shared-assertions"
+
+parseUnitGroup :: String -> Maybe UnitGroup
+parseUnitGroup = flip lookup [(unitGroupId group, group) | group <- [minBound .. maxBound]]
+
+instance ToJSON UnitGroup where
+  toJSON = toJSON . unitGroupId
+
+instance FromJSON UnitGroup where
+  parseJSON = withText "Haskell unit group" $ \name ->
+    maybe (fail "unknown Haskell unit group") pure (parseUnitGroup (Text.unpack name))
+
 -- | The root package's declared Cabal test suites a toolchain invocation may name.
 data ToolchainTestSuite
   = HaskellStyleSuite
   | UnitSuite
   | CompileFailSuite
+  | ValidationScheduleSuite
+  | SubprocessUnitSuite
+  | FoundationUnitSuite
   | ArtifactTransactionSuite
   | AppleMaterializerSuite
   | CappedEngineObserverSuite
@@ -860,7 +922,12 @@ toolchainInvocationArguments authority invocation =
     invocationArguments =
       case invocation of
         ToolchainBuildAll -> ["build", "all", "--enable-tests"]
+        ToolchainBuildControlPlane -> ["build", "lib:infernix", "exe:infernix", "--enable-tests"]
         ToolchainTest suite -> ["test", toolchainTestSuiteName suite, "--enable-tests"]
+        ToolchainTestUnitGroup group ->
+          ["test", toolchainTestSuiteName (unitGroupSuite group), "--enable-tests", "--test-option=--unit-group", "--test-option=" <> unitGroupId group]
+        ToolchainTestCompileFixtureScope scope ->
+          ["test", toolchainTestSuiteName CompileFailSuite, "--enable-tests", "--test-option=" <> compileFixtureScopeOption scope]
         ToolchainNvidiaValidationTest test ->
           ["test", toolchainTestSuiteName UnitSuite, "--enable-tests", "--test-show-details=direct", "--test-options=" <> nvidiaValidationTestOption test]
         ToolchainIntegration report ->
@@ -932,8 +999,13 @@ toolchainInvocationLabel ::
 toolchainInvocationLabel authority invocation =
   case invocation of
     ToolchainBuildAll -> "cabal build all --enable-tests"
+    ToolchainBuildControlPlane -> "cabal build lib:infernix exe:infernix --enable-tests"
     ToolchainTest suite ->
       "cabal test " <> toolchainTestSuiteName suite <> " --enable-tests"
+    ToolchainTestUnitGroup group ->
+      "cabal test " <> toolchainTestSuiteName (unitGroupSuite group) <> " --enable-tests --test-option=--unit-group --test-option=" <> unitGroupId group
+    ToolchainTestCompileFixtureScope scope ->
+      "cabal test " <> toolchainTestSuiteName CompileFailSuite <> " --enable-tests --test-option=" <> compileFixtureScopeOption scope
     ToolchainNvidiaValidationTest test ->
       "cabal test " <> toolchainTestSuiteName UnitSuite <> " --enable-tests --test-options=" <> nvidiaValidationTestOption test
     ToolchainIntegration _ -> "cabal test " <> toolchainTestSuiteName IntegrationSuite <> " --enable-tests"
@@ -958,12 +1030,20 @@ darwinAppleMaterializerTestOption darwinTest =
     DarwinInstalledPythonSourceIsolation ->
       "--darwin-installed-python-source-isolation"
 
+unitGroupSuite :: UnitGroup -> ToolchainTestSuite
+unitGroupSuite UnitFoundation = FoundationUnitSuite
+unitGroupSuite UnitSharedAssertions = FoundationUnitSuite
+unitGroupSuite _ = UnitSuite
+
 toolchainTestSuiteName :: ToolchainTestSuite -> String
 toolchainTestSuiteName suite =
   case suite of
     HaskellStyleSuite -> "infernix-haskell-style"
     UnitSuite -> "infernix-unit"
     CompileFailSuite -> "infernix-compile-fail"
+    ValidationScheduleSuite -> "infernix-validation-schedule"
+    SubprocessUnitSuite -> "infernix-subprocess-unit"
+    FoundationUnitSuite -> "infernix-foundation-unit"
     ArtifactTransactionSuite -> "infernix-artifact-transaction"
     AppleMaterializerSuite -> "infernix-apple-materializer"
     CappedEngineObserverSuite -> "infernix-capped-engine-observer"

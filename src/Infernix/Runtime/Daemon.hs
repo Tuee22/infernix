@@ -136,19 +136,16 @@ runProductionDaemon paths runtimeMode maybeClusterConfig maybeDemoConfigPath dae
   daemonExecutionPlan <-
     case compiledDaemonRole compiledDaemon of
       Engine -> do
-        refinementResult <- refineCompiledRuntimePlan paths compiledPlan
+        memberIdValue <-
+          case compiledDaemonMemberId compiledDaemon of
+            Nothing -> ioError (userError "compiled engine daemon has no member identity")
+            Just memberId -> pure memberId
+        refinementResult <- refineCompiledRuntimePlan paths compiledPlan memberIdValue
         case refinementResult of
           Left errors ->
             ioError
               (userError ("generated substrate runtime plan could not be refined against live enforcement: " <> show errors))
-          Right executionPlan -> do
-            memberIdValue <-
-              case compiledDaemonMemberId compiledDaemon of
-                Nothing ->
-                  ioError
-                    (userError "compiled engine daemon has no member identity")
-                Just memberId -> pure memberId
-            pure (ExecutingDaemonPlan memberIdValue executionPlan)
+          Right executionPlan -> pure (ExecutingDaemonPlan memberIdValue executionPlan)
       Coordinator -> pure (RoutingDaemonPlan (RoutingExecutionPlan compiledPlan))
       Webapp ->
         ioError

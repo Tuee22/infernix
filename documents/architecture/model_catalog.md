@@ -208,6 +208,12 @@ catalog does not overstate GPU acceleration:
 
 Derive a reviewed per-lane inventory from the README matrix, reference models and explicit residuals before consulting deployed configuration. Require unique row and model identifiers, input and result family, required device, allowed refusal fixtures and mandatory success IDs. Compare the deployed API and browser picker independently against this inventory.
 
+The browser fixture derives model choices from the source lane bindings and carries the expected
+request fields and result families. The routed checks compare each public catalog response and
+the model picker to the fixture. The per-model browser requests use its input requirements and
+check the controls for its expected result family. A controlled omission from both catalog
+responses and the picker fails each comparison.
+
 ## Cross-References
 
 - [bounded_inference_memory.md](bounded_inference_memory.md)

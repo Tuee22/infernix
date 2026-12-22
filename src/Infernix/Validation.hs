@@ -12,6 +12,24 @@ module Infernix.Validation
     OwnerPhase (..),
     CheckExecution (..),
     IntegrationGroup (..),
+    BrowserGroup (..),
+    browserGroups,
+    unitGroups,
+    browserCaseIds,
+    validateBrowserReport,
+    validateBrowserAdminFaultReport,
+    CatalogCheck (..),
+    CatalogRow (..),
+    CatalogRowStatus (..),
+    CatalogReport (..),
+    CatalogEvidence (..),
+    catalogFixtureVersion,
+    catalogMandatoryModelIds,
+    catalogRowsForLane,
+    catalogRowForModel,
+    browserCatalogReportPath,
+    browserConversationReportPath,
+    validateCatalogEvidence,
     EngineCostSample (..),
     EngineCalibration (..),
     deriveEngineCalibration,
@@ -19,8 +37,10 @@ module Infernix.Validation
     verifyEngineCalibration,
     checkOwner,
     parseOwnerPhase,
+    runOwnedChecks,
     runIntegrationGroups,
     withIntegrationValidation,
+    withBrowserAccessIsolation,
     verifyPhaseReceipt,
     VerificationContext (..),
     SuiteContext (..),
@@ -41,11 +61,11 @@ module Infernix.Validation
   )
 where
 
-import Control.Exception (IOException, SomeAsyncException, SomeException, bracket, displayException, evaluate, fromException, mask, throwIO, try, tryJust)
-import Control.Monad (unless, void, when)
+import Control.Exception (IOException, SomeException, bracket, displayException, evaluate, mask, throwIO, try)
+import Control.Monad (forM_, unless, void, when)
 import Crypto.Hash.SHA256 qualified as SHA256
-import Data.Aeson (FromJSON (parseJSON), ToJSON, Value, eitherDecode, encode, object, withObject, (.:), (.=))
-import Data.Aeson.Types (parseEither)
+import Data.Aeson (FromJSON (parseJSON), ToJSON, Value, eitherDecode, encode, object, withObject, (.!=), (.:), (.:?), (.=))
+import Data.Aeson.Types (Parser, parseEither)
 import Data.ByteString.Base16 qualified as Base16
 import Data.ByteString.Char8 qualified as Bytes
 import Data.ByteString.Lazy qualified as Lazy
@@ -53,30 +73,32 @@ import Data.Char (isHexDigit)
 import Data.Either (fromRight)
 import Data.Foldable (traverse_)
 import Data.IORef (modifyIORef', newIORef, readIORef, writeIORef)
-import Data.List (isPrefixOf, partition, sort, sortOn)
+import Data.List (isInfixOf, isPrefixOf, partition, sort, sortOn)
 import Data.Map.Strict qualified as Map
 import Data.Maybe (isJust)
 import Data.Ratio ((%))
 import Data.Text qualified as Text
 import Data.Word (Word64)
-import GHC.Clock (getMonotonicTimeNSec)
 import GHC.Generics (Generic)
 import GHC.IO.Handle (hDuplicate, hDuplicateTo)
+import Infernix.BuildMemory (UnitGroup (..))
 import Infernix.Cluster.Command qualified as Command
 import Infernix.Cluster.ImageFingerprint (retainSourceSnapshot, sourceSnapshot)
 import Infernix.Cluster.Invoke qualified as Invoke
 import Infernix.Config (ControlPlaneContext (..), Paths (..), controlPlaneContext, discoverPaths, runtimeConfigPath, targetRuntimeModeForExecutionContext, testConfigPath)
 import Infernix.DemoConfig.Internal (decodeDemoConfigFile)
-import Infernix.Error (finallyPreservingPrimary)
-import Infernix.Types (DemoConfig (configRuntimeMode), RuntimeMode (..), runtimeModeId)
-import System.Directory (copyFile, createDirectoryIfMissing, doesDirectoryExist, doesFileExist, doesPathExist)
+import Infernix.Error (finallyPreservingPrimary, onExceptionPreservingPrimary)
+import Infernix.Models (allMatrixRowIds, catalogForMode, resultFamilyForDescriptor)
+import Infernix.Types (DemoConfig (configRuntimeMode), ModelDescriptor (matrixRowId, modelId), RuntimeMode (..), parseRuntimeMode, resultFamilyId, runtimeModeId)
+import Infernix.Validation.Schedule (CheckOutcome (..), measureCheck, prerequisiteRefusal, runScheduledChecks, tryExecution)
+import System.Directory (copyFile, createDirectoryIfMissing, doesDirectoryExist, doesFileExist, doesPathExist, removeFile)
 import System.Environment (getExecutablePath)
 import System.FilePath (isAbsolute, normalise, splitDirectories, takeDirectory, takeFileName, (</>))
 import System.IO (IOMode (WriteMode), hClose, hFlush, stderr, stdout, withFile)
 import System.Info (arch, os)
 import System.Posix.Temp (mkdtemp)
 
-data ValidationScope = LintScope | UnitScope | AllScope | GpuUnitScope | GpuAllScope | NvidiaScope | FocusedScope RequiredCheck
+data ValidationScope = LintScope | UnitScope | AllScope | GpuUnitScope | GpuAllScope | NvidiaScope | BrowserAdminControlScope | FocusedScope RequiredCheck
   deriving (Eq, Show, Generic)
 
 instance ToJSON ValidationScope
@@ -97,7 +119,8 @@ parseValidationScope name =
       ("proto", FocusedScope ProtoLint),
       ("plan", FocusedScope PlanLint),
       ("integration", FocusedScope Integration),
-      ("browser", FocusedScope Browser)
+      ("browser", FocusedScope Browser),
+      ("browser-admin-control", BrowserAdminControlScope)
     ]
 
 data RequiredCheck
@@ -109,17 +132,40 @@ data RequiredCheck
   | DocsLint
   | PlanLint
   | PythonQuality
+  | BuildControlPlane
   | BuildAll
   | CompileFail
+  | CompileFailClusterTeardown
+  | CompileFailRuntime
+  | ValidationSchedule
   | ArtifactTransaction
   | AppleMaterializer
   | CappedEngineObserver
   | ExecutionPlanInternal
   | HaskellUnit
+  | HaskellUnitCheck UnitGroup
+  | PythonUnitSetup
+  | PythonRuntimeUnit
+  | PythonCacheUnit
+  | WebUnitSetup
+  | WebUnitBuild
   | WebUnit
+  | WebUnitConversationContracts
+  | WebUnitChat
+  | WebUnitArtifacts
+  | WebUnitAccess
+  | RoutedHarness
   | Integration
   | IntegrationCheck IntegrationGroup
+  | IntegrationCatalogRows
   | Browser
+  | BrowserCluster
+  | BrowserFixture
+  | BrowserCheck BrowserGroup
+  | BrowserCatalogRows
+  | BrowserConversationRows
+  | BrowserAccessIsolation
+  | BrowserTeardown
   | NvidiaValidation
   | NvidiaWatchdogCheck
   | NvidiaCeilingBreachCheck
@@ -143,19 +189,225 @@ parseOwnerPhase = flip lookup [(show (fromEnum phase), phase) | phase <- [minBou
 
 data IntegrationGroup
   = IntegrationControlPlane
+  | IntegrationCluster
   | IntegrationStorage
+  | IntegrationRegistry
+  | IntegrationGateway
   | IntegrationPlatform
+  | IntegrationDemoDisabled
+  | IntegrationDemoFixture
   | IntegrationEngineCalibration
   | IntegrationRuntime
   | IntegrationWeb
   | IntegrationConversation
   | IntegrationConfiguration
   | IntegrationAccess
+  | IntegrationTeardown
   deriving (Bounded, Enum, Eq, Ord, Show, Generic)
 
 instance ToJSON IntegrationGroup
 
 instance FromJSON IntegrationGroup
+
+data BrowserGroup = BrowserBase | BrowserMatrix | BrowserConversation | BrowserAccess
+  deriving (Bounded, Enum, Eq, Ord, Show, Generic)
+
+instance ToJSON BrowserGroup
+
+instance FromJSON BrowserGroup
+
+data CatalogCheck = IntegrationCatalog | BrowserCatalog | BrowserConversationCatalog
+  deriving (Eq, Show, Generic)
+
+instance ToJSON CatalogCheck
+
+instance FromJSON CatalogCheck
+
+data CatalogRowStatus = RowCompleted | RowRefused | RowBreached | RowUnsupported | RowFailed | RowUnexecuted
+  deriving (Eq, Show, Generic)
+
+instance ToJSON CatalogRowStatus
+
+instance FromJSON CatalogRowStatus
+
+data CatalogRow = CatalogRow
+  { catalogMatrixRow :: Text.Text,
+    catalogModel :: Maybe Text.Text,
+    catalogOracle :: Maybe Text.Text,
+    catalogOutcome :: CatalogRowStatus
+  }
+  deriving (Eq, Show, Generic)
+
+instance ToJSON CatalogRow
+
+instance FromJSON CatalogRow
+
+data CatalogReport = CatalogReport
+  { catalogReportLane :: RuntimeMode,
+    catalogReportFixture :: Text.Text,
+    catalogReportRows :: [CatalogRow]
+  }
+  deriving (Eq, Show, Generic)
+
+instance ToJSON CatalogReport
+
+instance FromJSON CatalogReport
+
+data CatalogEvidence = CatalogEvidence
+  { catalogEvidenceSource :: String,
+    catalogEvidenceCheck :: CatalogCheck,
+    catalogEvidenceReport :: CatalogReport
+  }
+  deriving (Eq, Show, Generic)
+
+instance ToJSON CatalogEvidence
+
+instance FromJSON CatalogEvidence
+
+catalogFixtureVersion :: CatalogCheck -> Text.Text
+catalogFixtureVersion IntegrationCatalog = "realness-v5"
+catalogFixtureVersion BrowserCatalog = "browser-results-v2"
+catalogFixtureVersion BrowserConversationCatalog = "conversation-results-v2"
+
+catalogMandatoryModelIds :: [Text.Text]
+catalogMandatoryModelIds = ["llm-smollm2-safetensors", "llm-tinyllama-gguf", "speech-whisper-small", "audio-demucs-htdemucs"]
+
+catalogRowForModel :: CatalogCheck -> CatalogRowStatus -> ModelDescriptor -> CatalogRow
+catalogRowForModel check outcome model =
+  let family = resultFamilyId (resultFamilyForDescriptor model)
+      oracle = catalogFixtureVersion check <> "/" <> family
+   in CatalogRow (matrixRowId model) (Just (modelId model)) (Just oracle) outcome
+
+catalogRowsForLane :: CatalogCheck -> RuntimeMode -> [CatalogRow]
+catalogRowsForLane check runtimeMode = runnable <> unsupported
+  where
+    runnable = map (catalogRowForModel check RowUnexecuted) (catalogForMode runtimeMode)
+    bound = map catalogMatrixRow runnable
+    unsupported = [CatalogRow row Nothing Nothing RowUnsupported | row <- allMatrixRowIds, row `notElem` bound]
+
+browserCatalogReportPath :: Paths -> FilePath
+browserCatalogReportPath paths = runtimeRoot paths </> "browser-catalog-rows.json"
+
+browserConversationReportPath :: Paths -> FilePath
+browserConversationReportPath paths = runtimeRoot paths </> "browser-conversation-rows.json"
+
+validateCatalogEvidence :: String -> RuntimeMode -> CatalogCheck -> CatalogEvidence -> Either String ()
+validateCatalogEvidence source lane check evidence = do
+  let report = catalogEvidenceReport evidence
+      rows = catalogReportRows report
+      inventory = catalogRowsForLane check lane
+      identity row = (catalogMatrixRow row, catalogModel row, catalogOracle row)
+  unless (catalogEvidenceSource evidence == source && catalogEvidenceCheck evidence == check && catalogReportLane report == lane && catalogReportFixture report == catalogFixtureVersion check) $
+    Left "catalog evidence differs from the required source, lane, check or fixture version"
+  unless (sort (map identity rows) == sort (map identity inventory)) $
+    Left "catalog evidence contains missing, duplicated or different rows or oracle IDs"
+  unless (all (\model -> Just model `elem` map catalogModel inventory) catalogMandatoryModelIds) $
+    Left "the reviewed lane is missing a mandatory model"
+  unless (any ((== RowCompleted) . catalogOutcome) rows) $
+    Left "catalog evidence has no successful inference"
+  traverse_ requireOutcome rows
+  where
+    requireOutcome row =
+      case (catalogModel row, catalogOutcome row) of
+        (Nothing, RowUnsupported) -> pure ()
+        (Just _, RowCompleted) -> pure ()
+        (Just model, RowRefused) | model `notElem` catalogMandatoryModelIds -> pure ()
+        _ -> Left ("catalog row " <> Text.unpack (catalogMatrixRow row) <> " has an unexpected outcome: " <> show (catalogOutcome row))
+
+browserGroups :: [BrowserGroup]
+browserGroups = [minBound .. maxBound]
+
+-- | These tags are the required-case manifest. Playwright discovery alone
+-- cannot distinguish a complete group from a group with a missing test.
+browserCaseIds :: BrowserGroup -> [String]
+browserCaseIds group =
+  case group of
+    BrowserBase -> ["published-platform", "published-routes", "generated-result-controls", "catalog-lane-inventory", "catalog-inventory-missing-row"]
+    BrowserMatrix -> ["catalog-inference"]
+    BrowserConversation ->
+      [ "signed-out-landing",
+        "self-registration",
+        "auth-lifecycle",
+        "websocket-frames",
+        "object-proxy",
+        "account-deletion",
+        "returning-user",
+        "wrong-password",
+        "deleted-credentials",
+        "artifact-conversation",
+        "submit-replaced-draft",
+        "preserve-edited-draft",
+        "preserve-upload-selection"
+      ]
+    BrowserAccess -> ["admin-overview", "admin-cache", "non-admin-denial", "switch-to-admin", "personal-dashboard", "generated-object-denial", "full-route-inventory"]
+
+validateBrowserReport :: BrowserGroup -> Value -> Either String ()
+validateBrowserReport group report = do
+  outcomes <- parseEither parsePlaywrightOutcomes report
+  let expected = [("infernix-" <> caseId, True) | caseId <- browserCaseIds group]
+  unless (sort outcomes == sort expected) $
+    Left ("missing, duplicate or unsuccessful Playwright cases in " <> show group <> ": " <> show outcomes)
+
+parsePlaywrightOutcomes :: Value -> Parser [(String, Bool)]
+parsePlaywrightOutcomes = withObject "Playwright report" $ \report -> do
+  suites <- report .: "suites" :: Parser [Value]
+  concat <$> traverse parseSuite suites
+  where
+    parseSuite = withObject "Playwright suite" $ \suite -> do
+      specs <- suite .:? "specs" .!= []
+      nested <- suite .:? "suites" .!= []
+      localOutcomes <- concat <$> traverse parseSpec specs
+      nestedOutcomes <- concat <$> traverse parseSuite nested
+      pure (localOutcomes <> nestedOutcomes)
+    parseSpec = withObject "Playwright spec" $ \spec -> do
+      tag <- parseOwnedTag =<< spec .: "tags"
+      tests <- spec .: "tests"
+      traverse (parseTest tag) tests
+    parseOwnedTag tags =
+      case filter ("infernix-" `isPrefixOf`) tags of
+        [ownedTag] -> pure ownedTag
+        _ -> fail "Playwright case must have exactly one owned check ID"
+    parseTest tag = withObject "Playwright test" $ \test -> do
+      outcome <- test .: "status"
+      expected <- test .: "expectedStatus"
+      results <- test .: "results"
+      statuses <- traverse (withObject "Playwright attempt" (.: "status")) results
+      pure (tag, (expected :: String) == "passed" && (outcome :: String) == "expected" && statuses == ["passed" :: String])
+
+validateBrowserAdminFaultReport :: Value -> Either String ()
+validateBrowserAdminFaultReport = parseEither (withObject "Playwright admin control report" parseReport)
+  where
+    parseReport report = do
+      suites <- report .: "suites" :: Parser [Value]
+      specs <- concat <$> traverse (withObject "Playwright admin control suite" (.: "specs")) suites
+      case specs of
+        [spec] -> withObject "Playwright admin control spec" parseSpec spec
+        _ -> fail "the admin fault control must report exactly one spec"
+    parseSpec spec = do
+      tags <- spec .: "tags"
+      tests <- spec .: "tests"
+      unless (tags == ["infernix-admin-fault" :: String]) (fail "the admin fault control has an unexpected tag")
+      case tests of
+        [test] -> withObject "Playwright admin control test" parseTest test
+        _ -> fail "the admin fault control must report exactly one test"
+    parseTest test = do
+      outcome <- test .: "status"
+      expected <- test .: "expectedStatus"
+      attempts <- test .: "results"
+      unless (expected == ("passed" :: String) && outcome == ("unexpected" :: String)) (fail "the admin control did not produce an ordinary test failure")
+      case attempts of
+        [attempt] -> withObject "Playwright admin control attempt" parseAttempt attempt
+        _ -> fail "the admin fault control must report exactly one attempt"
+    parseAttempt attempt = do
+      status <- attempt .: "status"
+      errors <- attempt .: "errors" :: Parser [Value]
+      messages <- traverse (withObject "Playwright admin control error" (.: "message")) errors
+      unless
+        (status == ("failed" :: String) && any ("controlled admin cache rebuild received HTTP 503" `isInfixOf`) messages)
+        (fail "the reported browser failure did not come from the controlled admin operation")
+
+browserChecks :: [RequiredCheck]
+browserChecks = [Browser, BrowserCluster, BrowserFixture] <> map BrowserCheck browserGroups <> [BrowserCatalogRows, BrowserConversationRows, BrowserAccessIsolation, BrowserTeardown]
 
 -- | Ownership follows the sprint that introduced the behavior under assertion.
 checkOwner :: RequiredCheck -> OwnerPhase
@@ -168,28 +420,74 @@ checkOwner check =
     ProtoLint -> Phase1
     DocsLint -> Phase0
     PlanLint -> Phase0
-    PythonQuality -> Phase1
-    BuildAll -> Phase1
+    PythonQuality -> Phase4
+    BuildControlPlane -> Phase1
+    BuildAll -> Phase9
     CompileFail -> Phase1
+    CompileFailClusterTeardown -> Phase2
+    CompileFailRuntime -> Phase4
+    ValidationSchedule -> Phase1
     ArtifactTransaction -> Phase1
     AppleMaterializer -> Phase1
     CappedEngineObserver -> Phase4
     ExecutionPlanInternal -> Phase4
     HaskellUnit -> Phase1
+    HaskellUnitCheck group ->
+      case group of
+        UnitFoundation -> Phase1
+        UnitStorage -> Phase2
+        UnitRegistry -> Phase3
+        UnitRuntime -> Phase4
+        UnitWeb -> Phase5
+        UnitValidation -> Phase6
+        UnitConversation -> Phase7
+        UnitConfiguration -> Phase8
+        UnitAccess -> Phase9
+        UnitSubprocess -> Phase1
+        UnitSharedAssertions -> Phase1
+    PythonUnitSetup -> Phase4
+    PythonRuntimeUnit -> Phase4
+    PythonCacheUnit -> Phase8
+    WebUnitSetup -> Phase5
+    WebUnitBuild -> Phase5
     WebUnit -> Phase5
-    Integration -> Phase1
+    WebUnitConversationContracts -> Phase7
+    WebUnitChat -> Phase7
+    WebUnitArtifacts -> Phase7
+    WebUnitAccess -> Phase9
+    RoutedHarness -> Phase2
+    Integration -> Phase2
+    IntegrationCatalogRows -> Phase6
     IntegrationCheck group ->
       case group of
         IntegrationControlPlane -> Phase1
+        IntegrationCluster -> Phase2
         IntegrationStorage -> Phase2
+        IntegrationRegistry -> Phase3
+        IntegrationGateway -> Phase3
         IntegrationPlatform -> Phase3
+        IntegrationDemoDisabled -> Phase3
+        IntegrationDemoFixture -> Phase4
         IntegrationEngineCalibration -> Phase4
         IntegrationRuntime -> Phase4
         IntegrationWeb -> Phase5
         IntegrationConversation -> Phase7
         IntegrationConfiguration -> Phase8
         IntegrationAccess -> Phase9
+        IntegrationTeardown -> Phase2
     Browser -> Phase5
+    BrowserCluster -> Phase5
+    BrowserFixture -> Phase5
+    BrowserCatalogRows -> Phase6
+    BrowserConversationRows -> Phase7
+    BrowserAccessIsolation -> Phase9
+    BrowserCheck group ->
+      case group of
+        BrowserBase -> Phase5
+        BrowserMatrix -> Phase6
+        BrowserConversation -> Phase7
+        BrowserAccess -> Phase9
+    BrowserTeardown -> Phase5
     NvidiaValidation -> Phase6
     NvidiaWatchdogCheck -> Phase6
     NvidiaCeilingBreachCheck -> Phase6
@@ -197,16 +495,18 @@ checkOwner check =
     NvidiaHostCeilingCheck -> Phase6
 
 integrationGroups :: [IntegrationGroup]
-integrationGroups = sortOn integrationGroupOrder [minBound .. maxBound]
+integrationGroups = sortOn integrationGroupOrder (filter (/= IntegrationControlPlane) [minBound .. maxBound])
 
 integrationGroupOrder :: IntegrationGroup -> (OwnerPhase, IntegrationGroup)
 integrationGroupOrder group = (checkOwner (IntegrationCheck group), group)
 
 integrationChecks :: [RequiredCheck]
-integrationChecks = Integration : map IntegrationCheck integrationGroups
+integrationChecks = IntegrationCheck IntegrationControlPlane : Integration : map IntegrationCheck integrationGroups <> [IntegrationCatalogRows]
 
 checkLabel :: RequiredCheck -> String
 checkLabel (IntegrationCheck group) = show group
+checkLabel (BrowserCheck group) = show group
+checkLabel (HaskellUnitCheck group) = show group
 checkLabel check = show check
 
 data CheckExecution = CheckExecution
@@ -221,46 +521,37 @@ instance ToJSON CheckExecution
 
 instance FromJSON CheckExecution
 
--- | Catch assertion failures while preserving process cancellation.
-tryExecution :: IO a -> IO (Either SomeException a)
-tryExecution = tryJust $ \failure ->
-  case fromException failure :: Maybe SomeAsyncException of
-    Just _ -> Nothing
-    Nothing -> Just failure
-
 timeCheckExecution :: RequiredCheck -> IO () -> IO CheckExecution
 timeCheckExecution check action = do
-  started <- getMonotonicTimeNSec
-  outcome <- tryExecution action
-  finished <- getMonotonicTimeNSec
-  let result = either (ExecutedFailure . displayException) (const ExecutedPass) outcome
-  pure (CheckExecution check (checkOwner check) result (finished - started))
+  (outcome, duration) <- measureCheck action
+  pure (CheckExecution check (checkOwner check) outcome duration)
 
-runIntegrationGroups :: [(IntegrationGroup, [IntegrationGroup], IO ())] -> IO [CheckExecution]
-runIntegrationGroups groups = do
-  let ordered = sortOn (integrationGroupOrder . groupName) groups
-  unless (map groupName ordered == integrationGroups) $
-    ioError (userError "integration group inventory is incomplete or duplicated")
-  run [] ordered
+-- | Keep receipt ownership at the closed check inventory, and use the same
+-- schedule executor for the standalone lower-owned fixture.
+runOwnedChecks :: [RequiredCheck] -> [(RequiredCheck, [RequiredCheck], IO ())] -> IO [CheckExecution]
+runOwnedChecks inventory groups = do
+  runs <- runScheduledChecks (sortOn (\check -> (checkOwner check, check)) inventory) groups
+  let entries = [CheckExecution check (checkOwner check) outcome duration | (check, outcome, duration) <- runs]
+  mapM_ print entries
+  pure entries
+
+executeCheck :: [CheckExecution] -> RequiredCheck -> [RequiredCheck] -> IO CheckExecution -> IO CheckExecution
+executeCheck completed check dependencies action =
+  case prerequisiteRefusal outcomes dependencies of
+    Nothing -> action
+    Just refusal -> pure (CheckExecution check (checkOwner check) refusal 0)
   where
-    groupName (group, _, _) = group
-    run completed [] = pure (reverse completed)
-    run completed ((group, prerequisites, action) : remaining) = do
-      dependencies <- mapM (prerequisite completed) prerequisites
-      let check = IntegrationCheck group
-          failed = [executionCheck entry | entry <- dependencies, executionOutcome entry /= ExecutedPass]
-      putStrLn ("integration-group: " <> show group)
-      entry <-
-        if null failed
-          then timeCheckExecution check action
-          else pure (CheckExecution check (checkOwner check) (Skipped ("prerequisite did not pass: " <> show failed)) 0)
-      print entry
-      run (entry : completed) remaining
-    prerequisite completed group =
-      maybe
-        (ioError (userError ("integration prerequisite must precede its dependent: " <> show group)))
-        pure
-        (lookup (IntegrationCheck group) [(executionCheck entry, entry) | entry <- completed])
+    outcomes = [(executionCheck entry, executionOutcome entry) | entry <- completed]
+
+runIntegrationGroups :: [(IntegrationGroup, [IntegrationGroup], IO ())] -> IO () -> IO [CheckExecution]
+runIntegrationGroups groups teardown = do
+  entries <-
+    runOwnedChecks
+      (map IntegrationCheck (filter (/= IntegrationTeardown) integrationGroups))
+      [(IntegrationCheck group, map IntegrationCheck dependencies, action) | (group, dependencies, action) <- groups]
+      `onExceptionPreservingPrimary` teardown
+  cleanup <- timeCheckExecution (IntegrationCheck IntegrationTeardown) teardown
+  pure (sortOn (\entry -> (executionOwner entry, executionCheck entry)) (cleanup : entries))
 
 data EngineCostSample = EngineCostSample
   { sampleContext :: Value,
@@ -379,13 +670,6 @@ duplicateExecutionRegistrations logText =
           let identity = Text.takeWhile (/= ' ') rest
         ]
 
-data CheckOutcome = ExecutedPass | ExecutedFailure String | Skipped String | NotApplicable String
-  deriving (Eq, Show, Generic)
-
-instance ToJSON CheckOutcome
-
-instance FromJSON CheckOutcome
-
 -- | These expectations come from the launcher and initialized inputs, not
 -- from the receipt being checked.
 data VerificationContext = VerificationContext
@@ -403,14 +687,39 @@ data VerificationContext = VerificationContext
 requiredChecks :: ValidationScope -> [RequiredCheck]
 requiredChecks scope =
   case scope of
-    LintScope -> [HaskellStyle, CabalFormat, FilesLint, ChartLint, ProtoLint, DocsLint, PlanLint, PythonQuality, BuildAll]
-    UnitScope -> [CompileFail, ArtifactTransaction, AppleMaterializer, CappedEngineObserver, ExecutionPlanInternal, HaskellUnit, WebUnit]
-    AllScope -> requiredChecks LintScope <> requiredChecks UnitScope <> integrationChecks <> [Browser]
+    LintScope -> [HaskellStyle, CabalFormat, FilesLint, ChartLint, ProtoLint, DocsLint, PlanLint, PythonQuality, BuildControlPlane, BuildAll]
+    UnitScope ->
+      [CompileFail, ValidationSchedule, ArtifactTransaction, AppleMaterializer, CompileFailClusterTeardown, CompileFailRuntime, CappedEngineObserver, ExecutionPlanInternal, PythonUnitSetup, HaskellUnit, PythonRuntimeUnit, PythonCacheUnit]
+        <> map HaskellUnitCheck unitGroups
+        <> [WebUnitSetup, WebUnitBuild, WebUnit, WebUnitConversationContracts, WebUnitChat, WebUnitArtifacts, WebUnitAccess]
+    AllScope -> requiredChecks LintScope <> requiredChecks UnitScope <> (RoutedHarness : integrationChecks) <> browserChecks
     GpuUnitScope -> requiredChecks UnitScope <> [NvidiaValidation]
     GpuAllScope -> requiredChecks AllScope <> [NvidiaValidation]
     NvidiaScope -> [NvidiaWatchdogCheck, NvidiaCeilingBreachCheck, NvidiaCompetingTenantCheck, NvidiaHostCeilingCheck]
+    BrowserAdminControlScope -> map BrowserCheck [BrowserBase, BrowserAccess]
     FocusedScope Integration -> integrationChecks
+    FocusedScope Browser -> browserChecks
     FocusedScope check -> [check]
+
+unitGroups :: [UnitGroup]
+unitGroups = filter (/= UnitSharedAssertions) [minBound .. maxBound]
+
+checkPrerequisites :: RequiredCheck -> [RequiredCheck]
+checkPrerequisites Integration = [IntegrationCheck IntegrationControlPlane]
+checkPrerequisites PythonRuntimeUnit = [PythonUnitSetup]
+checkPrerequisites PythonCacheUnit = [PythonUnitSetup]
+checkPrerequisites WebUnitBuild = [WebUnitSetup]
+checkPrerequisites WebUnit = [WebUnitBuild]
+checkPrerequisites WebUnitConversationContracts = [WebUnitBuild]
+checkPrerequisites WebUnitChat = [WebUnitBuild]
+checkPrerequisites WebUnitArtifacts = [WebUnitBuild]
+checkPrerequisites WebUnitAccess = [WebUnitBuild]
+checkPrerequisites BrowserFixture = [BrowserCluster]
+checkPrerequisites (BrowserCheck _) = [BrowserFixture]
+checkPrerequisites BrowserCatalogRows = [BrowserFixture]
+checkPrerequisites BrowserConversationRows = [BrowserFixture]
+checkPrerequisites BrowserAccessIsolation = [BrowserFixture]
+checkPrerequisites _ = []
 
 withFocusedValidation :: RequiredCheck -> IO () -> IO ()
 withFocusedValidation required action = withValidation (FocusedScope required) (\check -> check required action)
@@ -490,6 +799,33 @@ withIntegrationValidation = withValidationDestination Nothing
 withNvidiaValidation :: FilePath -> ((RequiredCheck -> IO () -> IO ()) -> IO ()) -> IO ()
 withNvidiaValidation destination action = withValidationDestination (Just destination) NvidiaScope (\check _ -> action check)
 
+-- | Retain the real browser checks for the controlled failure on one receipt.
+-- The privileged operation must fail in full verification while the base UI
+-- evidence on that same receipt still verifies.
+withBrowserAccessIsolation :: IO () -> IO () -> IO ()
+withBrowserAccessIsolation baseCase verifyAdminFault = do
+  paths <- discoverPaths
+  let scope = BrowserAdminControlScope
+      expectedRoot = repoRoot paths
+      accessCheck = BrowserCheck BrowserAccess
+      expectedFailure = userError "controlled admin browser operation failed"
+  lane <- validationLane paths scope
+  expected <- sourceSnapshot expectedRoot
+  (verification, _) <- observeVerificationContext paths lane scope expectedRoot expected
+  reservation <- mkdtemp (runtimeRoot paths </> "validation" </> "admin-control-")
+  let destination = reservation </> "receipt"
+  result <- tryExecution $
+    withValidationDestination (Just destination) scope $ \check _ -> do
+      check (BrowserCheck BrowserBase) baseCase
+      check accessCheck (verifyAdminFault >> ioError expectedFailure)
+  either (const (pure ())) (const (ioError (userError "the admin control was accepted by aggregate validation"))) result
+  later <- verifyPhaseReceipt Phase5 scope verification expected destination
+  unless (map (\entry -> (executionCheck entry, executionOutcome entry)) later == [(accessCheck, ExecutedFailure (displayException expectedFailure))]) $
+    ioError (userError "the controlled admin failure was absent from the independently verified receipt")
+  full <- tryExecution (verifyValidationReceipt scope verification expected destination)
+  either (const (pure ())) (const (ioError (userError "full verification accepted the admin control receipt"))) full
+  putStrLn ("verified base UI and rejected full admin control receipt: " <> destination)
+
 withValidationDestination :: Maybe FilePath -> ValidationScope -> ((RequiredCheck -> IO () -> IO ()) -> ((FilePath -> IO ()) -> IO ()) -> IO ()) -> IO ()
 withValidationDestination destination requestedScope action = do
   paths <- discoverPaths
@@ -546,13 +882,44 @@ withValidationDestination destination requestedScope action = do
         digest <- fileDigest (receiptRoot </> name <> ".json")
         modifyIORef' artifactsRef (<> [(name <> ".json", digest)])
         putStrLn ("validation " <> name <> ": " <> show (executionOutcome entry))
-      runCheck :: RequiredCheck -> IO () -> IO ()
-      runCheck check operation = do
+      runStandardCheck :: RequiredCheck -> IO () -> IO ()
+      runStandardCheck check operation = do
         checkConfiguration <- reserveCheck check
         let root = receiptRoot </> checkLabel check
         putStrLn ("validation executing " <> checkLabel check <> "; logs: " <> root)
-        entry <- timeCheckExecution check (retainCheckLogs root operation)
-        record entry checkConfiguration standardLogs
+        previous <- readIORef outcomesRef
+        let dependencies = filter (`elem` requiredChecks scope) (checkPrerequisites check)
+        entry <- executeCheck previous check dependencies (timeCheckExecution check (retainCheckLogs root operation))
+        let logNames = case executionOutcome entry of
+              Skipped _ -> []
+              _ -> standardLogs
+        record entry checkConfiguration logNames
+      recordCatalogRows required check raw =
+        runStandardCheck required $ do
+          runtimeMode <- maybe (ioError (userError "catalog validation requires a selected lane")) pure lane
+          present <- doesFileExist raw
+          report <-
+            if present
+              then either (ioError . userError) pure . eitherDecode =<< Lazy.readFile raw
+              else pure (CatalogReport runtimeMode (catalogFixtureVersion check) (catalogRowsForLane check runtimeMode))
+          let source = sourceInventoryDigest expected
+              evidence = CatalogEvidence source check report
+          Lazy.putStr (encode evidence)
+          either (ioError . userError) pure (validateCatalogEvidence source runtimeMode check evidence)
+      runCheck check operation =
+        case check of
+          BrowserCheck BrowserMatrix -> do
+            let raw = browserCatalogReportPath paths
+                conversationRaw = browserConversationReportPath paths
+            forM_ [raw, conversationRaw] $ \path -> do
+              exists <- doesFileExist path
+              when exists (removeFile path)
+            runStandardCheck check operation
+            when (BrowserCatalogRows `elem` requiredChecks scope) $
+              recordCatalogRows BrowserCatalogRows BrowserCatalog raw
+            when (BrowserConversationRows `elem` requiredChecks scope) $
+              recordCatalogRows BrowserConversationRows BrowserConversationCatalog conversationRaw
+          _ -> runStandardCheck check operation
       runIntegration :: (FilePath -> IO ()) -> IO ()
       runIntegration operation = do
         let report = receiptRoot </> checkLabel Integration </> "groups.json"
@@ -570,6 +937,7 @@ withValidationDestination destination requestedScope action = do
             mapM_ (\entry -> reserveCheck (executionCheck entry) >>= \config -> record entry config []) entries
           either throwIO pure result
           unless present $ ioError (userError "integration suite did not produce its group report")
+        recordCatalogRows IntegrationCatalogRows IntegrationCatalog (takeDirectory report </> "catalog-rows.json")
       finish actionOutcome = do
         executed <- readIORef outcomesRef
         let outcomes =
@@ -598,7 +966,7 @@ withValidationDestination destination requestedScope action = do
                         [ "version" .= (2 :: Int),
                           "digestAlgorithm" .= ("sha256-path-type-mode-payload-v1" :: String),
                           "scope" .= scope,
-                          "coverageBoundary" .= ("suite terminal outcomes; fixture-level execution requires separate evidence" :: String),
+                          "coverageBoundary" .= ("owner-scoped check outcomes with independent catalog row evidence" :: String),
                           "sourceInventory" .= expected,
                           "sourceDigest" .= sourceInventoryDigest expected,
                           "sourceDigestAlgorithm" .= ("sha256-aeson-source-inventory-v1" :: String),
@@ -681,8 +1049,8 @@ verifyStoredReceipt requestedScope bound receiptRoot = do
         _ -> requestedScope
   when (scope `elem` [GpuUnitScope, GpuAllScope, NvidiaScope] && lane /= Just LinuxGpu) $
     ioError (userError "GPU receipt verification requires the linux-gpu lane")
-  when (isJust bound && scope `notElem` [AllScope, GpuAllScope]) $
-    ioError (userError "--through-phase requires the full all scope")
+  when (isJust bound && scope `notElem` [LintScope, UnitScope, GpuUnitScope, AllScope, GpuAllScope, BrowserAdminControlScope]) $
+    ioError (userError "--through-phase requires the lint, unit, all, or browser-admin-control scope")
   expected <- sourceSnapshot expectedRoot
   (verification, _) <- observeVerificationContext paths lane scope expectedRoot expected
   case bound of
@@ -775,6 +1143,7 @@ validationLane paths scope
 harnessConfigurationRequired :: ValidationScope -> Bool
 harnessConfigurationRequired AllScope = True
 harnessConfigurationRequired GpuAllScope = True
+harnessConfigurationRequired BrowserAdminControlScope = True
 harnessConfigurationRequired (FocusedScope check) = check `elem` [Integration, Browser]
 harnessConfigurationRequired _ = False
 
@@ -864,11 +1233,16 @@ verifyReceiptCandidate requireFinal bound scope verification expected receiptRoo
         ioError (userError "validation artifact contradicts its recorded check execution")
       mapM_ (verifyArtifact (root </> "configuration")) (configuration :: [(FilePath, String)])
       let expectedLogs = case check of
+            IntegrationCheck IntegrationControlPlane -> standardLogs
             IntegrationCheck _ -> []
             _ -> standardLogs
       unless (sort (map fst logs) == expectedLogs) $
         ioError (userError "validation check log inventory is incomplete")
       mapM_ (verifyArtifact root) logs
+      forM_ (catalogCheckFor check) $ \catalogCheck -> do
+        lane <- maybe (ioError (userError "catalog receipt has an invalid lane")) pure (parseRuntimeMode (Text.pack (verificationLane verification)))
+        evidence <- either (ioError . userError) pure . eitherDecode =<< Lazy.readFile (root </> "stdout.log")
+        either (ioError . userError) pure (validateCatalogEvidence (sourceInventoryDigest expected) lane catalogCheck evidence)
       case (check, childDigest) of
         (NvidiaValidation, Just digest) -> do
           let child = root </> "device"
@@ -883,3 +1257,9 @@ verifyReceiptCandidate requireFinal bound scope verification expected receiptRoo
       actual <- fileDigest (root </> name)
       unless (actual == digest) $
         ioError (userError ("validation artifact is missing or altered: " <> name))
+
+catalogCheckFor :: RequiredCheck -> Maybe CatalogCheck
+catalogCheckFor IntegrationCatalogRows = Just IntegrationCatalog
+catalogCheckFor BrowserCatalogRows = Just BrowserCatalog
+catalogCheckFor BrowserConversationRows = Just BrowserConversationCatalog
+catalogCheckFor _ = Nothing

@@ -64,6 +64,11 @@ availableMib ::
    Data.ProtoLens.Field.HasField s "availableMib" a) =>
   Lens.Family2.LensLike' f s a
 availableMib = Data.ProtoLens.Field.field @"availableMib"
+backend ::
+  forall f s a.
+  (Prelude.Functor f, Data.ProtoLens.Field.HasField s "backend" a) =>
+  Lens.Family2.LensLike' f s a
+backend = Data.ProtoLens.Field.field @"backend"
 batchSize ::
   forall f s a.
   (Prelude.Functor f,
@@ -458,6 +463,13 @@ maybe'payload ::
    Data.ProtoLens.Field.HasField s "maybe'payload" a) =>
   Lens.Family2.LensLike' f s a
 maybe'payload = Data.ProtoLens.Field.field @"maybe'payload"
+maybe'placementObservation ::
+  forall f s a.
+  (Prelude.Functor f,
+   Data.ProtoLens.Field.HasField s "maybe'placementObservation" a) =>
+  Lens.Family2.LensLike' f s a
+maybe'placementObservation
+  = Data.ProtoLens.Field.field @"maybe'placementObservation"
 maybe'stages ::
   forall f s a.
   (Prelude.Functor f,
@@ -582,6 +594,13 @@ payload ::
   (Prelude.Functor f, Data.ProtoLens.Field.HasField s "payload" a) =>
   Lens.Family2.LensLike' f s a
 payload = Data.ProtoLens.Field.field @"payload"
+placementObservation ::
+  forall f s a.
+  (Prelude.Functor f,
+   Data.ProtoLens.Field.HasField s "placementObservation" a) =>
+  Lens.Family2.LensLike' f s a
+placementObservation
+  = Data.ProtoLens.Field.field @"placementObservation"
 positions ::
   forall f s a.
   (Prelude.Functor f,
@@ -647,6 +666,12 @@ requestTopics ::
    Data.ProtoLens.Field.HasField s "requestTopics" a) =>
   Lens.Family2.LensLike' f s a
 requestTopics = Data.ProtoLens.Field.field @"requestTopics"
+requiredBackend ::
+  forall f s a.
+  (Prelude.Functor f,
+   Data.ProtoLens.Field.HasField s "requiredBackend" a) =>
+  Lens.Family2.LensLike' f s a
+requiredBackend = Data.ProtoLens.Field.field @"requiredBackend"
 requiredMib ::
   forall f s a.
   (Prelude.Functor f,
@@ -788,3 +813,15 @@ weightPrecision ::
    Data.ProtoLens.Field.HasField s "weightPrecision" a) =>
   Lens.Family2.LensLike' f s a
 weightPrecision = Data.ProtoLens.Field.field @"weightPrecision"
+weightsSha256 ::
+  forall f s a.
+  (Prelude.Functor f,
+   Data.ProtoLens.Field.HasField s "weightsSha256" a) =>
+  Lens.Family2.LensLike' f s a
+weightsSha256 = Data.ProtoLens.Field.field @"weightsSha256"
+workerPid ::
+  forall f s a.
+  (Prelude.Functor f,
+   Data.ProtoLens.Field.HasField s "workerPid" a) =>
+  Lens.Family2.LensLike' f s a
+workerPid = Data.ProtoLens.Field.field @"workerPid"

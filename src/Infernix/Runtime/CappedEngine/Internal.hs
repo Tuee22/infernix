@@ -12,8 +12,12 @@ module Infernix.Runtime.CappedEngine.Internal
     EngineOutcome (..),
     EngineExecutionPlan,
     engineExecutionCancellations,
+    engineExecutionCpuTimingContext,
     engineExecutionTraceToken,
     newEngineExecutionPlan,
+    newEngineExecutionPlanWithAdmission,
+    reconcileEngineExecutionPlan,
+    snapshotEngineExecutionPlan,
     withIdentifiedEngineExecution,
     engineExecutionRuntimePlan,
     withEngineExecutionPlan,
@@ -73,7 +77,7 @@ import Data.ByteString qualified as ByteString
 import Data.ByteString.Char8 qualified as ByteString8
 import Data.Char (isDigit)
 import Data.Either (isRight)
-import Data.IORef (IORef, atomicModifyIORef', newIORef, readIORef, writeIORef)
+import Data.IORef (IORef, atomicModifyIORef', atomicWriteIORef, newIORef, readIORef, writeIORef)
 import Data.List (elemIndices)
 import Data.List qualified as List
 import Data.Map.Strict (Map)
@@ -90,7 +94,7 @@ import Infernix.DescriptorSpace (requireBoundedDescriptorSpace)
 import Infernix.DescriptorSpace qualified as DescriptorSpace
 import Infernix.EngineBindings (canonicalEngineBindingForSelectedEngine)
 import Infernix.Engines.Artifact qualified as Artifact
-import Infernix.ExecutionPlan (RuntimePlan, executableModelGpuVramArenaMib)
+import Infernix.ExecutionPlan (RuntimePlan, executableModelGpuVramArenaMib, lookupExecutableModel, runtimePlanCompiledPlan)
 import Infernix.ExecutionPlan.Internal
   ( EnforcedGrant (EnforcedGrant),
     Enforcer
@@ -120,7 +124,7 @@ import Infernix.Runtime.CappedEngine.Cleanup qualified as CappedCleanup
 import Infernix.Runtime.CappedEngine.FixedObserver qualified as FixedObserver
 import Infernix.Runtime.CappedEngine.OutputCapture qualified as OutputCapture
 import Infernix.Runtime.CappedEngine.Projection qualified as Projection
-import Infernix.Runtime.Enforcer.Internal (readCgroupMemoryAvailableMib, withCgroupMemoryHeadroom)
+import Infernix.Runtime.Enforcer.Internal (EngineCpuTimingContext, readCgroupMemoryAvailableMib, withCgroupMemoryHeadroom)
 import Infernix.Types
   ( EngineAdapterType (..),
     EngineBinding
@@ -291,12 +295,13 @@ data NativeArtifactLaunchOutcome
     -- 'ModelRequirementUnderivable' is: the quantity is exactly what could not
     -- be established, so there is none to report.
     NativeArtifactProjectionRefused !Text
-  | NativeArtifactLaunched !EngineOutcome !ExitCode !String !String
+  | NativeArtifactLaunched !(Maybe CPid) !EngineOutcome !ExitCode !String !String
   deriving (Eq, Show)
 
 data PythonWorkerLaunchOutcome
   = PythonWorkerInvocationRejected !Text
-  | PythonWorkerLaunched !EngineOutcome !ExitCode !ByteString !ByteString
+  | PythonWorkerLaunchUnavailable !Text
+  | PythonWorkerLaunched !CPid !EngineOutcome !ByteString !ByteString
   deriving (Eq, Show)
 
 nativeArtifactCache ::
@@ -437,28 +442,53 @@ data EnforcementTermination
 -- must not be released until that execution's cleanup is terminal; splitting
 -- the two across separate values would let a caller hold one without the other.
 data EngineExecutionPlan
-  = EngineExecutionPlan RuntimePlan (MVar ()) Cancellation.CancellationRegistry
+  = EngineExecutionPlan RuntimePlan (IORef RuntimePlan) (Text -> IO ()) (IO (Maybe EngineCpuTimingContext)) (MVar ()) Cancellation.CancellationRegistry
 
 -- | Package-internal mint used only by the live refinement boundary (and the
 -- property module that exercises the capability graph without host probes).
 newEngineExecutionPlan :: RuntimePlan -> IO EngineExecutionPlan
-newEngineExecutionPlan runtimePlan =
-  EngineExecutionPlan runtimePlan <$> newMVar () <*> Cancellation.newCancellationRegistry
+newEngineExecutionPlan runtimePlan = newEngineExecutionPlanWithAdmission runtimePlan (pure Nothing) (\_ _ -> pure ())
+
+-- | The engine's admission observer can publish newer refinements of the
+-- same compiled plan. Every snapshot shares the original execution authority.
+newEngineExecutionPlanWithAdmission :: RuntimePlan -> IO (Maybe EngineCpuTimingContext) -> ((RuntimePlan -> IO ()) -> Text -> IO ()) -> IO EngineExecutionPlan
+newEngineExecutionPlanWithAdmission runtimePlan observeTimingCpu reconcile = do
+  latest <- newIORef runtimePlan
+  let publish updated = do
+        unless (runtimePlanCompiledPlan updated == runtimePlanCompiledPlan runtimePlan) $
+          ioError (userError "engine admission update changed the compiled plan")
+        atomicWriteIORef latest updated
+  EngineExecutionPlan runtimePlan latest (reconcile publish) observeTimingCpu <$> newMVar () <*> Cancellation.newCancellationRegistry
+
+snapshotEngineExecutionPlan :: EngineExecutionPlan -> IO EngineExecutionPlan
+snapshotEngineExecutionPlan (EngineExecutionPlan _ latest reconcile observeTimingCpu token registry) = do
+  runtimePlan <- readIORef latest
+  pure (EngineExecutionPlan runtimePlan latest reconcile observeTimingCpu token registry)
+
+reconcileEngineExecutionPlan :: EngineExecutionPlan -> Text -> IO EngineExecutionPlan
+reconcileEngineExecutionPlan plan@(EngineExecutionPlan _ _ reconcile _ _ _) model = do
+  current <- snapshotEngineExecutionPlan plan
+  case lookupExecutableModel model (engineExecutionRuntimePlan current) of
+    Just _ -> pure current
+    Nothing -> reconcile model >> snapshotEngineExecutionPlan plan
 
 -- | Read the immutable refined plan. The execution lock remains enclosed in the
 -- same value and cannot be recovered or replaced.
 engineExecutionRuntimePlan :: EngineExecutionPlan -> RuntimePlan
-engineExecutionRuntimePlan (EngineExecutionPlan runtimePlan _ _) = runtimePlan
+engineExecutionRuntimePlan (EngineExecutionPlan runtimePlan _ _ _ _ _) = runtimePlan
+
+engineExecutionCpuTimingContext :: EngineExecutionPlan -> IO (Maybe EngineCpuTimingContext)
+engineExecutionCpuTimingContext (EngineExecutionPlan _ _ _ observeTimingCpu _ _) = observeTimingCpu
 
 -- | The registry of executions this plan's authority is currently running.
 engineExecutionCancellations :: EngineExecutionPlan -> Cancellation.CancellationRegistry
-engineExecutionCancellations (EngineExecutionPlan _ _ registry) = registry
+engineExecutionCancellations (EngineExecutionPlan _ _ _ _ _ registry) = registry
 
 -- | Run one engine execution under its plan's enclosed authority. Exceptions
 -- propagate with the token released, so a failed execution cannot wedge the
 -- daemon.
 withEngineExecutionPlan :: EngineExecutionPlan -> IO a -> IO a
-withEngineExecutionPlan (EngineExecutionPlan _ token _) action =
+withEngineExecutionPlan (EngineExecutionPlan _ _ _ _ token _) action =
   withMVar token (const action)
 
 -- | Run one identified engine execution under the plan's authority, registered
@@ -472,7 +502,7 @@ withIdentifiedEngineExecution ::
   Cancellation.ExecutionIdentity ->
   IO a ->
   IO a
-withIdentifiedEngineExecution plan@(EngineExecutionPlan _ _ registry) identity action =
+withIdentifiedEngineExecution plan@(EngineExecutionPlan _ _ _ _ _ registry) identity action =
   withEngineExecutionPlan plan (Cancellation.withCancellableExecution registry identity action)
 
 -- | Phase 6 Sprint 6.51 — whether the admitted device arena can actually be
@@ -566,7 +596,7 @@ runExecutableProcess ::
   Ceiling.EngineCeilingProjection ->
   EngineCommand ->
   String ->
-  IO (EngineOutcome, ExitCode, String, String)
+  IO (Maybe CPid, EngineOutcome, ExitCode, String, String)
 runExecutableProcess executableModel projection command input = do
   arenaAvailable <- requireDeviceArenaAvailable executableModel
   let installed = executableEngineCeiling projection executableModel
@@ -587,7 +617,8 @@ runExecutableProcess executableModel projection command input = do
                   stderrOutput <- awaitOutputCapture stderrCapture
                   outcome <- awaitEngineOutcome handle
                   pure
-                    ( outcome,
+                    ( Just (engineProcessGroup handle),
+                      outcome,
                       engineOutcomeExitCode outcome,
                       ByteString8.unpack stdoutOutput,
                       ByteString8.unpack stderrOutput
@@ -675,18 +706,7 @@ runExecutablePythonWorker authority paths executableModel processEnvironment inp
           (executableModelRuntimeMode executableModel)
           engineBinding
           processEnvironment
-      (outcome, exitCode, stdoutOutput, stderrOutput) <-
-        runExecutableStdioEngine
-          executableModel
-          command
-          inputPayload
-      pure
-        ( PythonWorkerLaunched
-            outcome
-            exitCode
-            stdoutOutput
-            stderrOutput
-        )
+      runExecutableStdioEngine executableModel command inputPayload
 
 canonicalPythonWorkerBinding ::
   ExecutableModel ->
@@ -782,7 +802,7 @@ runArtifactLaunchRequest
           Left refusal ->
             pure (Artifact.ArtifactTerminalProjectionRefused refusal)
           Right projection -> do
-            (outcome, exitCode, stdoutOutput, stderrOutput) <-
+            (workerPid, outcome, exitCode, stdoutOutput, stderrOutput) <-
               runExecutableProcess
                 executableModel
                 projection
@@ -800,6 +820,7 @@ runArtifactLaunchRequest
                 Left _ -> Artifact.ArtifactTerminalRejected
                 Right finalStdout ->
                   Artifact.ArtifactTerminalProcess
+                    workerPid
                     (artifactProcessOutcome outcome)
                     exitCode
                     (ByteString8.pack finalStdout)
@@ -1159,11 +1180,13 @@ nativeArtifactTerminalOutcome terminalOutcome =
     Artifact.ArtifactTerminalProjectionRefused reason ->
       NativeArtifactProjectionRefused reason
     Artifact.ArtifactTerminalProcess
+      workerPid
       processOutcome
       exitCode
       stdoutOutput
       stderrOutput ->
         NativeArtifactLaunched
+          workerPid
           (engineOutcomeFromArtifact processOutcome)
           exitCode
           (ByteString8.unpack stdoutOutput)
@@ -1282,8 +1305,7 @@ validateInvocationBinding
 -- The cache-bearing operands come from the descriptor's carried execution
 -- shape. The engine invocation and its pre-flight projection both consume this
 -- one value, so admission, projection, and execution cannot silently choose
--- different context, generation, or thread bounds. The device-layer count
--- remains a property of this sealed CPU-native artifact binding.
+-- different context, generation, thread bounds, or device offload.
 llamaNativeExecution ::
   NativeArtifactInvocation ->
   Projection.LlamaNativeExecution
@@ -1292,7 +1314,11 @@ llamaNativeExecution invocation =
     { Projection.llamaExecutionContextLength = executionContextLength shape,
       Projection.llamaExecutionGenerationBound = executionGenerationBound shape,
       Projection.llamaExecutionThreads = Maybe.fromMaybe 1 (executionNativeThreads shape),
-      Projection.llamaExecutionGpuLayers = 0
+      Projection.llamaExecutionGpuOffload =
+        case nativeInvocationRuntimeMode invocation of
+          AppleSilicon -> Projection.LlamaOffloadAll
+          LinuxCpu -> Projection.LlamaCpuOnly
+          LinuxGpu -> Projection.LlamaCpuOnly
     }
   where
     shape = nativeInvocationExecutionShape invocation
@@ -1300,7 +1326,7 @@ llamaNativeExecution invocation =
 llamaLaneSpecificArguments :: RuntimeMode -> [String]
 llamaLaneSpecificArguments runtimeModeValue =
   case runtimeModeValue of
-    AppleSilicon -> []
+    AppleSilicon -> ["--log-verbosity", "4"]
     LinuxCpu -> []
     LinuxGpu -> []
 
@@ -1336,17 +1362,18 @@ renderNativeArtifactArguments installRoot invocation =
           "whisper-cpp-cli input file"
           (nativeInvocationInputFile invocation)
       pure
-        [ "--model",
-          nativeModelPayloadPath cache invocation,
-          "--file",
-          inputFile,
-          "--threads",
-          show (Maybe.fromMaybe 1 (executionNativeThreads (nativeInvocationExecutionShape invocation))),
-          "--no-timestamps",
-          "--language",
-          "en",
-          "--no-gpu"
-        ]
+        ( [ "--model",
+            nativeModelPayloadPath cache invocation,
+            "--file",
+            inputFile,
+            "--threads",
+            show (Maybe.fromMaybe 1 (executionNativeThreads (nativeInvocationExecutionShape invocation))),
+            "--no-timestamps",
+            "--language",
+            "en"
+          ]
+            <> ["--no-gpu" | nativeInvocationRuntimeMode invocation /= AppleSilicon]
+        )
     "jvm-native" -> do
       inputFile <-
         requireNativeInvocationPath
@@ -1520,13 +1547,13 @@ renderNativeArtifactCache cache =
 -- remains its admission quantity, while the admitted lane budget is the
 -- installed execution bound and the provenance records both facts rather than
 -- implying a projection was consulted.
-runExecutableStdioEngine :: ExecutableModel -> EngineCommand -> ByteString -> IO (EngineOutcome, ExitCode, ByteString, ByteString)
+runExecutableStdioEngine :: ExecutableModel -> EngineCommand -> ByteString -> IO PythonWorkerLaunchOutcome
 runExecutableStdioEngine executableModel command input = do
   arenaAvailable <- requireDeviceArenaAvailable executableModel
   let installed = executableEngineCeiling Ceiling.NoEngineProjection executableModel
   case (arenaAvailable, executableWatchdogs installed executableModel) of
-    (Left reason, _) -> pure (unavailableBinaryResult reason)
-    (_, Left reason) -> pure (unavailableBinaryResult reason)
+    (Left reason, _) -> pure (PythonWorkerLaunchUnavailable reason)
+    (_, Left reason) -> pure (PythonWorkerLaunchUnavailable reason)
     (Right (), Right watchdogs) ->
       withEngineCeilingInstalled installed command $ \launch ->
         withCappedEngine watchdogs launch $ \handle -> do
@@ -1539,7 +1566,7 @@ runExecutableStdioEngine executableModel command input = do
                   stdoutOutput <- awaitOutputCapture stdoutCapture
                   stderrOutput <- awaitOutputCapture stderrCapture
                   outcome <- awaitEngineOutcome handle
-                  pure (outcome, engineOutcomeExitCode outcome, stdoutOutput, stderrOutput)
+                  pure (PythonWorkerLaunched (engineProcessGroup handle) outcome stdoutOutput stderrOutput)
             _ -> failMissingPipes
 
 -- Projection probes do not use either production execution path above.
@@ -1558,17 +1585,9 @@ engineExecutionTraceToken = do
   executionThread <- myThreadId
   pure (nodeName system <> "/" <> show process <> "/" <> show executionThread)
 
-unavailableTextResult :: Text -> (EngineOutcome, ExitCode, String, String)
+unavailableTextResult :: Text -> (Maybe CPid, EngineOutcome, ExitCode, String, String)
 unavailableTextResult reason =
-  (EngineEnforcementUnavailable reason, ExitFailure enforcementUnavailableExitCode, "", Text.unpack reason)
-
-unavailableBinaryResult :: Text -> (EngineOutcome, ExitCode, ByteString, ByteString)
-unavailableBinaryResult reason =
-  ( EngineEnforcementUnavailable reason,
-    ExitFailure enforcementUnavailableExitCode,
-    ByteString.empty,
-    ByteString8.pack (Text.unpack reason)
-  )
+  (Nothing, EngineEnforcementUnavailable reason, ExitFailure enforcementUnavailableExitCode, "", Text.unpack reason)
 
 data OutputCapture = OutputCapture
   { outputCaptureThread :: !ThreadId,

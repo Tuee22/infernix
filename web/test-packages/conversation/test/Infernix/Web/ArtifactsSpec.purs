@@ -3,7 +3,8 @@
 -- | exercises exactly that surface plus the MIME-to-disposition
 -- | classifier the view delegates to.
 module Infernix.Web.ArtifactsSpec
-  ( spec
+  ( main
+  , spec
   ) where
 
 import Prelude
@@ -16,6 +17,7 @@ import Generated.Contracts
   , ContextId(..)
   , ObjectRef(..)
   )
+import Effect (Effect)
 import Infernix.Web.Artifacts
   ( artifactEntryFromReady
   , artifactsForContext
@@ -24,8 +26,12 @@ import Infernix.Web.Artifacts
   , initialArtifactsViewState
   , recordArtifactReady
   )
+import Infernix.Web.TestRunner (runSpec)
 import Test.Spec (Spec, describe, it)
 import Test.Spec.Assertions (shouldEqual)
+
+main :: Effect Unit
+main = runSpec spec
 
 spec :: Spec Unit
 spec = do

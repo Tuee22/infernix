@@ -1,6 +1,6 @@
 # Phase 1: Repository and Control-Plane Foundation
 
-**Status**: Active — Sprint 1.63; see [wave V1](cohort-validation-waves.md#wave-table).
+**Status**: Done — [Phase 1 attestation](cohort-validation-waves.md#recorded-attestations).
 
 **Referenced by**: [README.md](README.md), [00-overview.md](00-overview.md), [system-components.md](system-components.md), [../documents/architecture/configuration_doctrine.md](../documents/architecture/configuration_doctrine.md), [../documents/engineering/host_tools_manifest.md](../documents/engineering/host_tools_manifest.md)
 
@@ -13,8 +13,8 @@
 
 Sprints 1.1–1.61 are implemented and validated. The selected `apple-silicon` and native `linux-cpu` full suites are recorded in [Recorded Attestations](cohort-validation-waves.md#recorded-attestations).
 
-Sprint 1.62 verifies the selected Apple Silicon and native amd64 `linux-cpu` receipts through
-Phase 1, with later-owned outcomes reported separately.
+Sprint 1.63 isolates the foundation checks and verifies the paired Apple Silicon and native arm64
+Linux CPU receipts through Phase 1.
 
 ## Current Repo Assessment
 
@@ -3435,11 +3435,13 @@ lifetime.
 
 None.
 
-## Sprint 1.63: Isolate composite checks by earliest owner [Active]
+## Sprint 1.63: Isolate composite checks by earliest owner [Done]
 
-**Status**: Active
+**Status**: Done — [Phase 1 attestation](cohort-validation-waves.md#recorded-attestations)
+**Code-side closure**: Complete.
+**Cohort gate**: Apple Silicon and native arm64 Linux CPU verified through Phase 1.
 **Blocked by**: nothing
-**Implementation**: `src/Infernix/Validation.hs`, `src/Infernix/CLI.hs`, `test/unit/Spec.hs`
+**Implementation**: `src/Infernix/Validation.hs`, `src/Infernix/Validation/Schedule.hs`, `src/Infernix/CLI.hs`, `src/Infernix/BuildMemory.hs`, `src/Infernix/HostPrereqs.hs`, `test/compile-fail/Main.hs`, `test/integration/Spec.hs`, `test/unit/Spec.hs`, `test/foundation/`, `test/subprocess/`, `test/validation-schedule/`, `python/adapters/common.py`, `web/playwright/`, `web/test-packages/`
 **Docs to update**: [Contract](../documents/engineering/testing.md), [wave inventory](cohort-validation-waves.md)
 
 ### Objective
@@ -3456,7 +3458,7 @@ Build and run a lower-only fixture with higher-owned code absent. Break higher s
 
 ### Remaining Work
 
-Implement and run the controls above. Record the owner-scoped outcome in wave V1.
+None.
 
 ## Documentation Requirements
 

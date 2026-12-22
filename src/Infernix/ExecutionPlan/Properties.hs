@@ -441,6 +441,7 @@ runExecutableLaunchBoundaryProperties paths = do
     executeExecutableInferenceWithKVCache
       "fixture-request"
       propertyPaths
+      (pure Nothing)
       Nothing
       Nothing
       Nothing
@@ -451,6 +452,7 @@ runExecutableLaunchBoundaryProperties paths = do
     runExecutableInferenceWorker
       "fixture-request"
       propertyPaths
+      (pure Nothing)
       executable
       mismatchedRequest
       Nothing

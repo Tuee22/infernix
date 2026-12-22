@@ -25,11 +25,11 @@ flag. Production deployments leave the flag off and the cluster has no demo UI w
 - `web/spago.yaml` declares the PureScript package set and dependencies
 - `purs` is the PureScript compiler; it is installed from the official PureScript release archive by
   `web/scripts/install-purescript.mjs` during `npm install`
-- `spago build` compiles the source tree under `web/src/*.purs`
-- `spago bundle --module Main --outfile dist/app.js --platform browser --bundle-type app` produces
+- `spago build --package infernix-web` compiles the application source tree under `web/src/`
+- `spago bundle --package infernix-web --module Main --outfile dist/app.js --platform browser --bundle-type app` produces
   the static demo bundle in `web/dist/`
-- `spago test` runs the `purescript-spec` suites under `web/test/*.purs`
-- `web/test/Main.purs` uses the maintained `purescript-spec` runner APIs and preserves
+- `spago test --package` runs one of the `purescript-spec` workspace suites under `web/test-packages/`
+- `web/test-packages/support/src/Infernix/Web/TestRunner.purs` uses the maintained `purescript-spec` runner APIs and preserves
   non-zero exits explicitly instead of relying on legacy `runSpec` entrypoints
 - the npm-managed web toolchain is installed either in `web/node_modules/` on the host path or in the
   active Linux substrate image build, both on Node.js 22.5+
@@ -99,7 +99,7 @@ Rules:
   version control
 - handwritten PureScript modules under `web/src/*.purs` import generated modules from
   `web/src/Generated/` for shared types; they do not declare their own request or response types
-- `web/test/*.purs` modules use `purescript-spec` and run via `spago test`
+- test packages under `web/test-packages/` use `purescript-spec`. `spago test --package` selects the package and its test inputs.
 - durable-context handwritten view modules under `web/src/Infernix/Web/` follow the same
   import-from-`Generated/` rule and the same `purescript-spec` test framework. They are renderers
   plus input handlers and apply server-sent state patches via trivial mechanical helpers; they do

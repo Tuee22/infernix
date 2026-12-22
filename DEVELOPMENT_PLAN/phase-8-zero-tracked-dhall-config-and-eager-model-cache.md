@@ -1,8 +1,6 @@
 # Phase 8: Zero-Tracked-Dhall Config and Eager Model Cache
 
-**Status**: Blocked — Sprint 8.16; see [wave V8](cohort-validation-waves.md#wave-table).
-
-**Blocked by**: Sprint 7.36 code-side closure.
+**Status**: Done — [Phase 8 attestation](cohort-validation-waves.md#recorded-attestations).
 
 **Referenced by**: [README.md](README.md), [00-overview.md](00-overview.md), [system-components.md](system-components.md), [../documents/architecture/configuration_doctrine.md](../documents/architecture/configuration_doctrine.md), [../documents/engineering/host_tools_manifest.md](../documents/engineering/host_tools_manifest.md), [../documents/engineering/cluster_config_manifest.md](../documents/engineering/cluster_config_manifest.md)
 
@@ -17,7 +15,10 @@
 
 Sprints 8.1–8.14 retain their closed headings and only their established scope. Sprint 8.15 exercises the binary-owned configuration contract against independent controls: a reintroduced handwritten seed record, a payload generated from superseded defaults, and a machine pinned to a system contract it was not generated against are each rejected by the check that targets them.
 
-The selected sign-off, `apple-silicon` plus native `linux-cpu` on one frozen implementation, is recorded in [Recorded Attestations](cohort-validation-waves.md#recorded-attestations).
+Sprints 8.16 and 8.17 verify the engine's view of staged weights during a producer failure and when staging finishes after engine startup.
+
+Apple Silicon and native arm64 Linux CPU verified both staging scenarios on the same source.
+[Recorded Attestations](cohort-validation-waves.md#recorded-attestations) identifies the receipts.
 
 ## Current Repo Assessment
 
@@ -1104,7 +1105,7 @@ None.
 **Implementation**: `src/Infernix/Types.hs`, `src/Infernix/DemoConfig/Internal.hs`,
 `src/Infernix/Substrate/Internal.hs`, `src/Infernix/ExecutionPlan.hs`,
 `src/Infernix/Runtime/Daemon.hs`, `src/Infernix/Cluster.hs`, `src/Infernix/Demo/Api.hs`,
-`src/Infernix/Webapp.hs`, `src/Infernix/Web/Contracts.hs`, `web/test/Main.purs`,
+`src/Infernix/Webapp.hs`, `src/Infernix/Web/Contracts.hs`, `web/test-packages/`,
 `web/playwright/inference.spec.js`, `test/unit/Spec.hs`, `test/integration/Spec.hs`
 **Docs to update**: `documents/architecture/configuration_doctrine.md`
 
@@ -1185,11 +1186,11 @@ configuration contract.
 
 None. Wave closed: `apple-silicon` full suite `run-o3gQ8b` and native-arm64 `linux-cpu` full suite `run-JuzbKG` both passed and settled against one frozen implementation (source inventory SHA-256 `507e2ebd44473c3e34f4459bc17c078dfe1a7b02b7fe58ddb09aeb512ce2d3cb`).
 
-## Sprint 8.16: Distinguish ready cache from staging failure [Blocked]
+## Sprint 8.16: Distinguish ready cache from staging failure [Done]
 
-**Status**: Blocked
-**Blocked by**: Sprint 7.36 code-side closure
-**Implementation**: `src/Infernix/Runtime/Cache.hs`, `test/integration/Spec.hs`
+**Status**: Done — [Phase 8 attestation](cohort-validation-waves.md#recorded-attestations).
+**Code-side closure**: Complete on Apple M1. Lint `run-ZJ2Rzx` and unit `run-aBBUSd` verified through Phase 8 on source inventory SHA-256 `39223c2f3cf633d819a8cf0c10c25fa6a422dad091f7635f6e2f51c78dfb501d`. The suite checks the staging outcome format and compiles the typed cache observation and inference fixture for a classified producer failure. A local Kubernetes check covers the coordinator secret projection and restoration.
+**Implementation**: `src/Infernix/Runtime/Cache.hs`, `src/Infernix/Runtime/Pulsar.hs`, `test/integration/Spec.hs`, `test/unit/Spec.hs`
 **Docs to update**: [Contract](../documents/engineering/model_lifecycle.md), [wave inventory](cohort-validation-waves.md)
 
 ### Objective
@@ -1202,11 +1203,38 @@ Extend the verified-weight contract with generated configuration and eager coord
 
 ### Validation
 
-Exercise a verified cache hit and a classified staging failure; incomplete weights cannot reach inference. Verify the earlier runtime case with pre-staged weights independently of eager staging.
+Exercise a verified cache hit and a classified staging failure. Read the typed ready observation from the engine that owns the selected cache before and during the producer failure. Incomplete weights cannot reach inference. Verify the earlier runtime case with pre-staged weights independently of eager staging.
 
 ### Remaining Work
 
-Implement and run the controls above. Record the owner-scoped outcome in wave V8.
+None.
+
+## Sprint 8.17: Admit Checkpoints Staged After Engine Startup [Done]
+
+**Status**: Done — [Phase 8 attestation](cohort-validation-waves.md#recorded-attestations).
+**Code-side closure**: Apple M1 lint `run-YTBfDR` and unit `run-nUzaH6` verified through Phase 8 on source inventory SHA-256 `1479cb32ac2e3c99fbb7de30cac10c47e5db9291d94c7dbc6d9a365e2566cebf`. Requests for pending placements check durable readiness within the execution deadline. The engine derives the grant before publishing a new snapshot with the same execution authority. The Linux fixture waits for the incumbent engine to exit before the replacement starts with the readiness marker withheld.
+**Implementation**: `src/Infernix/Runtime/Daemon.hs`, `src/Infernix/Runtime/Pulsar.hs`, `src/Infernix/Runtime/Enforcer.hs`, `src/Infernix/Runtime/CappedEngine.hs`, `src/Infernix/Runtime/CappedEngine/Internal.hs`, `test/integration/Spec.hs`
+**Docs to update**: [Model lifecycle](../documents/engineering/model_lifecycle.md), [wave inventory](cohort-validation-waves.md)
+
+### Objective
+
+Make a configured model eligible for admission as soon as its late-staged checkpoint can be verified in a running cluster.
+
+### Deliverables
+
+- Reconcile the engine's admission view with completed staging. Read the checkpoint and derive the required resources before issuing execution authority.
+- Preserve typed refusals for unavailable artifacts and preserve existing execution deadlines and enforcement.
+
+### Validation
+
+- Withhold the selected checkpoint's readiness marker while retaining its durable weights. Start its engine and observe a typed refusal before worker execution.
+- On Linux, scale the fixture-owned engine to zero and observe the old pod's exit before restoring its single replica. The replacement must acquire the exclusive broker member claim.
+- Complete staging through the coordinator. Submit a new request in the same cluster and observe real output and the matching checkpoint and placement, with no operator restart.
+- Exercise an already verified model during the delay and verify that it remains usable.
+
+### Remaining Work
+
+None.
 
 ## Documentation Requirements
 

@@ -7,6 +7,7 @@ from adapters.common import (
     AdapterContext,
     TextExecutionStages,
     TextResult,
+    WorkerPlacement,
     run_context_adapter,
     run_setup_from_argv,
 )
@@ -176,6 +177,9 @@ def transform(context: AdapterContext) -> TextResult:
         return TextResult(
             completion.text,
             positions=len(prompt_tokens) + generation_positions,
+            placement=WorkerPlacement(
+                engine.llm_engine.vllm_config.device_config.device.type, weights_dir
+            ),
             stages=stages,
         )
     finally:

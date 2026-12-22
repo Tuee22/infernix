@@ -21,6 +21,7 @@
 -- authoritative wherever it is larger.
 module Infernix.Runtime.CappedEngine.Projection
   ( EngineProjectionRequest,
+    LlamaGpuOffload (..),
     LlamaNativeExecution (..),
     engineProjectionRequest,
     llamaNativeExecutionArguments,
@@ -47,8 +48,11 @@ data LlamaNativeExecution = LlamaNativeExecution
   { llamaExecutionContextLength :: !Int,
     llamaExecutionGenerationBound :: !Int,
     llamaExecutionThreads :: !Int,
-    llamaExecutionGpuLayers :: !Int
+    llamaExecutionGpuOffload :: !LlamaGpuOffload
   }
+  deriving (Eq, Show)
+
+data LlamaGpuOffload = LlamaCpuOnly | LlamaOffloadAll
   deriving (Eq, Show)
 
 -- | The shared operands, in the order both renderers emit them.
@@ -63,7 +67,9 @@ llamaNativeExecutionArguments payloadPath execution =
     "--threads",
     show (llamaExecutionThreads execution),
     "--gpu-layers",
-    show (llamaExecutionGpuLayers execution)
+    case llamaExecutionGpuOffload execution of
+      LlamaCpuOnly -> "0"
+      LlamaOffloadAll -> "all"
   ]
 
 -- | A probe. Its constructor is hidden and 'engineProjectionRequest' is the only

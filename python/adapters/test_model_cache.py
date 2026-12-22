@@ -48,6 +48,17 @@ class CacheEvictionLeaseTests(unittest.TestCase):
             json.dumps(inventory), encoding="utf-8"
         )
         model_cache._verify_artifact_inventory(entry)
+        download_lock = entry / "payload.download.held"
+        download_lock.touch()
+        model_cache._verify_artifact_inventory(entry)
+        download_lock.write_bytes(b"not lock metadata")
+        with self.assertRaises(model_cache.ModelCacheNotPopulated):
+            model_cache._verify_artifact_inventory(entry)
+        download_lock.unlink()
+        (entry / "unlisted.download.held").touch()
+        with self.assertRaises(model_cache.ModelCacheNotPopulated):
+            model_cache._verify_artifact_inventory(entry)
+        (entry / "unlisted.download.held").unlink()
         (entry / "unlisted.bin").write_bytes(b"extra")
         with self.assertRaises(model_cache.ModelCacheNotPopulated):
             model_cache._verify_artifact_inventory(entry)

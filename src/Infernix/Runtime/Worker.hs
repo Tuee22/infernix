@@ -17,6 +17,8 @@ module Infernix.Runtime.Worker
     modelCeilingBreachError,
     nativeArtifactMarkerPathsForTest,
     nativeModelCacheObjectKeys,
+    nativeWorkerBackend,
+    newEngineCpuTimingObservation,
     pythonEngineBootstrapManifestRequiredForTest,
     requireHydratedNativeModelCache,
     runExecutableInferenceWorker,
@@ -29,7 +31,7 @@ where
 
 import Control.Concurrent (threadDelay)
 import Control.Exception (SomeAsyncException, SomeException, displayException, fromException, throwIO, try)
-import Control.Monad (filterM, forM_, unless, when)
+import Control.Monad (filterM, forM_, unless, void, when)
 import Crypto.Hash.SHA256 qualified as SHA256
 import Data.Aeson (Value, encode, object, (.=))
 import Data.Bifunctor (first)
@@ -69,7 +71,7 @@ import Infernix.ExecutionPlan
     executableModelResidentCeilingMib,
   )
 import Infernix.HostConfig qualified as HostConfig
-import Infernix.Models (resultFamilyForDescriptor, usesCpuWorkerExecution)
+import Infernix.Models (isPackageBackedNativeModel, modelSourceUsesSnapshot, resultFamilyForDescriptor, usesCpuWorkerExecution)
 import Infernix.Objects.Layout qualified as ObjLayout
 import Infernix.Objects.Upload qualified as ObjectUpload
 import Infernix.Python qualified as Python
@@ -95,6 +97,7 @@ import Infernix.Runtime.CappedEngine
       ),
     PythonWorkerLaunchOutcome
       ( PythonWorkerInvocationRejected,
+        PythonWorkerLaunchUnavailable,
         PythonWorkerLaunched
       ),
     executableEngineCeiling,
@@ -106,9 +109,11 @@ import Infernix.Runtime.CappedEngine
 import Infernix.Runtime.CappedEngine.Ceiling qualified as Ceiling
 import Infernix.Runtime.Enforcer.Internal
   ( CgroupObservationFailure (CgroupInsufficientHeadroom),
+    EngineCpuTimingContext (..),
     observeLinuxCpuContext,
-    parseDarwinCpuExecution,
+    parseDarwinCpuTimingContext,
     renderCgroupObservationFailure,
+    retainDarwinCpuTimingContext,
   )
 import Infernix.Runtime.KVCache qualified as KVCache
 import Infernix.Runtime.ModelCacheIdentity qualified as Identity
@@ -124,12 +129,13 @@ import Proto.Infernix.Runtime.Inference_Fields qualified as ProtoInferenceFields
 import System.Directory (createDirectory, createDirectoryIfMissing, doesFileExist, getTemporaryDirectory, removeFile, renamePath)
 import System.Exit (ExitCode (ExitFailure, ExitSuccess))
 import System.FilePath (isRelative, makeRelative, splitDirectories, takeDirectory, takeExtension, (</>))
-import System.IO (Handle, IOMode (ReadMode), hClose, hFlush, hIsClosed, stdout, withBinaryFile)
+import System.IO (Handle, IOMode (ReadMode), hClose, hFlush, hIsClosed, hPutStrLn, stderr, stdout, withBinaryFile)
 import System.IO.Error (catchIOError, isAlreadyExistsError, isDoesNotExistError)
 import System.Info (arch, os)
 import System.Posix.Files (fileSize, getSymbolicLinkStatus, isDirectory, isRegularFile, ownerReadMode, ownerWriteMode)
 import System.Posix.IO (OpenFileFlags (cloexec, creat, exclusive, nofollow), OpenMode (WriteOnly), closeFd, defaultFileFlags, fdToHandle, openFd)
 import System.Posix.Process (getProcessID)
+import System.Posix.Types (CPid)
 import Text.Read (readMaybe)
 
 data WorkerModelCacheConfig = WorkerModelCacheConfig
@@ -173,12 +179,13 @@ data WorkerFailure
 runExecutableInferenceWorker ::
   Text ->
   Paths ->
+  IO (Maybe EngineCpuTimingContext) ->
   ExecutableModel ->
   InferenceRequest ->
   Maybe KVCache.KVCacheObservation ->
   Maybe Prefix.VerifiedConversationPrefix ->
   IO (Either WorkerFailure Text)
-runExecutableInferenceWorker requestIdentity paths executableModel request cacheObservation maybeVerifiedPrefix
+runExecutableInferenceWorker requestIdentity paths observeTimingCpu executableModel request cacheObservation maybeVerifiedPrefix
   | requestModelId request /= executableModelId executableModel =
       pure (workerFailed (requestModelMismatchError executableModel request))
   | otherwise = do
@@ -193,10 +200,11 @@ runExecutableInferenceWorker requestIdentity paths executableModel request cache
           case engineBindingAdapterType engineBinding of
             PythonStdio ->
               withPythonEngineSetupReady paths modelRuntimeMode engineBinding $ \readAuthority ->
-                runPythonWorker requestIdentity readAuthority paths maybeModelCacheConfig executableModel request cacheObservation maybeVerifiedPrefix
+                runPythonWorker requestIdentity reportCost readAuthority paths maybeModelCacheConfig executableModel request cacheObservation maybeVerifiedPrefix
             NativeProcessRunner ->
-              runNativeWorker requestIdentity paths maybeModelCacheConfig executableModel request cacheObservation maybeVerifiedPrefix
+              runNativeWorker requestIdentity reportCost paths maybeModelCacheConfig executableModel request cacheObservation maybeVerifiedPrefix
   where
+    reportCost = reportEngineCost paths requestIdentity executableModel observeTimingCpu
     model = executableModelDescriptor executableModel
     engineBinding = executableModelEngine executableModel
     modelRuntimeMode = runtimeMode model
@@ -399,6 +407,7 @@ engineOutputStreamLabel outputStream =
 
 runPythonWorker ::
   Text ->
+  (ProtoInference.WorkerExecutionCost -> IO ()) ->
   Python.PreparedPythonEnvironmentReadAuthority s ->
   Paths ->
   Maybe WorkerModelCacheConfig ->
@@ -407,21 +416,35 @@ runPythonWorker ::
   Maybe KVCache.KVCacheObservation ->
   Maybe Prefix.VerifiedConversationPrefix ->
   IO (Either WorkerFailure Text)
-runPythonWorker requestIdentity readAuthority paths maybeModelCacheConfig executableModel request cacheObservation maybeVerifiedPrefix
+runPythonWorker requestIdentity reportCost readAuthority paths maybeModelCacheConfig executableModel request cacheObservation maybeVerifiedPrefix
   | usesCpuWorkerExecution model && isNothing (executionCpuParameters (modelExecutionShape model)) =
       pure (workerFailed (cpuConformanceFailure model "no CPU execution profile was admitted"))
   | otherwise = do
       started <- getMonotonicTimeNSec
       let workerRequest = encodeMessage (buildWorkerRequest paths maybeModelCacheConfig executableModel request cacheObservation maybeVerifiedPrefix)
       workerResult <- runWorkerInvocation readAuthority paths executableModel model workerRequest
-      case workerResultToOutput executableModel workerResult of
+      case workerResult >>= \(pid, response) -> first WorkerError (decodedWorkerOutput executableModel pid response) of
         Left failure -> pure (Left failure)
-        Right (output, cost) -> do
-          finished <- getMonotonicTimeNSec
-          forM_ (cost >>= completeWorkerCost (finished - started)) (reportEngineCost paths requestIdentity executableModel)
-          pure (Right output)
+        Right (output, cost, placement) -> do
+          digest <- Identity.readModelCacheInventoryDigest (cacheRoot </> Text.unpack (modelId model))
+          case digest of
+            Left reason -> pure (workerFailed (workerPlacementFailure model reason))
+            Right expectedDigest
+              | expectedDigest /= view (field @"weightsSha256") placement ->
+                  pure (workerFailed (workerPlacementFailure model "the worker used a different weight inventory"))
+              | otherwise -> do
+                  finished <- getMonotonicTimeNSec
+                  reportWorkerPlacement
+                    requestIdentity
+                    executableModel
+                    (view (field @"workerPid") placement)
+                    (Just (Text.pack (show (view (field @"backend") placement))))
+                    (Just expectedDigest)
+                  forM_ (cost >>= completeWorkerCost (finished - started)) reportCost
+                  pure (Right output)
   where
     model = executableModelDescriptor executableModel
+    cacheRoot = maybe (modelCacheRoot paths) (Text.unpack . workerModelCacheRoot) maybeModelCacheConfig
 
 -- Include process startup and response transfer in the same residual measured
 -- for a native worker. The adapter's interval must fit inside our interval.
@@ -437,18 +460,31 @@ completeWorkerCost elapsed cost = do
               set (field @"maybe'stages") (addOverhead <$> view (field @"maybe'stages") cost) cost
     else Nothing
 
-workerResultToOutput ::
-  ExecutableModel ->
-  Either WorkerFailure ByteString8.ByteString ->
-  Either WorkerFailure (Text, Maybe ProtoInference.WorkerExecutionCost)
-workerResultToOutput executableModel =
-  either Left (first WorkerError . decodedWorkerOutput executableModel)
-
-decodedWorkerOutput :: ExecutableModel -> ByteString8.ByteString -> Either ErrorResponse (Text, Maybe ProtoInference.WorkerExecutionCost)
-decodedWorkerOutput executableModel encodedResponse = do
+decodedWorkerOutput :: ExecutableModel -> CPid -> ByteString.ByteString -> Either ErrorResponse (Text, Maybe ProtoInference.WorkerExecutionCost, ProtoInference.WorkerPlacementObservation)
+decodedWorkerOutput executableModel workerPid encodedResponse = do
   response <- either decodeFailure Right (decodeMessage encodedResponse)
   maybe (Right ()) Left (ceilingAcknowledgementFailure executableModel response)
   output <- workerOutputFromResponse response
+  placement <-
+    maybe
+      (Left (workerPlacementFailure model "the worker omitted its placement observation"))
+      Right
+      (view (field @"maybe'placementObservation") response)
+  unless
+    (view (field @"workerPid") placement == fromIntegral workerPid)
+    (Left (workerPlacementFailure model "the observation named a different worker process"))
+  unless
+    (view (field @"backend") placement == workerRequiredBackend model)
+    ( Left
+        ( workerPlacementFailure
+            model
+            ( "expected "
+                <> Text.pack (show (workerRequiredBackend model))
+                <> " and observed "
+                <> Text.pack (show (view (field @"backend") placement))
+            )
+        )
+    )
   unless
     ((workerCpuExecution <$> executionCpuParameters (modelExecutionShape model)) == view (field @"maybe'appliedCpuExecution") response)
     (Left (cpuConformanceFailure model "the observed weight precision or intra-op thread bound differs from the admitted profile"))
@@ -460,11 +496,49 @@ decodedWorkerOutput executableModel encodedResponse = do
       | Just stages <- view (field @"maybe'stages") measured,
         not (validExecutionStages measured stages) ->
           Left ErrorResponse {errorCode = "worker_cost_invalid", message = "the adapter reported inconsistent execution stages"}
-    _ -> Right (output, cost)
+    _ -> Right (output, cost, placement)
   where
     model = executableModelDescriptor executableModel
     decodeFailure reason =
       Left ErrorResponse {errorCode = "worker_decode_failed", message = Text.pack ("Unable to decode worker response: " <> reason)}
+
+workerRequiredBackend :: ModelDescriptor -> ProtoInference.WorkerBackend
+workerRequiredBackend model = case runtimeLane model of
+  AppleSiliconHost
+    | usesCpuWorkerExecution model -> ProtoInference.WORKER_BACKEND_CPU
+    | otherwise -> ProtoInference.WORKER_BACKEND_MPS
+  KindLinuxCpu -> ProtoInference.WORKER_BACKEND_CPU
+  KindLinuxGpuGpu -> ProtoInference.WORKER_BACKEND_CUDA
+  KindLinuxGpuShared -> ProtoInference.WORKER_BACKEND_CPU
+
+workerPlacementFailure :: ModelDescriptor -> Text -> ErrorResponse
+workerPlacementFailure model reason =
+  ErrorResponse
+    { errorCode = "engine_placement_failed",
+      message = "inference for " <> modelId model <> " could not confirm its placement: " <> reason
+    }
+
+reportWorkerPlacement :: Text -> ExecutableModel -> Word64 -> Maybe Text -> Maybe Text -> IO ()
+reportWorkerPlacement requestIdentity executable workerPid backend weightsDigest = do
+  daemonPid <- getProcessID
+  LazyChar8.putStrLn
+    ( "engineExecutionPlacement: "
+        <> encode
+          ( object
+              [ "request" .= requestIdentity,
+                "model" .= executableModelId executable,
+                "adapter" .= engineBindingAdapterId (executableModelEngine executable),
+                "lane" .= runtimeLaneId (runtimeLane (executableModelDescriptor executable)),
+                "daemonPid" .= (fromIntegral daemonPid :: Int),
+                "workerPid" .= workerPid,
+                "backend" .= backend,
+                "weightsSha256" .= weightsDigest,
+                "residentCeilingMib" .= executableModelResidentCeilingMib executable,
+                "deviceArenaMib" .= executableModelGpuVramArenaMib executable
+              ]
+          )
+    )
+  hFlush stdout
 
 cpuConformanceFailure :: ModelDescriptor -> Text -> ErrorResponse
 cpuConformanceFailure model reason =
@@ -486,9 +560,29 @@ validExecutionStages cost stages =
         && sum (map toInteger [view (field @"setupNanoseconds") stages, promptTime, decodeTime])
           == toInteger (view (field @"elapsedNanoseconds") cost)
 
-reportEngineCost :: Paths -> Text -> ExecutableModel -> ProtoInference.WorkerExecutionCost -> IO ()
-reportEngineCost paths requestIdentity executableModel cost = do
-  hardware <- executionHardware
+newEngineCpuTimingObservation :: Paths -> IO (IO (Maybe EngineCpuTimingContext))
+newEngineCpuTimingObservation paths =
+  case os of
+    "darwin" -> retainDarwinCpuTimingContext observeDarwin
+    "linux" -> pure observeLinux
+    _ -> pure (pure Nothing)
+  where
+    observeDarwin = do
+      output <- Invoke.tryClusterCommand paths Command.hostAppleCpuTimingContext
+      case first Text.pack output >>= parseDarwinCpuTimingContext . Text.pack of
+        Right observed -> pure (Just observed)
+        Left reason -> do
+          hPutStrLn stderr ("engine CPU timing context unavailable: " <> Text.unpack reason)
+          pure Nothing
+    observeLinux = do
+      observed <- observeLinuxCpuContext
+      pure $ case observed of
+        Right (cpu, quota, hardware@(_ : _)) -> Just (EngineCpuTimingContext hardware (show quota) (observedCpuThreads cpu))
+        _ -> Nothing
+
+reportEngineCost :: Paths -> Text -> ExecutableModel -> IO (Maybe EngineCpuTimingContext) -> ProtoInference.WorkerExecutionCost -> IO ()
+reportEngineCost paths requestIdentity executableModel observeTimingCpu cost = do
+  hardware <- observeTimingCpu
   device <-
     if runtimeLane model == KindLinuxGpuGpu
       then either (const Nothing) (Just . Text.strip . Text.pack) <$> Invoke.tryClusterCommand paths Command.hostNvidiaSmiProbe
@@ -510,15 +604,15 @@ reportEngineCost paths requestIdentity executableModel cost = do
   where
     model = executableModelDescriptor executableModel
     shape = modelExecutionShape model
-    context device (cpuModel, quota, threads) =
+    context device hardware =
       object
         [ "lane" .= runtimeLaneId (runtimeLane model),
           "engine" .= engineBindingAdapterId (executableModelEngine executableModel),
           "model" .= modelId model,
           "platform" .= (os <> "/" <> arch),
-          "cpuModel" .= cpuModel,
-          "cpuQuota" .= quota,
-          "availableCpuThreads" .= threads,
+          "cpuModel" .= timingCpuModel hardware,
+          "cpuQuota" .= timingCpuQuota hardware,
+          "availableCpuThreads" .= timingCpuThreads hardware,
           "device" .= device,
           "precision" .= (show . cpuWeightPrecision <$> executionCpuParameters shape),
           "threads" .= (cpuIntraOpThreads <$> executionCpuParameters shape),
@@ -527,21 +621,6 @@ reportEngineCost paths requestIdentity executableModel cost = do
           "generationBound" .= executionGenerationBound shape,
           "cache" .= ("fresh-engine-process, staged-weights, filesystem-cache-uncontrolled" :: Text)
         ]
-    executionHardware :: IO (Maybe ([Text], String, Int))
-    executionHardware
-      | os == "linux" = do
-          observed <- observeLinuxCpuContext
-          pure $ case observed of
-            Right (cpu, quota, hardware@(_ : _)) -> Just (hardware, show quota, observedCpuThreads cpu)
-            _ -> Nothing
-      | os == "darwin" = do
-          cpuModel <- Invoke.tryClusterCommand paths Command.hostAppleCpuModel
-          capacity <- Invoke.tryClusterCommand paths Command.hostAppleCpuProbe
-          pure $ do
-            name <- either (const Nothing) (Just . Text.strip . Text.pack) cpuModel
-            observed <- either (const Nothing) (either (const Nothing) Just . parseDarwinCpuExecution . Text.pack) capacity
-            if Text.null name then Nothing else Just ([name], "host performance cores", observedCpuThreads observed)
-      | otherwise = pure Nothing
     executionStagesJson :: ProtoInference.WorkerExecutionStages -> Value
     executionStagesJson stages =
       object
@@ -648,6 +727,7 @@ pythonEngineBootstrapManifestRequiredForTest =
 -- unit-check.
 runNativeWorker ::
   Text ->
+  (ProtoInference.WorkerExecutionCost -> IO ()) ->
   Paths ->
   Maybe WorkerModelCacheConfig ->
   ExecutableModel ->
@@ -655,7 +735,7 @@ runNativeWorker ::
   Maybe KVCache.KVCacheObservation ->
   Maybe Prefix.VerifiedConversationPrefix ->
   IO (Either WorkerFailure Text)
-runNativeWorker requestIdentity paths maybeModelCacheConfig executableModel request _cacheObservation _maybeVerifiedPrefix = do
+runNativeWorker requestIdentity reportCost paths maybeModelCacheConfig executableModel request _cacheObservation _maybeVerifiedPrefix = do
   started <- getMonotonicTimeNSec
   preparation <- prepareNativeArtifactInvocation
   case preparation of
@@ -751,7 +831,7 @@ runNativeWorker requestIdentity paths maybeModelCacheConfig executableModel requ
                       }
                 )
             )
-        NativeArtifactLaunched outcome exitCode stdoutOutput stderrOutput ->
+        NativeArtifactLaunched workerPid outcome exitCode stdoutOutput stderrOutput ->
           case outcome of
             EngineExceededCeiling resource ceilingMib observedMib ->
               pure
@@ -773,15 +853,29 @@ runNativeWorker requestIdentity paths maybeModelCacheConfig executableModel requ
               result <-
                 nativeRunnerResult model engineBinding request preparedCacheConfig exitCode stdoutOutput stderrOutput
               case result of
-                Right _
-                  | engineBindingAdapterId engineBinding == "llama-cpp-cli" -> do
-                      finished <- getMonotonicTimeNSec
-                      forM_ (llamaExecutionCost (finished - started) stderrOutput) (reportEngineCost paths requestIdentity executableModel)
-                _ -> pure ()
-              pure (first WorkerError result)
+                Left failure -> pure (workerFailed failure)
+                Right output -> do
+                  placement <- verifyNativePlacement workerPid stderrOutput
+                  case placement of
+                    Left reason -> pure (workerFailed (workerPlacementFailure model reason))
+                    Right () -> do
+                      when (engineBindingAdapterId engineBinding == "llama-cpp-cli") $ do
+                        finished <- getMonotonicTimeNSec
+                        forM_ (llamaExecutionCost (finished - started) stderrOutput) reportCost
+                      pure (Right output)
   where
     model = executableModelDescriptor executableModel
     engineBinding = executableModelEngine executableModel
+    verifyNativePlacement Nothing _ = pure (Left "the native worker process identity was unavailable")
+    verifyNativePlacement (Just pid) diagnostics =
+      case nativeWorkerBackend (runtimeMode model) (engineBindingAdapterId engineBinding) (Text.pack diagnostics) of
+        Left reason -> pure (Left reason)
+        Right backend -> do
+          let root = maybe (modelCacheRoot paths) (Text.unpack . workerModelCacheRoot) maybeModelCacheConfig
+          digest <- traverse (const (Identity.readModelCacheInventoryDigest (root </> Text.unpack (modelId model)))) backend
+          let weights = sequenceA digest
+          forM_ weights (reportWorkerPlacement requestIdentity executableModel (fromIntegral pid) backend)
+          pure (void weights)
     prepareNativeArtifactInvocation = do
       cacheReady <- ensureNativeRunnerContractCacheReady model maybeModelCacheConfig
       inputFileResult <-
@@ -933,7 +1027,7 @@ nativeModelCacheRelativeKeys ::
   WorkerModelCacheConfig ->
   IO [Text]
 nativeModelCacheRelativeKeys model modelCacheConfig
-  | modelId model `elem` nativeSnapshotModelIds = do
+  | modelCacheUsesSnapshot model = do
       let indexPath =
             Text.unpack (workerModelCacheRoot modelCacheConfig)
               </> Text.unpack (modelId model)
@@ -953,17 +1047,18 @@ nativeModelCacheEntryPresent path = do
 
 hydrateNativeModelCache :: ModelDescriptor -> WorkerModelCacheConfig -> IO ()
 hydrateNativeModelCache model modelCacheConfig = do
-  if modelId model `elem` nativeSnapshotModelIds
+  let snapshotBacked = modelCacheUsesSnapshot model
+  if snapshotBacked
     then hydrateNativeModelSnapshotCache model modelCacheConfig
     else mapM_ (downloadNativeModelCacheObject modelCacheConfig (modelId model)) (nativeModelCacheObjectKeys model)
-  when (not (null (nativeModelCacheObjectKeys model)) || modelId model `elem` nativeSnapshotModelIds) $ do
+  when (snapshotBacked || not (null (nativeModelCacheObjectKeys model))) $ do
     inventoryPresent <- nativeModelInventoryExists modelCacheConfig (modelId model)
     when inventoryPresent $
       downloadNativeModelCacheObject modelCacheConfig (modelId model) nativeArtifactInventoryName
 
 nativeModelCacheObjectKeys :: ModelDescriptor -> [Text]
 nativeModelCacheObjectKeys model
-  | modelId model `elem` ["audio-basic-pitch-coreml", "tool-audiveris"] =
+  | isPackageBackedNativeModel (modelId model) =
       []
   | modelId model == "speech-faster-whisper-ct2" =
       [ "config.json",
@@ -973,11 +1068,12 @@ nativeModelCacheObjectKeys model
       ]
   | otherwise = ["payload"]
 
-nativeSnapshotModelIds :: [Text]
-nativeSnapshotModelIds =
-  [ "image-apple-stable-diffusion-coreml",
-    "llm-qwen15-mlx"
-  ]
+-- The CTranslate2 runner retains its fixed local file contract.
+modelCacheUsesSnapshot :: ModelDescriptor -> Bool
+modelCacheUsesSnapshot model =
+  modelId model /= "speech-faster-whisper-ct2"
+    && not (isPackageBackedNativeModel (modelId model))
+    && modelSourceUsesSnapshot (downloadUrl model)
 
 nativeSnapshotIndexName :: Text
 nativeSnapshotIndexName = ".infernix-native-snapshot-files"
@@ -1411,6 +1507,48 @@ llamaExecutionCost elapsed stderrOutput = do
           Just (source, round (milliseconds * 1000000), fromInteger count)
     parseTiming _ _ _ = Nothing
 
+-- | Inspect the native process's inference diagnostics. Metal discovery alone
+-- can succeed even when the model runs on the CPU.
+nativeWorkerBackend :: RuntimeMode -> Text -> Text -> Either Text (Maybe Text)
+nativeWorkerBackend mode adapter diagnostics
+  | adapter == "llama-cpp-cli" =
+      selectedBackend
+        (any fullyOffloaded diagnosticLines && any metalComputeBuffer diagnosticLines)
+        "llama.cpp did not report full layer offload and a Metal compute buffer"
+  | adapter == "whisper-cpp-cli" =
+      selectedBackend
+        (any whisperMetal (Text.lines diagnostics))
+        "whisper.cpp did not select a Metal inference backend"
+  | adapter == "mlx-native" && mode == AppleSilicon =
+      selectedBackend
+        ("infernixNativeExecutionBackend: mlx-metal" `elem` Text.lines diagnostics)
+        "the MLX worker did not confirm Metal execution"
+  | otherwise = Right Nothing
+  where
+    diagnosticLines = Text.lines diagnostics
+    selectedBackend metalObserved failure
+      | mode /= AppleSilicon = Right (Just "WORKER_BACKEND_CPU")
+      | metalObserved = Right (Just "WORKER_BACKEND_METAL")
+      | otherwise = Left failure
+    fullyOffloaded line =
+      case dropWhile (/= "load_tensors:") (Text.words line) of
+        ["load_tensors:", "offloaded", layers, "layers", "to", "GPU"] ->
+          case Text.splitOn "/" layers of
+            [actual, total] -> actual == total && maybe False (> (0 :: Int)) (readMaybe (Text.unpack actual))
+            _ -> False
+        _ -> False
+    metalComputeBuffer line =
+      case dropWhile (/= "sched_reserve:") (Text.words line) of
+        ["sched_reserve:", device, "compute", "buffer", "size", "=", size, "MiB"] ->
+          metalDevice (Text.toLower device) && maybe False (> (0 :: Double)) (readMaybe (Text.unpack size))
+        _ -> False
+    whisperMetal line =
+      case Text.words (Text.toLower line) of
+        ["whisper_backend_init_gpu:", "using", device, "backend"] -> metalDevice device
+        _ -> False
+    metalDevice device =
+      device == "metal" || maybe False (\suffix -> not (Text.null suffix) && Text.all isDigit suffix) (Text.stripPrefix "mtl" device)
+
 nativeRunnerResult :: ModelDescriptor -> EngineBinding -> InferenceRequest -> Maybe WorkerModelCacheConfig -> ExitCode -> String -> String -> IO (Either ErrorResponse Text)
 nativeRunnerResult model engineBinding request maybeModelCacheConfig exitCode stdoutOutput stderrOutput =
   case exitCode of
@@ -1651,7 +1789,7 @@ runWorkerInvocation ::
   ExecutableModel ->
   ModelDescriptor ->
   ByteString.ByteString ->
-  IO (Either WorkerFailure ByteString.ByteString)
+  IO (Either WorkerFailure (CPid, ByteString.ByteString))
 runWorkerInvocation readAuthority paths executableModel model inputPayload = do
   processEnvironment <- Subprocess.clusterSubprocessEnv paths
   launchOutcome <-
@@ -1673,7 +1811,9 @@ runWorkerInvocation readAuthority paths executableModel model inputPayload = do
                   <> ": "
                   <> reason
             }
-      PythonWorkerLaunched outcome _exitCode stdoutOutput stderrOutput ->
+      PythonWorkerLaunchUnavailable reason ->
+        workerFailed (modelEnforcementUnavailableError model reason)
+      PythonWorkerLaunched workerPid outcome stdoutOutput stderrOutput ->
         case outcome of
           -- Phase 4 Sprint 4.37: a measured ceiling breach travels as the typed
           -- 'InferenceError' the sampler produced, exactly like the native
@@ -1691,7 +1831,7 @@ runWorkerInvocation readAuthority paths executableModel model inputPayload = do
           EngineOutputCaptureFailed outputStream reason ->
             workerFailed (modelOutputCaptureFailedError model outputStream reason)
           EngineExited ExitSuccess ->
-            Right stdoutOutput
+            Right (workerPid, stdoutOutput)
           EngineExited _ ->
             workerFailed
               ErrorResponse
@@ -1770,7 +1910,8 @@ buildWorkerRequest paths maybeModelCacheConfig executableModel request cacheObse
                                 set (field @"conversationPrefixHash") verifiedHash $
                                   set (field @"kvCacheDisposition") dispositionLabel $
                                     set (field @"maybe'cpuExecution") cpuExecution $
-                                      setWorkerModelCacheFields maybeModelCacheConfig defMessage
+                                      set (field @"requiredBackend") (workerRequiredBackend model) $
+                                        setWorkerModelCacheFields maybeModelCacheConfig defMessage
   where
     model = executableModelDescriptor executableModel
     engineBinding = executableModelEngine executableModel

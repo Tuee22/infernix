@@ -117,6 +117,7 @@ data KVCacheRequestSeed = KVCacheRequestSeed
   { kvSeedTenantId :: Text,
     kvSeedContextId :: Text,
     kvSeedModelId :: Text,
+    kvSeedPromptMessageId :: Text,
     kvSeedPrefixHash :: PrefixHash,
     kvSeedConversationLogOffset :: Int
   }

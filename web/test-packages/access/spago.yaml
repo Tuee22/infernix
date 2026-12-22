@@ -1,0 +1,11 @@
+package:
+  name: infernix-web-access-tests
+  dependencies: []
+  test:
+    main: Infernix.Web.AuthSpec
+    dependencies:
+      - effect
+      - infernix-web
+      - infernix-web-test-support
+      - prelude
+      - spec

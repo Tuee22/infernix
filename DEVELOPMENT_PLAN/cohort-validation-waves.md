@@ -26,17 +26,8 @@
 
 | Wave | Phase | Chosen accelerator | Paired lane | Gate | State |
 |------|-------|--------------------|-------------|------|-------|
-| V1 | 1 | apple-silicon | native arm64 linux-cpu | 1.63 | Pending |
-| V2 | 2 | apple-silicon | native arm64 linux-cpu | 2.20 | Pending |
-| V3 | 3 | apple-silicon | native arm64 linux-cpu | 3.19 | Pending |
-| V4 | 4 | apple-silicon | native arm64 linux-cpu | 4.54, 4.55, 4.56 | Pending |
-| V5 | 5 | apple-silicon | native arm64 linux-cpu | 5.14, 5.15 | Pending |
-| V6 | 6 | apple-silicon | native arm64 linux-cpu | 6.57 | Pending |
-| V7 | 7 | apple-silicon | native arm64 linux-cpu | 7.35, 7.36 | Pending |
-| V8 | 8 | apple-silicon | native arm64 linux-cpu | 8.16 | Pending |
-| V9 | 9 | apple-silicon | native arm64 linux-cpu | 9.13 | Pending |
-| V10 | 10 | linux-gpu | native amd64 linux-cpu | 10.1 | Pending |
-| V11 | 11 | CPU aggregation | native linux-cpu | 11.1 | Pending |
+| V10 | 10 | linux-gpu | native amd64 linux-cpu | 10.1 | Native CUDA and amd64 CPU lanes required |
+| V11 | 11 | CPU aggregation | native linux-cpu | 11.1 | Requires compatible Apple and CUDA candidate evidence and their native CPU receipts |
 
 ### Shared closure runs
 
@@ -83,6 +74,15 @@ commit, or an outcome — the account of how a run went belongs to nothing in th
 | 7 | `apple-silicon` | `infernix test all` + native-arm64 `linux-cpu` full suite | `04c4fee97e31ef2b2be03fd146644f85b8b2f1fe` + uncommitted changes; source inventory SHA-256 `507e2ebd44473c3e34f4459bc17c078dfe1a7b02b7fe58ddb09aeb512ce2d3cb` | PASS; Apple `run-o3gQ8b`, CPU `run-JuzbKG` |
 | 8 | `apple-silicon` | `infernix test all` + native-arm64 `linux-cpu` full suite | `04c4fee97e31ef2b2be03fd146644f85b8b2f1fe` + uncommitted changes; source inventory SHA-256 `507e2ebd44473c3e34f4459bc17c078dfe1a7b02b7fe58ddb09aeb512ce2d3cb` | PASS; Apple `run-o3gQ8b`, CPU `run-JuzbKG` |
 | 9 | `apple-silicon` | `infernix test all` + native-arm64 `linux-cpu` full suite | `04c4fee97e31ef2b2be03fd146644f85b8b2f1fe` + uncommitted changes; source inventory SHA-256 `507e2ebd44473c3e34f4459bc17c078dfe1a7b02b7fe58ddb09aeb512ce2d3cb` | PASS; Apple `run-o3gQ8b`, CPU `run-JuzbKG` |
+| 1 | `apple-silicon` | `infernix test all` + native-arm64 `linux-cpu`, verified through Phase 1 | `359a384025aa56fee2760826296dbd654494a74d` + uncommitted changes; source inventory SHA-256 `e2aec5e7f96dfc072cba38c86e9adaed91638c597a3ff00f8599eaf8324ae3d7` | PASS through Phase 1; Apple `run-ZsWLt2` aggregate exit 1, 21/22 browser tests; CPU `run-CrkgAf` aggregate exit 0, 62/62 checks and 22/22 browser tests |
+| 2 | `apple-silicon` | `infernix test all` + native-arm64 `linux-cpu`, verified through Phase 2 | `359a384025aa56fee2760826296dbd654494a74d` + uncommitted changes, source inventory SHA-256 `e23c8fbbc5c684032b8a68bd93e12da15f53222130fd81f42d594b926bcba220` | PASS through Phase 2. Apple `run-ZKFLzj`, aggregate exit 1, 21/22 browser tests. CPU `run-o4272l`, aggregate exit 0, 62/62 checks, 22/22 browser tests. |
+| 3 | `apple-silicon` | `infernix test all` + native-arm64 `linux-cpu`, verified through Phase 3 | `359a384025aa56fee2760826296dbd654494a74d` + uncommitted changes, source inventory SHA-256 `1cf0ce324d48f826525ef9f0ad85f72300a05e500a329adfa700d336984b69f9` | PASS through Phase 3. Apple `run-FLJOk0`, aggregate exit 1, 60/64 checks, 21/22 browser tests. CPU `run-L8fAqp`, aggregate exit 1, 63/64 checks, 21/22 browser tests. |
+| 4 | `apple-silicon` | `infernix test all` + native-arm64 `linux-cpu`, verified through Phase 4 | `359a384025aa56fee2760826296dbd654494a74d` + uncommitted changes, source inventory SHA-256 `4d40877b661e600882ee0a19ae235c20b5246a4e46aaea59e0282431655f0bef` | PASS through Phase 4. Apple M1 `run-XjRVkr`. ARM64 CPU `run-XxWduu`. |
+| 5 | `apple-silicon` | `infernix test all` + native-arm64 `linux-cpu`, verified through Phase 5 | `359a384025aa56fee2760826296dbd654494a74d` + uncommitted changes, source inventory SHA-256 `4d40877b661e600882ee0a19ae235c20b5246a4e46aaea59e0282431655f0bef` | PASS through Phase 5. Apple M1 `run-XjRVkr`. ARM64 CPU `run-XxWduu`. |
+| 6 | `apple-silicon` | `infernix test all` + native-arm64 `linux-cpu`, verified through Phase 6 | `359a384025aa56fee2760826296dbd654494a74d` + uncommitted changes, source inventory SHA-256 `4d40877b661e600882ee0a19ae235c20b5246a4e46aaea59e0282431655f0bef` | PASS through Phase 6. Apple M1 `run-XjRVkr`. ARM64 CPU `run-XxWduu`. |
+| 7 | `apple-silicon` | `infernix test all` + native-arm64 `linux-cpu`, verified through Phase 7 | `359a384025aa56fee2760826296dbd654494a74d` + uncommitted changes, source inventory SHA-256 `4d40877b661e600882ee0a19ae235c20b5246a4e46aaea59e0282431655f0bef` | PASS through Phase 7. Apple M1 `run-XjRVkr`. ARM64 CPU `run-XxWduu`. |
+| 8 | `apple-silicon` | `infernix test all` + native-arm64 `linux-cpu`, verified through Phase 8 | `359a384025aa56fee2760826296dbd654494a74d` + uncommitted changes, source inventory SHA-256 `4d40877b661e600882ee0a19ae235c20b5246a4e46aaea59e0282431655f0bef` | PASS through Phase 8. Apple M1 `run-XjRVkr`. ARM64 CPU `run-XxWduu`. |
+| 9 | `apple-silicon` | `infernix test all` + native-arm64 `linux-cpu`, verified through Phase 9 | `359a384025aa56fee2760826296dbd654494a74d` + uncommitted changes, source inventory SHA-256 `4d40877b661e600882ee0a19ae235c20b5246a4e46aaea59e0282431655f0bef` | PASS through Phase 9. Apple M1 `run-XjRVkr`. ARM64 CPU `run-XxWduu`. |
 
 ## Cadence Rule
 
@@ -94,20 +94,8 @@ Wave numbering operationalizes Section Q of
 > required full-suite evidence. A validation-only residual is queued as a wave and does not require
 > ad hoc machine switching before that wave is scheduled.
 
-The operational form of that rule — identical to the copy in Section Q of
-[development_plan_standards.md](development_plan_standards.md) — is:
-
-> **Implement in natural phase order on whichever single machine is present, and validate each phase
-> on exactly one accelerator plus `linux-cpu` — never both accelerators.** Every open phase has two
-> independent axes. *Code-side closure* (Axis 1) is the implementation plus the machine-independent
-> gate set — `cabal build all`, `cabal test infernix-unit`, `cabal test infernix-haskell-style`,
-> `infernix lint files/docs/chart/proto`, `infernix docs check`, the web unit suite, and
-> `poetry run check-code`; completed in natural order on one machine, it is the gate to begin the
-> *next* phase's implementation. *Single-accelerator sign-off* (Axis 2) is the hardware-specific
-> full-suite for the phase's one chosen accelerator (`apple-silicon` Metal/Core ML, or `linux-gpu`
-> CUDA) plus `linux-cpu`; it is the gate for `Done`. A phase never requires the other accelerator.
-> Cross-accelerator contracts are split across sibling per-accelerator phases or merged by a later
-> `linux-cpu`-only aggregation phase that re-runs no accelerator lane.
+Section Q of [development_plan_standards.md](development_plan_standards.md#q-single-accelerator-phase-validation-and-forward-only-cohorts)
+defines the owner-scoped code-side gates and the paired full-suite requirement for `Done`.
 
 Waves enforce that boundary explicitly. Contributors and assistants land code on the locally
 available cohort during the active wave and record only the phase's chosen accelerator plus
@@ -118,7 +106,7 @@ available cohort during the active wave and record only the phase's chosen accel
 The Wave Table is the sole open-cohort index. Phase 0 has no accelerator gate.
 Phase status remains in [README.md](README.md#current-phase-overview).
 
-The Phase 7 row for Apple run `run-o3gQ8b` and CPU run `run-JuzbKG` is the recorded attestation for 7.30–7.34. V7 covers the additional recovery and generated-result criteria. The recorded CUDA and native amd64 CPU browser pass predates these criteria. No release-candidate coverage is asserted until V11 verifies compatible inputs and required per-row outcomes.
+The Phase 7 row for Apple run `run-o3gQ8b` and CPU run `run-JuzbKG` is the recorded attestation for 7.30–7.34. Apple run `run-XjRVkr` and CPU run `run-XxWduu` cover recovery and generated results for 7.35–7.36. The recorded CUDA and native amd64 CPU browser pass predates these criteria. No release-candidate coverage is asserted until V11 verifies compatible inputs and required per-row outcomes.
 
 For new closure evidence, append a compact attestation recording the tested source or build, lane and device context, checks performed, and outcomes. Agents rebuild packages and images as appropriate before testing each lane. A skipped required check blocks closure. Detailed receipts and logs are optional after the run; an attestation depends on trust in the runner.
 

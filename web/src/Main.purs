@@ -40,6 +40,9 @@ import Generated.Contracts
 import Infernix.Web.ArtifactTransport
   ( UploadedArtifact
   , bindArtifactTransport
+  , bindGeneratedResultControls
+  , preserveGeneratedResultControls
+  , preserveGrantedArtifactPreviews
   , refreshUploadDraftBindings
   )
 import Infernix.Web.Artifacts
@@ -272,6 +275,8 @@ main = do
   bindArtifactTransport refs.artifactsRoot (handleUploadedArtifact stateRef refs) (handleArtifactError refs)
   -- The Files view reuses the same upload/download transport, plus list + delete.
   bindArtifactTransport refs.filesRoot (handleUploadedArtifact stateRef refs) (handleArtifactError refs)
+  bindGeneratedResultControls refs.chatRoot (handleArtifactError refs)
+  bindGeneratedResultControls refs.filesRoot (handleArtifactError refs)
   bindFilesActions refs.filesRoot (handleDeletedFile stateRef refs) (handleArtifactError refs)
   bindDashboardRefresh (refreshDashboards stateRef refs)
   scheduleDashboardRefresh stateRef refs
@@ -1275,37 +1280,41 @@ renderServerMessage message stateRef refs = do
     ServerDraftMapSnapshot _ -> renderChatSection refs state
     ServerDraftMapPatch _ -> renderChatSection refs state
     ServerArtifactReady _ -> renderArtifactsSection refs state
-    ServerInferenceProgress _ -> renderChatSection refs state
+    ServerInferenceProgress _ -> pure unit
     ServerError _ -> pure unit
 
 renderChatSection :: Refs -> AppState -> Effect Unit
 renderChatSection refs state =
-  renderChatView
-    refs.document
-    refs.chatRoot
-    { activeContextId: state.activeContextId
-    , selectedModelId: state.selectedModelId
-    , models: state.models
-    , newContextDialogOpen: state.newContextDialogOpen
-    }
-    state.chat
+  preserveGeneratedResultControls refs.chatRoot (state.authenticated && state.route == RouteChat) $
+    renderChatView
+      refs.document
+      refs.chatRoot
+      { activeContextId: state.activeContextId
+      , selectedModelId: state.selectedModelId
+      , models: state.models
+      , newContextDialogOpen: state.newContextDialogOpen
+      }
+      state.chat
 
 renderArtifactsSection :: Refs -> AppState -> Effect Unit
 renderArtifactsSection refs state = do
-  renderArtifactsView
-    refs.document
-    refs.artifactsRoot
-    { activeContextId: state.activeContextId }
-    state.artifacts
+  preserveGrantedArtifactPreviews refs.artifactsRoot (state.authenticated && state.route == RouteArtifacts) $
+    renderArtifactsView
+      refs.document
+      refs.artifactsRoot
+      { activeContextId: state.activeContextId }
+      state.artifacts
   refreshUploadDraftBindings refs.artifactsRoot
 
 renderFilesSection :: Refs -> AppState -> Effect Unit
 renderFilesSection refs state = do
-  renderFilesView
-    refs.document
-    refs.filesRoot
-    { activeContextId: state.activeContextId }
-    state.files
+  preserveGeneratedResultControls refs.filesRoot (state.authenticated && state.route == RouteFiles) $
+    preserveGrantedArtifactPreviews refs.filesRoot (state.authenticated && state.route == RouteFiles) $
+      renderFilesView
+        refs.document
+        refs.filesRoot
+        { activeContextId: state.activeContextId }
+        state.files
   refreshUploadDraftBindings refs.filesRoot
 
 renderSummary :: Refs -> AppState -> Effect Unit

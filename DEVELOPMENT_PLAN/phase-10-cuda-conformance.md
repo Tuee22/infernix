@@ -2,7 +2,7 @@
 
 **Status**: Blocked — Sprint 10.1; see [wave V10](cohort-validation-waves.md#wave-table).
 
-**Blocked by**: Sprint 9.13 code-side closure.
+**Blocked by**: Access to native amd64 CUDA and native amd64 Linux CPU for [Wave V10](cohort-validation-waves.md#wave-table).
 
 **Referenced by**: [README.md](README.md), [cohort-validation-waves.md](cohort-validation-waves.md)
 
@@ -11,7 +11,7 @@
 ## Sprint 10.1: Verify CUDA on the release candidate [Blocked]
 
 **Status**: Blocked
-**Blocked by**: Sprint 9.13 code-side closure
+**Blocked by**: Access to the native CUDA and paired CPU lanes named in [Wave V10](cohort-validation-waves.md#wave-table).
 **Implementation**: `src/Infernix/Validation.hs`, `test/integration/Spec.hs`, `web/playwright`
 **Docs to update**: [Contract](../documents/engineering/testing.md), [wave inventory](cohort-validation-waves.md)
 

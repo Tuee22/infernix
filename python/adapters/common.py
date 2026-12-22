@@ -44,13 +44,16 @@ except ModuleNotFoundError:  # pragma: no cover - exercised before proto generat
 __all__ = [
     "AdapterContext",
     "ArtifactResult",
+    "BackendPlacementError",
     "ConversationTurn",
     "TextResult",
+    "WorkerPlacement",
     "DEMO_OBJECTS_BUCKET",
     "download_demo_object",
     "inference_pb2",
     "materialize_temp_input",
     "normalized_input_text",
+    "require_torch_backend",
     "run_artifact_adapter",
     "run_model_bootstrap_from_argv",
     "run_check_code",
@@ -188,9 +191,20 @@ class TextExecutionStages:
 
 
 @dataclass(frozen=True)
+class WorkerPlacement:
+    backend: str
+    weights_dir: Path
+
+
+class BackendPlacementError(RuntimeError):
+    pass
+
+
+@dataclass(frozen=True)
 class TextResult:
     text: str
     positions: int
+    placement: WorkerPlacement
     weight_dtype: Any = None
     stages: TextExecutionStages | None = None
 
@@ -233,6 +247,7 @@ class AdapterContext:
     conversation_prefix: tuple[ConversationTurn, ...]
     conversation_prefix_hash: str
     kv_cache_disposition: str
+    required_backend: str
     cpu_execution: CpuExecution | None = None
 
     def prompt_turns(self) -> list[ConversationTurn]:
@@ -266,6 +281,51 @@ class AdapterContext:
                 "produced it is malformed"
             )
         return self.device_mib
+
+
+def require_torch_backend(torch_module: Any, context: AdapterContext) -> str:
+    backend = context.required_backend
+    if backend == "cpu" and context.cpu_execution is not None:
+        return backend
+    if backend == "mps" and torch_module.backends.mps.is_available():
+        return backend
+    if backend == "cuda" and torch_module.cuda.is_available():
+        return backend
+    raise BackendPlacementError(f"the admitted {backend} backend is unavailable")
+
+
+def _worker_backends() -> dict[str, int]:
+    return {
+        "cpu": inference_pb2.WORKER_BACKEND_CPU,
+        "mps": inference_pb2.WORKER_BACKEND_MPS,
+        "cuda": inference_pb2.WORKER_BACKEND_CUDA,
+    }
+
+
+def _required_backend(request: inference_pb2.WorkerRequest) -> str:
+    for backend, code in _worker_backends().items():
+        if request.required_backend == code:
+            return backend
+    raise BackendPlacementError("the request has no admitted backend")
+
+
+def _placement_observation(
+    context: AdapterContext, placement: WorkerPlacement | None
+) -> Any:
+    from adapters.model_cache import model_inventory_digest
+
+    if placement is None:
+        raise BackendPlacementError("the adapter omitted its placement observation")
+    if placement.backend != context.required_backend:
+        raise BackendPlacementError(
+            f"the admitted {context.required_backend} backend produced "
+            f"output on {placement.backend}"
+        )
+    return inference_pb2.WorkerPlacementObservation(
+        backend=_worker_backends()[placement.backend],
+        worker_pid=os.getpid(),
+        weights_sha256=model_inventory_digest(placement.weights_dir),
+    )
 
 
 def _decode_request() -> inference_pb2.WorkerRequest:
@@ -373,6 +433,8 @@ def _adapter_error_code(exc: Exception) -> str:
 
     if isinstance(exc, model_cache.ModelCacheNotPopulated):
         return "model_cache_not_populated"
+    if isinstance(exc, BackendPlacementError):
+        return "engine_placement_failed"
     return "adapter_failed"
 
 
@@ -380,7 +442,7 @@ def normalized_input_text(value: str) -> str:
     return " ".join(value.split())
 
 
-def run_context_adapter(transform: Callable[[AdapterContext], str | TextResult]) -> int:
+def run_context_adapter(transform: Callable[[AdapterContext], TextResult]) -> int:
     request = _decode_request()
     _isolate_protobuf_stdout()
     # Phase 4 Sprint 4.42: the limit is read back before any weight loads —
@@ -397,34 +459,31 @@ def run_context_adapter(transform: Callable[[AdapterContext], str | TextResult])
         started = time.monotonic_ns()
         result = transform(context)
         elapsed = time.monotonic_ns() - started
-        output_text = result.text if isinstance(result, TextResult) else result
         response = inference_pb2.WorkerResponse(
-            output_text=output_text,
+            output_text=result.text,
             ceiling_acknowledgement=acknowledgement,
+            placement_observation=_placement_observation(context, result.placement),
         )
-        if isinstance(result, TextResult):
-            if result.positions <= 0 or elapsed <= 0:
-                raise RuntimeError(
-                    "engine cost requires positive positions and elapsed time"
+        if result.positions <= 0 or elapsed <= 0:
+            raise RuntimeError(
+                "engine cost requires positive positions and elapsed time"
+            )
+        response.execution_cost.positions = result.positions
+        response.execution_cost.elapsed_nanoseconds = elapsed
+        if result.stages is not None:
+            stages = result.stages
+            response.execution_cost.stages.CopyFrom(
+                inference_pb2.WorkerExecutionStages(
+                    setup_nanoseconds=elapsed
+                    - stages.prompt_nanoseconds
+                    - stages.generation_nanoseconds,
+                    prompt_positions=stages.prompt_positions,
+                    prompt_nanoseconds=stages.prompt_nanoseconds,
+                    generation_positions=stages.generation_positions,
+                    generation_nanoseconds=stages.generation_nanoseconds,
                 )
-            response.execution_cost.positions = result.positions
-            response.execution_cost.elapsed_nanoseconds = elapsed
-            if result.stages is not None:
-                stages = result.stages
-                response.execution_cost.stages.CopyFrom(
-                    inference_pb2.WorkerExecutionStages(
-                        setup_nanoseconds=elapsed
-                        - stages.prompt_nanoseconds
-                        - stages.generation_nanoseconds,
-                        prompt_positions=stages.prompt_positions,
-                        prompt_nanoseconds=stages.prompt_nanoseconds,
-                        generation_positions=stages.generation_positions,
-                        generation_nanoseconds=stages.generation_nanoseconds,
-                    )
-                )
+            )
         if context.cpu_execution is not None:
-            if not isinstance(result, TextResult):
-                raise RuntimeError("CPU text adapter omitted its observed weight dtype")
             response.applied_cpu_execution.CopyFrom(
                 context.cpu_execution.acknowledgement(result.weight_dtype)
             )
@@ -459,6 +518,8 @@ class ArtifactResult:
     data: bytes
     content_type: str
     suffix: str
+    placement: WorkerPlacement | None = None
+    weight_dtype: Any = None
 
 
 def run_artifact_adapter(transform: Callable[[AdapterContext], ArtifactResult]) -> int:
@@ -485,16 +546,16 @@ def run_artifact_adapter(transform: Callable[[AdapterContext], ArtifactResult]) 
                 "artifact adapter returned empty bytes; refusing to publish a "
                 "non-real (empty) inference artifact"
             )
+        placement = _placement_observation(context, artifact.placement)
         object_ref = _upload_demo_object(context, artifact)
         response = inference_pb2.WorkerResponse(
             object_ref=object_ref,
             ceiling_acknowledgement=acknowledgement,
+            placement_observation=placement,
         )
         if context.cpu_execution is not None:
-            import torch
-
             response.applied_cpu_execution.CopyFrom(
-                context.cpu_execution.acknowledgement(torch.get_default_dtype())
+                context.cpu_execution.acknowledgement(artifact.weight_dtype)
             )
     except Exception as exc:  # pragma: no cover - surfaced through worker tests
         # Phase 4 Sprint 4.42: the acknowledgement rides every response, not
@@ -1203,30 +1264,46 @@ def _run_apple_native_runner_contract_check(runner_path: Path) -> None:
 
 
 def run_check_code() -> int:
+    arguments = sys.argv[1:]
+    if arguments not in ([], ["--static"], ["--runtime-unit"], ["--cache-unit"]):
+        raise SystemExit("usage: check-code [--static|--runtime-unit|--cache-unit]")
     project_root = Path(__file__).resolve().parent.parent
     env = {"MYPYPATH": str(generated_proto_root)}
-    commands = [
-        [sys.executable, "-m", "mypy", "--strict", "adapters"],
-        [sys.executable, "-m", "black", "--check", "adapters"],
-        [sys.executable, "-m", "ruff", "check", "adapters"],
-        [
-            sys.executable,
-            "-m",
-            "unittest",
-            "adapters.test_model_cache",
-            "adapters.test_model_bootstrap_inventory",
-            "adapters.test_transformers_prompt",
-            "adapters.test_demucs_segment",
-            "adapters.test_vllm_device_arena",
-        ],
+    runtime_tests = [
+        "adapters.test_model_bootstrap_inventory",
+        "adapters.test_transformers_prompt",
+        "adapters.test_demucs_segment",
+        "adapters.test_vllm_device_arena",
     ]
+    cache_tests = ["adapters.test_model_cache"]
+    if arguments == ["--static"]:
+        sources = sorted(
+            str(path.relative_to(project_root))
+            for path in (project_root / "adapters").glob("*.py")
+            if not path.name.startswith("test_")
+        )
+        test_modules = []
+    elif arguments:
+        test_modules = runtime_tests if arguments == ["--runtime-unit"] else cache_tests
+        sources = [module.replace(".", "/") + ".py" for module in test_modules]
+    else:
+        sources = ["adapters"]
+        test_modules = cache_tests + runtime_tests
+    commands = [
+        [sys.executable, "-m", "mypy", "--strict", *sources],
+        [sys.executable, "-m", "black", "--check", *sources],
+        [sys.executable, "-m", "ruff", "check", *sources],
+    ]
+    if test_modules:
+        commands.append([sys.executable, "-m", "unittest", *test_modules])
     for command in commands:
         subprocess.run(command, cwd=project_root, check=True, env=env)
-    _run_realness_ast_check(project_root / "adapters")
-    _run_native_runner_realness_check(project_root / "native-runners")
-    _run_apple_native_runner_contract_check(
-        project_root / "native-runners" / "apple_native_runner.py"
-    )
+    if not arguments or arguments == ["--static"]:
+        _run_realness_ast_check(project_root / "adapters")
+        _run_native_runner_realness_check(project_root / "native-runners")
+        _run_apple_native_runner_contract_check(
+            project_root / "native-runners" / "apple_native_runner.py"
+        )
     return 0
 
 
@@ -1263,6 +1340,7 @@ def load_adapter_context(request: inference_pb2.WorkerRequest) -> AdapterContext
         ),
         conversation_prefix_hash=cast(str, request.conversation_prefix_hash),
         kv_cache_disposition=cast(str, request.kv_cache_disposition),
+        required_backend=_required_backend(request),
         cpu_execution=_decode_cpu_execution(request),
         context_length=int(request.execution_shape.context_length),
         batch_size=int(request.execution_shape.batch_size),

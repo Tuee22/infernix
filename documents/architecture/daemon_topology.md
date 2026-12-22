@@ -646,7 +646,12 @@ resolution of this doc.
 
 ## Recovery validation
 
-Exercise restart of the single coordinator and durable redelivery to an eligible engine. Verify one observable terminal result, including when duplicate compute occurs. One engine per machine and distinct member identities apply throughout recovery.
+Use the calibrated model's verified weights and queue two durable prompts. Hold the request producer
+for the fixture context and restart the single coordinator during the publish attempt. Hold the
+result producer and restart again during writeback. Verify the replacement acknowledges the same
+broker message and dispatches the queued prompt using the recovered prefix. After interrupting the
+engine that owns a running prompt, observe redelivery of that prompt and one terminal append. One
+engine per machine and distinct member identities apply throughout recovery.
 
 ## Cross-References
 

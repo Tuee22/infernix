@@ -1,0 +1,9 @@
+package:
+  name: infernix-web-test-support
+  dependencies:
+    - aff
+    - effect
+    - identity
+    - newtype
+    - prelude
+    - spec

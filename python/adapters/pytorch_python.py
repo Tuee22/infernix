@@ -8,26 +8,15 @@ from typing import Any
 from adapters.common import (
     AdapterContext,
     ArtifactResult,
+    BackendPlacementError,
+    WorkerPlacement,
     download_demo_object,
     materialize_temp_input,
+    require_torch_backend,
     run_artifact_adapter,
     run_setup_from_argv,
 )
 from adapters.model_cache import get_model_path
-
-
-def _preferred_torch_device(torch_module: Any, context: AdapterContext) -> str:
-    if context.cpu_execution is not None:
-        return "cpu"
-    mps_backend = getattr(getattr(torch_module, "backends", object()), "mps", None)
-    if mps_backend is not None and mps_backend.is_available():
-        return "mps"
-    cuda_available = getattr(
-        getattr(torch_module, "cuda", object()), "is_available", None
-    )
-    if cuda_available is not None and cuda_available():
-        return "cuda"
-    return "cpu"
 
 
 def _demucs_inference_options(model: Any, device: str) -> dict[str, Any]:
@@ -165,7 +154,7 @@ def _generate_bark(context: AdapterContext) -> ArtifactResult:
     # generation completed with real audio at about 6.02 GiB. Keep that bound
     # inside the adapter so arbitrary prompt length cannot escape the model's
     # declared 8 GiB execution ceiling.
-    device = _preferred_torch_device(torch, context)
+    device = require_torch_backend(torch, context)
     dtype = (
         context.cpu_execution.torch_dtype(torch)
         if context.cpu_execution is not None
@@ -193,7 +182,11 @@ def _generate_bark(context: AdapterContext) -> ArtifactResult:
     audio_array = audio.to(device="cpu", dtype=torch.float32).numpy().squeeze()
     scipy.io.wavfile.write(buffer, sample_rate, audio_array)
     return ArtifactResult(
-        data=buffer.getvalue(), content_type="audio/wav", suffix=".wav"
+        data=buffer.getvalue(),
+        content_type="audio/wav",
+        suffix=".wav",
+        placement=WorkerPlacement(audio.device.type, weights_dir),
+        weight_dtype=model.dtype,
     )
 
 
@@ -201,7 +194,7 @@ def _separate_sources(context: AdapterContext) -> ArtifactResult:
     try:
         import soundfile
         import torch
-        from demucs.apply import apply_model
+        from demucs.apply import BagOfModels, apply_model
         from demucs.states import load_model
     except ImportError as exc:
         raise RuntimeError(
@@ -210,7 +203,7 @@ def _separate_sources(context: AdapterContext) -> ArtifactResult:
         ) from exc
     weights_dir = get_model_path(context.model_id)
     checkpoint_path = weights_dir / "payload"
-    device = _preferred_torch_device(torch, context)
+    device = require_torch_backend(torch, context)
     input_audio = download_demo_object(context.input_object_ref)
     audio_array, sample_rate = soundfile.read(
         io.BytesIO(input_audio),
@@ -236,11 +229,27 @@ def _separate_sources(context: AdapterContext) -> ArtifactResult:
             f"unable to load source-separation model from {checkpoint_path}"
         ) from exc
     model.eval()
-    # Wave I real-output fix: run separation on the GPU/MPS accelerator; demucs
-    # `apply_model` moves the model and per-chunk tensors to the named device.
-    stems = apply_model(
-        model, waveform.unsqueeze(0), **_demucs_inference_options(model, device)
-    )[0]
+    # Demucs can combine accelerator segments into a CPU tensor. Observe each
+    # forward output before Demucs transfers it back to the input device.
+    observed = set[tuple[str, Any]]()
+
+    def observe_forward(member: Any, _inputs: Any, output: Any) -> None:
+        observed.add((output.device.type, next(member.parameters()).dtype))
+
+    members = model.models if isinstance(model, BagOfModels) else [model]
+    hooks = [member.register_forward_hook(observe_forward) for member in members]
+    try:
+        stems = apply_model(
+            model, waveform.unsqueeze(0), **_demucs_inference_options(model, device)
+        )[0]
+    finally:
+        for hook in hooks:
+            hook.remove()
+    if len(observed) != 1:
+        raise BackendPlacementError(
+            "Demucs did not observe one backend and weight dtype"
+        )
+    observed_backend, observed_dtype = observed.pop()
     archive = io.BytesIO()
     with zipfile.ZipFile(archive, "w") as bundle:
         for index, source_name in enumerate(model.sources):
@@ -255,7 +264,11 @@ def _separate_sources(context: AdapterContext) -> ArtifactResult:
             soundfile.write(stem_buffer, stem_audio, sample_rate, format="WAV")
             bundle.writestr(f"{source_name}.wav", stem_buffer.getvalue())
     return ArtifactResult(
-        data=archive.getvalue(), content_type="application/zip", suffix=".zip"
+        data=archive.getvalue(),
+        content_type="application/zip",
+        suffix=".zip",
+        placement=WorkerPlacement(observed_backend, weights_dir),
+        weight_dtype=observed_dtype,
     )
 
 
@@ -270,7 +283,7 @@ def _separate_open_unmix(context: AdapterContext) -> ArtifactResult:
             "install the prebuilt host wheels for the source-separation engine."
         ) from exc
     weights_dir = get_model_path(context.model_id)
-    device = _preferred_torch_device(torch, context)
+    device = require_torch_backend(torch, context)
     input_audio = download_demo_object(context.input_object_ref)
     audio_array, sample_rate = soundfile.read(
         io.BytesIO(input_audio),
@@ -309,7 +322,11 @@ def _separate_open_unmix(context: AdapterContext) -> ArtifactResult:
             soundfile.write(stem_buffer, stem_audio, sample_rate, format="WAV")
             bundle.writestr(f"{source_name}.wav", stem_buffer.getvalue())
     return ArtifactResult(
-        data=archive.getvalue(), content_type="application/zip", suffix=".zip"
+        data=archive.getvalue(),
+        content_type="application/zip",
+        suffix=".zip",
+        placement=WorkerPlacement(estimates.device.type, weights_dir),
+        weight_dtype=next(separator.parameters()).dtype,
     )
 
 
@@ -321,6 +338,7 @@ def _transcribe_mt3(context: AdapterContext) -> ArtifactResult:
 
     try:
         import librosa
+        import torch
     except ImportError as exc:
         raise RuntimeError(
             "librosa/torch are not installed in this engine venv; "
@@ -345,7 +363,7 @@ def _transcribe_mt3(context: AdapterContext) -> ArtifactResult:
     else:
         raise RuntimeError(f"unsupported mt3 model id {context.model_id!r}")
 
-    device = "cpu" if context.cpu_execution is not None else "cuda"
+    device = require_torch_backend(torch, context)
     input_audio = download_demo_object(context.input_object_ref)
     temp_wav = materialize_temp_input(input_audio, ".wav")
     audio, _sample_rate = librosa.load(temp_wav, sr=16000, mono=True)
@@ -364,7 +382,17 @@ def _transcribe_mt3(context: AdapterContext) -> ArtifactResult:
     midi.save(midi_path)
     with open(midi_path, "rb") as handle:
         midi_bytes = handle.read()
-    return ArtifactResult(data=midi_bytes, content_type="audio/midi", suffix=".mid")
+    observed_model = (
+        model._model if context.model_id == "music-mt3-infer" else model.model
+    )
+    parameter = next(observed_model.parameters())
+    return ArtifactResult(
+        data=midi_bytes,
+        content_type="audio/midi",
+        suffix=".mid",
+        placement=WorkerPlacement(parameter.device.type, weights_dir),
+        weight_dtype=parameter.dtype,
+    )
 
 
 def _transcribe_piano(context: AdapterContext) -> ArtifactResult:
@@ -388,17 +416,25 @@ def _transcribe_piano(context: AdapterContext) -> ArtifactResult:
         ) from exc
     weights_dir = get_model_path(context.model_id)
     checkpoint = str(weights_dir / "payload")
-    device = _preferred_torch_device(torch, context)
+    device = require_torch_backend(torch, context)
     input_audio = download_demo_object(context.input_object_ref)
     temp_wav = materialize_temp_input(input_audio, ".wav")
     audio, _ = librosa.load(temp_wav, sr=16000, mono=True)
     with tempfile.NamedTemporaryFile(suffix=".mid", delete=False) as handle:
         midi_path = handle.name
     transcriptor = PianoTranscription(device=device, checkpoint_path=checkpoint)
+    transcriptor.model.to(device)
     transcriptor.transcribe(audio, midi_path)
     with open(midi_path, "rb") as handle:
         midi_bytes = handle.read()
-    return ArtifactResult(data=midi_bytes, content_type="audio/midi", suffix=".mid")
+    parameter = next(transcriptor.model.parameters())
+    return ArtifactResult(
+        data=midi_bytes,
+        content_type="audio/midi",
+        suffix=".mid",
+        placement=WorkerPlacement(parameter.device.type, weights_dir),
+        weight_dtype=parameter.dtype,
+    )
 
 
 def main() -> int:

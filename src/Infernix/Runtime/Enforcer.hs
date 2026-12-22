@@ -1,3 +1,6 @@
+{-# LANGUAGE OverloadedStrings #-}
+{-# LANGUAGE TypeApplications #-}
+
 module Infernix.Runtime.Enforcer
   ( EngineExecutionPlan,
     refineCompiledRuntimePlan,
@@ -5,11 +8,14 @@ module Infernix.Runtime.Enforcer
   )
 where
 
-import Control.Exception (bracket)
-import Control.Monad (filterM)
+import Control.Concurrent.MVar (MVar, modifyMVarMasked, newMVar)
+import Control.Exception (bracket, mask, try)
+import Control.Monad (filterM, forM_, when)
 import Data.ByteString qualified as ByteString
+import Data.Either (fromRight)
 import Data.List (sort)
 import Data.Map.Strict qualified as Map
+import Data.Maybe (isJust)
 import Data.Text qualified as Text
 import Data.Time (getCurrentTime)
 import Infernix.Cluster.Command qualified as Command
@@ -19,8 +25,12 @@ import Infernix.DemoConfig (observeAppleHostMemoryPartition)
 import Infernix.ExecutionPlan
   ( CompiledRuntimePlan,
     RefinementErrors,
+    RuntimePlan,
+    compiledPlacementRoutes,
     compiledPlanPlacementEnforcementShape,
     compiledPlanRuntimeMode,
+    engineRouteMemberId,
+    lookupExecutableModel,
     refineRuntimePlan,
   )
 import Infernix.ExecutionPlan.Internal
@@ -52,7 +62,7 @@ import Infernix.Objects.Layout qualified as ObjLayout
 import Infernix.Objects.Upload qualified as ObjectUpload
 import Infernix.Runtime.CappedEngine
   ( EngineExecutionPlan,
-    newEngineExecutionPlan,
+    newEngineExecutionPlanWithAdmission,
     observeNvidiaDeviceVramMib,
     probeNvidiaVramSampler,
     verifyPhysicalFootprintSampler,
@@ -63,11 +73,12 @@ import Infernix.Runtime.Enforcer.Internal (observeLinuxCpuExecution, parseDarwin
 import Infernix.Runtime.Worker
   ( WorkerModelCacheConfig (workerModelCacheRoot),
     loadWorkerModelCacheConfig,
+    newEngineCpuTimingObservation,
     workerObjectUploadConfig,
   )
 import Infernix.Types (CpuExecution (observedCpuThreads), HostMemoryPartition, ModelDescriptor (modelId), ModelExecutionShape (executionNativeThreads))
 import Infernix.Web.Contracts (ObjectRef (objectBucket, objectKey))
-import Network.HTTP.Client (defaultManagerSettings, newManager)
+import Network.HTTP.Client (HttpException, defaultManagerSettings, newManager)
 import System.Directory
   ( doesDirectoryExist,
     doesFileExist,
@@ -76,21 +87,21 @@ import System.Directory
     removeFile,
   )
 import System.FilePath ((</>))
-import System.IO (hClose, hPutStrLn, openBinaryTempFile, stderr)
+import System.IO (hClose, hFlush, hPutStrLn, openBinaryTempFile, stderr, stdout)
 import System.Info (os)
 
 -- | Probe the enforcement mechanisms named by a compiled plan and refine it
 -- into the only value accepted by the engine launch boundary. Probe results
 -- are observations, not permanent assumptions: each watchdog still fails
 -- closed if its sampler disappears during an execution.
--- | The authority is minted here, with the plan it serializes, and nowhere
--- else. Returning the pair is what makes concurrent reuse of one refined plan
--- unrepresentable: a caller has no way to obtain a second token.
+-- | Mint one execution authority. A request for a placement whose staging was
+-- pending may observe its publication before trying to execute.
 refineCompiledRuntimePlan ::
   Paths ->
   CompiledRuntimePlan ->
+  Text.Text ->
   IO (Either RefinementErrors EngineExecutionPlan)
-refineCompiledRuntimePlan paths compiledPlan = do
+refineCompiledRuntimePlan paths compiledPlan memberId = do
   -- Phase 4 Sprint 4.41: readiness consumes the lane's declared strength
   -- before probing or minting execution authority. A production contract that
   -- requires prevention cannot become ready through a detection-only resolver;
@@ -104,6 +115,28 @@ refineCompiledRuntimePlan paths compiledPlan = do
             )
         )
     Right () -> pure ()
+  enforcement <- observePlacementEnforcement paths compiledPlan
+  (observeRequirement, observeStagedRequirement) <- modelRequirementObservers paths compiledPlan
+  let placements = Map.elems (compiledPlacements compiledPlan)
+      belongsToMember = any ((== memberId) . engineRouteMemberId) . compiledPlacementRoutes
+  observed <- traverse (observePlacementRequirement observeRequirement) placements
+  let initial = Map.fromList observed
+  case refineObservedRequirements enforcement initial compiledPlan of
+    Left errors -> pure (Left errors)
+    Right runtimePlan -> do
+      let pending =
+            Map.fromList
+              [ (name, placement)
+              | (placement, (name, StagePending _)) <- zip placements observed,
+                belongsToMember placement
+              ]
+      observations <- newMVar initial
+      observeTimingCpu <- newEngineCpuTimingObservation paths
+      let reconcile = reconcileStagedPlacement paths compiledPlan observeStagedRequirement pending observations
+      Right <$> newEngineExecutionPlanWithAdmission runtimePlan observeTimingCpu reconcile
+
+observePlacementEnforcement :: Paths -> CompiledRuntimePlan -> IO [PlacementObservation]
+observePlacementEnforcement paths compiledPlan = do
   -- Phase 4 Sprint 4.34: which samplers to probe is derived from the runtime
   -- mode, the declared budget, and whether the model uses the device — not from
   -- a resource the placement carries, because after the admission split it
@@ -156,29 +189,67 @@ refineCompiledRuntimePlan paths compiledPlan = do
     if needsNvidiaSampler
       then observeNvidiaDeviceVramMib
       else pure Nothing
-  let observations =
-        [ placementObservation
-            observedHostPartition
-            hostSamplerAvailable
-            podSamplerAvailable
-            outerLimitMib
-            nvidiaSamplerAvailable
-            observedVramMib
-            (modelId (placementDescriptor placement))
-            shape
-        | (placement, Just shape) <- shapedPlacements
-        ]
-  -- Phase 4 Sprint 4.39: the requirement is derived here, on the machine that
-  -- holds the artifact and will execute the work, from that artifact's own
-  -- bytes. A model this machine cannot derive a requirement for is refused by
-  -- name inside 'refineRuntimePlan' rather than admitted on a constant.
-  requirementObservations <- observeModelRequirements paths compiledPlan
-  case refineRuntimePlan
-    (RuntimeObservation observations requirementObservations)
-    compiledPlan of
-    Left errors -> pure (Left errors)
-    Right runtimePlan ->
-      Right <$> newEngineExecutionPlan runtimePlan
+  pure
+    [ placementObservation
+        observedHostPartition
+        hostSamplerAvailable
+        podSamplerAvailable
+        outerLimitMib
+        nvidiaSamplerAvailable
+        observedVramMib
+        (modelId (placementDescriptor placement))
+        shape
+    | (placement, Just shape) <- shapedPlacements
+    ]
+
+data ModelRequirementState
+  = ObservedRequirement ModelRequirementObservation
+  | StagePending Text.Text
+
+observePlacementRequirement :: (ModelDescriptor -> IO ModelRequirementState) -> CompiledPlacement -> IO (Text.Text, ModelRequirementState)
+observePlacementRequirement observeRequirement placement = do
+  let model = placementDescriptor placement
+  (modelId model,) <$> observeRequirement model
+
+refineObservedRequirements :: [PlacementObservation] -> Map.Map Text.Text ModelRequirementState -> CompiledRuntimePlan -> Either RefinementErrors RuntimePlan
+refineObservedRequirements enforcement states =
+  refineRuntimePlan (RuntimeObservation enforcement (map requirement (Map.toList states)))
+  where
+    requirement (_, ObservedRequirement observed) = observed
+    requirement (name, StagePending reason) = RefinedModelRequirementObservation name (Left reason)
+
+reconcileStagedPlacement ::
+  Paths ->
+  CompiledRuntimePlan ->
+  (ModelDescriptor -> IO ModelRequirementState) ->
+  Map.Map Text.Text CompiledPlacement ->
+  MVar (Map.Map Text.Text ModelRequirementState) ->
+  (RuntimePlan -> IO ()) ->
+  Text.Text ->
+  IO ()
+reconcileStagedPlacement paths compiledPlan observeRequirement pending observations publish name =
+  forM_ (Map.lookup name pending) $ \placement -> do
+    admitted <- mask $ \restore ->
+      modifyMVarMasked observations $ \previous ->
+        case Map.lookup name previous of
+          Just (StagePending _) -> do
+            observed <- restore (observeRequirement (placementDescriptor placement))
+            case observed of
+              StagePending _ -> pure (previous, False)
+              ObservedRequirement _ -> do
+                enforcement <- restore (observePlacementEnforcement paths compiledPlan)
+                let updated = Map.insert name observed previous
+                case refineObservedRequirements enforcement updated compiledPlan of
+                  Left errors -> do
+                    hPutStrLn stderr ("engine admission refresh failed: " <> show errors)
+                    pure (previous, False)
+                  Right runtimePlan -> do
+                    publish runtimePlan
+                    pure (updated, isJust (lookupExecutableModel name runtimePlan))
+          _ -> pure (previous, False)
+    when admitted $ do
+      putStrLn ("engineModelAdmissionReady: " <> Text.unpack name)
+      hFlush stdout
 
 observeCpuExecution :: Paths -> IO (Either Text.Text CpuExecution)
 observeCpuExecution paths =
@@ -189,13 +260,13 @@ observeCpuExecution paths =
       pure (either (Left . Text.pack) (parseDarwinCpuExecution . Text.pack) output)
     platform -> pure (Left (Text.pack ("CPU execution observation is unavailable on " <> platform)))
 
--- | Derive one memory requirement per placed model from the artifact this
--- machine has staged for it.
-observeModelRequirements ::
+-- | Startup can derive from a local generation. Deferred admission observes
+-- the coordinator's durable publication and derives from that checkpoint.
+modelRequirementObservers ::
   Paths ->
   CompiledRuntimePlan ->
-  IO [ModelRequirementObservation]
-observeModelRequirements paths compiledPlan = do
+  IO (ModelDescriptor -> IO ModelRequirementState, ModelDescriptor -> IO ModelRequirementState)
+modelRequirementObservers paths compiledPlan = do
   maybeCacheConfig <- loadWorkerModelCacheConfig paths (compiledPlanRuntimeMode compiledPlan)
   let cacheRoot =
         maybe
@@ -207,14 +278,40 @@ observeModelRequirements paths compiledPlan = do
     if any (requiresCpu . placementDescriptor) placements
       then fmap Just <$> observeCpuExecution paths
       else pure (Right Nothing)
-  traverse (observeOne cacheRoot maybeCacheConfig cpuObservation) placements
+  manager <- newManager defaultManagerSettings
+  let observe = observeOne maybeCacheConfig manager cpuObservation
+      localArtifact = resolveStagedArtifact cacheRoot . Text.unpack . modelId
+  pure (observe localArtifact, observe (const (pure StagedArtifactAbsent)))
   where
     requiresCpu model = usesCpuWorkerExecution model || usesNativeCpuThreads model
-    observeOne cacheRoot maybeCacheConfig cpuObservation placement = do
-      let model = placementDescriptor placement
-          modelCpu = if requiresCpu model then cpuObservation else Right Nothing
-      derived <- either (pure . Left) (observeArtifact cacheRoot maybeCacheConfig model . workerCpu model) modelCpu
-      pure (RefinedModelRequirementObservation (modelId model) (admittedShape model <$> modelCpu <*> derived))
+    observeOne maybeCacheConfig manager cpuObservation localArtifact model = do
+      let modelCpu = if requiresCpu model then cpuObservation else Right Nothing
+          complete result = ObservedRequirement (RefinedModelRequirementObservation (modelId model) result)
+      case modelCpu of
+        Left reason -> pure (complete (Left reason))
+        Right cpu -> do
+          let finishDerivation = complete . fmap (admittedShape model cpu)
+          selection <- localArtifact model
+          case selection of
+            StagedArtifactSelected path -> finishDerivation <$> deriveModelRequirementWithCpu (workerCpu model cpu) model path
+            StagedArtifactRefused reason -> pure (complete (Left reason))
+            StagedArtifactAbsent ->
+              case maybeCacheConfig of
+                Nothing -> pure (complete (Left "this machine holds no model-cache configuration, so no artifact could be read"))
+                Just cacheConfig -> do
+                  now <- getCurrentTime
+                  let uploadConfig = workerObjectUploadConfig cacheConfig
+                  -- The coordinator publishes readiness only after verifying
+                  -- the staged objects. Derive the grant from their bytes.
+                  stage <- try @HttpException (ObjectUpload.observeObjectViaPresignedHead uploadConfig manager now (ObjLayout.modelReadySentinelKey (modelId model)))
+                  case stage of
+                    Right ObjectUpload.ObjectHeadPresent -> do
+                      derived <- try @HttpException (deriveFromStagedObject finishDerivation (workerCpu model cpu) uploadConfig manager now model)
+                      pure (fromRight stageUnobservable derived)
+                    Right ObjectUpload.ObjectHeadMissing -> pure (StagePending "the coordinator has not published staged checkpoint readiness for the model")
+                    Right (ObjectUpload.ObjectHeadUnavailable _) -> pure stageUnobservable
+                    Left _ -> pure stageUnobservable
+    stageUnobservable = StagePending "the staged checkpoint could not be observed"
     workerCpu model cpu
       | usesCpuWorkerExecution model = cpu
       | otherwise = Nothing
@@ -225,94 +322,55 @@ observeModelRequirements paths compiledPlan = do
           }
       )
 
-    observeArtifact cacheRoot maybeCacheConfig model cpu = do
-      selection <- resolveStagedArtifact cacheRoot (Text.unpack (modelId model))
-      case selection of
-        -- The local cache is hydrated per request, so at daemon start it is
-        -- usually empty. The coordinator has already staged the object,
-        -- though, and a tensor table lives in the artifact's first few
-        -- kilobytes, so the requirement is derived from a ranged read of the
-        -- staged object rather than by downloading a checkpoint this machine
-        -- may never run.
-        StagedArtifactAbsent -> deriveFromStagedObject cpu maybeCacheConfig model
-        StagedArtifactSelected artifactPath -> deriveModelRequirementWithCpu cpu model artifactPath
-        -- Phase 4 Sprint 4.50: the local and remote paths now refuse the same
-        -- layouts for the same reasons. A warm cache holding several shards
-        -- used to select the first one by sort order and report its tensor
-        -- table as the whole requirement, so the same model admitted against a
-        -- smaller number once its cache was populated than it did cold — the
-        -- one condition under which the admission mattered least.
-        StagedArtifactRefused reason -> pure (Left reason)
-
-    deriveFromStagedObject cpu maybeCacheConfig model =
-      case maybeCacheConfig of
-        Nothing ->
-          pure
-            ( Left
-                ( Text.pack
-                    "this machine holds no model-cache configuration, so no artifact could be read"
-                )
-            )
-        Just cacheConfig -> do
-          manager <- newManager defaultManagerSettings
-          now <- getCurrentTime
-          let uploadConfig = workerObjectUploadConfig cacheConfig
-              payloadRef =
-                ObjLayout.modelObjectKey (modelId model) (Text.pack "payload")
-          -- The single-file layout is asked for directly, because its key is
-          -- known without a listing and a listing is a capability this process
-          -- may not have. Only a model that is /not/ staged that way needs the
-          -- prefix enumerated, and a listing that cannot be performed then says
-          -- so rather than reporting an absent object.
-          payloadPresent <-
-            ObjectUpload.objectExistsViaPresignedHead uploadConfig manager now payloadRef
-          selected <-
-            if payloadPresent
-              then pure (Right (objectKey payloadRef))
-              else do
-                listed <-
-                  ObjectUpload.listObjectKeysWithPresignedUrl
-                    uploadConfig
-                    manager
-                    now
-                    (objectBucket payloadRef)
-                    (modelId model <> Text.pack "/")
-                pure (listed >>= selectStagedCheckpointKey)
-          case selected of
-            Left reason -> pure (Left reason)
-            Right checkpointKey -> do
-              fetched <-
-                ObjectUpload.getObjectPrefixWithPresignedUrl
-                  uploadConfig
-                  manager
-                  now
-                  payloadRef {objectKey = checkpointKey}
-                  artifactHeaderStagedPrefixBytes
-              case fetched of
-                Nothing ->
-                  pure
-                    ( Left
-                        ( Text.pack "the staged object "
-                            <> checkpointKey
-                            <> Text.pack " could not be read"
-                        )
-                    )
-                Just (prefixBytes, artifactBytes)
-                  | artifactIsTorchZip prefixBytes -> do
-                      edges <-
-                        ObjectUpload.getObjectEdgesWithPresignedUrl
-                          uploadConfig
-                          manager
-                          now
-                          payloadRef {objectKey = checkpointKey}
-                          artifactHeaderStagedPrefixBytes
-                          artifactHeaderStagedSuffixBytes
-                      pure $ case edges of
-                        Nothing -> Left (Text.pack "the staged checkpoint's bounded edges do not identify one object version")
-                        Just (prefix, suffix, total) -> deriveModelRequirementFromStagedEdgesWithCpu cpu model total prefix suffix
-                  | otherwise ->
-                      withArtifactPrefixFile prefixBytes $ \prefixPath ->
-                        deriveModelRequirementFromStagedPrefixWithCpu cpu model prefixPath artifactBytes
+    deriveFromStagedObject finishDerivation cpu uploadConfig manager now model = do
+      let payloadRef = ObjLayout.modelObjectKey (modelId model) "payload"
+      -- The single-file layout is asked for directly, because its key is
+      -- known without a listing and a listing is a capability this process
+      -- may not have. Only a model that is /not/ staged that way needs the
+      -- prefix enumerated, and a listing that cannot be performed then says
+      -- so rather than reporting an absent object.
+      payloadHead <- ObjectUpload.observeObjectViaPresignedHead uploadConfig manager now payloadRef
+      selected <-
+        case payloadHead of
+          ObjectUpload.ObjectHeadPresent -> pure (Right (Right (objectKey payloadRef)))
+          ObjectUpload.ObjectHeadUnavailable _ -> pure (Left "the staged payload could not be observed")
+          ObjectUpload.ObjectHeadMissing ->
+            fmap selectStagedCheckpointKey
+              <$> ObjectUpload.listObjectKeysWithPresignedUrl
+                uploadConfig
+                manager
+                now
+                (objectBucket payloadRef)
+                (modelId model <> "/")
+      case selected of
+        Left reason -> pure (StagePending reason)
+        Right (Left reason) -> pure (finishDerivation (Left reason))
+        Right (Right checkpointKey) -> do
+          fetched <-
+            ObjectUpload.getObjectPrefixWithPresignedUrl
+              uploadConfig
+              manager
+              now
+              payloadRef {objectKey = checkpointKey}
+              artifactHeaderStagedPrefixBytes
+          case fetched of
+            Nothing -> pure (StagePending ("the staged object " <> checkpointKey <> " could not be read"))
+            Just (prefixBytes, artifactBytes)
+              | artifactIsTorchZip prefixBytes -> do
+                  edges <-
+                    ObjectUpload.getObjectEdgesWithPresignedUrl
+                      uploadConfig
+                      manager
+                      now
+                      payloadRef {objectKey = checkpointKey}
+                      artifactHeaderStagedPrefixBytes
+                      artifactHeaderStagedSuffixBytes
+                  pure $ case edges of
+                    Nothing -> StagePending "the staged checkpoint's bounded edges do not identify one object version"
+                    Just (prefix, suffix, total) -> finishDerivation (deriveModelRequirementFromStagedEdgesWithCpu cpu model total prefix suffix)
+              | otherwise ->
+                  withArtifactPrefixFile prefixBytes $ \prefixPath ->
+                    finishDerivation <$> deriveModelRequirementFromStagedPrefixWithCpu cpu model prefixPath artifactBytes
 
 -- | Phase 4 Sprint 4.43 — choose the checkpoint among a model's staged objects.
 --

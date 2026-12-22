@@ -213,7 +213,7 @@ import Infernix.ExecutionPlan
 import Infernix.ExecutionPlan.Window qualified as Window
 import Infernix.HostConfig qualified as HostConfig
 import Infernix.MachineContract (SystemContractDigest, systemContractDigestText)
-import Infernix.Models (modelRequiresInputObject)
+import Infernix.Models (isMultiFileModelRepoUrl, isPackageBackedNativeModel, modelRequiresInputObject, modelSourceUsesSnapshot)
 import Infernix.Objects.Layout qualified as ObjLayout
 import Infernix.Objects.Presigned qualified as Presigned
 import Infernix.Python (ensurePoetryExecutable)
@@ -224,8 +224,11 @@ import Infernix.Runtime.Cancellation qualified as Cancellation
 import Infernix.Runtime.CappedEngine
   ( EngineExecutionPlan,
     engineExecutionCancellations,
+    engineExecutionCpuTimingContext,
     engineExecutionRuntimePlan,
     engineExecutionTraceToken,
+    reconcileEngineExecutionPlan,
+    snapshotEngineExecutionPlan,
     withIdentifiedEngineExecution,
   )
 import Infernix.Runtime.KVCache qualified as KVCache
@@ -905,12 +908,18 @@ handleConversationStreamMessage contextIdValue reducerStateRef seenMessageIdsRef
           case stepReducer state conversationMessage of
             StepAdvanced advanced patch -> (advanced, Just patch)
             StepDropped unchanged -> (unchanged, Nothing)
-        forM_ maybePatch $ \patch ->
+        forM_ maybePatch $ \patch -> do
           sendMessage
             ( Contracts.ServerConversationPatch
                 contextIdValue
                 patch
             )
+          case conversationEvent of
+            Contracts.ConversationUserPromptEvent _ ->
+              sendMessage (Contracts.ServerInferenceProgress contextIdValue messageId 0)
+            Contracts.ConversationInferenceResultEvent result ->
+              sendMessage (Contracts.ServerInferenceProgress contextIdValue (Contracts.inferenceResultUserPromptMessageId result) 1)
+            _ -> pure ()
   sendAck connection (envelopeMessageId envelope)
 
 data DemoClientMessagePublication = DemoClientMessagePublication
@@ -1595,9 +1604,8 @@ drainInferenceTopic paths capability maybeEngineKVCache =
     CoordinatorTopicCapability {} ->
       ioError
         (userError "coordinator topic capability cannot execute inference")
-    EngineTopicCapability executionPlan compiledDaemon requestTopicValue _ -> do
+    EngineTopicCapability enginePlan compiledDaemon requestTopicValue _ -> do
       let runtimeMode = daemonTopicCapabilityRuntimeMode capability
-          runtimePlan = engineExecutionRuntimePlan executionPlan
           resultTopicValue = compiledDaemonResultTopic compiledDaemon
           requestDirectory = topicDirectoryPath paths requestTopicValue
       requestDirectoryPresent <- doesDirectoryExist requestDirectory
@@ -1616,7 +1624,15 @@ drainInferenceTopic paths capability maybeEngineKVCache =
               err
             removeFile requestPath
           Right protoRequest -> do
+            current <- snapshotEngineExecutionPlan enginePlan
             let modelIdValue = view ProtoInferenceFields.requestModelId protoRequest
+                compiledPlan = runtimePlanCompiledPlan (engineExecutionRuntimePlan current)
+            executionPlan <-
+              case modelExecutionDeadlineMillis runtimeMode compiledPlan modelIdValue of
+                Left _ -> pure current
+                Right deadlineMillis ->
+                  fromMaybe current <$> timeout (fromInteger (deadlineMillis * 1000)) (reconcileEngineExecutionPlan current modelIdValue)
+            let runtimePlan = engineExecutionRuntimePlan executionPlan
                 maybeRejection =
                   if Text.null modelIdValue
                     then Just (emptyModelIdRejectionResult runtimeMode protoRequest)
@@ -1625,7 +1641,7 @@ drainInferenceTopic paths capability maybeEngineKVCache =
               case maybeRejection of
                 Just rejection -> pure rejection
                 Nothing ->
-                  case executableRequestRouteAuthorization capability modelIdValue of
+                  case authorizeEngineRequestRoute runtimePlan compiledDaemon requestTopicValue modelIdValue of
                     Left err ->
                       pure
                         ( modelNotExecutableRejectionResult
@@ -3061,9 +3077,11 @@ consumeTopicSession transport paths capability maybeEngineKVCache = do
           when shuttingDown (throwIO err)
   where
     handleConsumerEnvelope connection envelope = do
-      outcome <- executeEnvelope envelope
+      (outcome, cgroupRefusal) <- executeEnvelope envelope
       case Cancellation.settlementDisposition (Cancellation.settleExecution outcome) of
-        Cancellation.AcknowledgeMessage -> sendAck connection (envelopeMessageId envelope)
+        Cancellation.AcknowledgeMessage -> do
+          sendAck connection (envelopeMessageId envelope)
+          forM_ cgroupRefusal (reportCgroupSettlement "engineCgroupRefusalAcknowledged: request=")
         Cancellation.RedeliverMessage -> sendNegativeAck connection (envelopeMessageId envelope)
         Cancellation.LeaveUnacknowledged -> pure ()
     executeEnvelope envelope =
@@ -3081,7 +3099,7 @@ consumeTopicSession transport paths capability maybeEngineKVCache = do
                 <> ": "
                 <> decodeError
             )
-          pure Cancellation.OutcomeFailed
+          pure (Cancellation.OutcomeFailed, Nothing)
         Right decodedRequest ->
           handleDecodedRequest decodedRequest
     handleDecodedRequest decodedRequest =
@@ -3097,7 +3115,7 @@ consumeTopicSession transport paths capability maybeEngineKVCache = do
                 coordinatorPlan
                 decodedRequest
                 rejection
-                >> pure Cancellation.OutcomeFailed
+                >> pure (Cancellation.OutcomeFailed, Nothing)
             Nothing -> do
               selectedBatchTopicValue <-
                 case batchTopicForRequest runtimeMode coordinatorPlan decodedRequest of
@@ -3120,59 +3138,43 @@ consumeTopicSession transport paths capability maybeEngineKVCache = do
                 batchOptions
                 (view ProtoInferenceFields.requestId decodedRequest)
                 (encodeMessage decodedRequest)
-              pure Cancellation.OutcomeCompleted
-        EngineTopicCapability executionPlan compiledDaemon _ _ -> do
-          -- The serialization that used to live here is now inside
-          -- 'publishedResultFromRequest', so the spool path cannot reach engine
-          -- execution unguarded.
+              pure (Cancellation.OutcomeCompleted, Nothing)
+        EngineTopicCapability enginePlan compiledDaemon engineTopic _ -> do
           do
-            let runtimePlan = engineExecutionRuntimePlan executionPlan
-                modelIdValue = view ProtoInferenceFields.requestModelId decodedRequest
+            let modelIdValue = view ProtoInferenceFields.requestModelId decodedRequest
                 requestIdValue = view ProtoInferenceFields.requestId decodedRequest
-            let maybeRejection =
-                  if Text.null modelIdValue
-                    then Just (emptyModelIdRejectionResult runtimeMode decodedRequest)
-                    else memoryAdmissionRejection runtimeMode runtimePlan modelIdValue decodedRequest
-            publishedResult <-
-              case maybeRejection of
-                Just rejection -> pure rejection
-                Nothing ->
-                  case executableRequestRouteAuthorization capability modelIdValue of
-                    Left err ->
-                      pure
-                        ( modelNotExecutableRejectionResult
-                            runtimeMode
-                            (Text.pack err)
-                            decodedRequest
-                        )
-                    Right () ->
-                      case modelExecutionDeadlineMillis runtimeMode (runtimePlanCompiledPlan runtimePlan) modelIdValue of
-                        Left err ->
-                          pure (modelNotExecutableRejectionResult runtimeMode (Text.pack err) decodedRequest)
-                        Right deadlineMillis -> do
-                          outcome <-
-                            try @Cancellation.ExecutionCancelled $
-                              timeout
-                                (fromInteger (deadlineMillis * 1000))
-                                (publishedResultFromRequest (Just transport) paths runtimeMode executionPlan maybeEngineKVCache decodedRequest)
+                compiledPlan = runtimePlanCompiledPlan (engineExecutionRuntimePlan enginePlan)
+                reject reason = modelNotExecutableRejectionResult runtimeMode reason decodedRequest
+                memoryRefusal plan = memoryAdmissionRejection runtimeMode (engineExecutionRuntimePlan plan) modelIdValue decodedRequest
+                execute = do
+                  executionPlan <- reconcileEngineExecutionPlan enginePlan modelIdValue
+                  case memoryRefusal executionPlan of
+                    Just rejection -> pure rejection
+                    Nothing ->
+                      case authorizeEngineRequestRoute (engineExecutionRuntimePlan executionPlan) compiledDaemon engineTopic modelIdValue of
+                        Left err -> pure (reject (Text.pack err))
+                        Right () -> publishedResultFromRequest (Just transport) paths runtimeMode executionPlan maybeEngineKVCache decodedRequest
+                executeWithinDeadline =
+                  case modelExecutionDeadlineMillis runtimeMode compiledPlan modelIdValue of
+                    Left err -> do
+                      current <- snapshotEngineExecutionPlan enginePlan
+                      pure (fromMaybe (reject (Text.pack err)) (memoryRefusal current))
+                    Right deadlineMillis -> do
+                      -- Admission recovery and execution share the broker request's
+                      -- existing deadline. A cancellation settles terminally.
+                      outcome <- try @Cancellation.ExecutionCancelled (timeout (fromInteger (deadlineMillis * 1000)) execute)
+                      case outcome of
+                        Left Cancellation.ExecutionCancelled -> do
                           cancelledAt <- getCurrentTime
-                          pure $
-                            case outcome of
-                              -- A cancellation is terminal: it is published and
-                              -- acknowledged, never redelivered.
-                              Left Cancellation.ExecutionCancelled ->
-                                cancelledExecutionResult runtimeMode cancelledAt decodedRequest
-                              Right finished ->
-                                fromMaybe
-                                  ( modelNotExecutableRejectionResult
-                                      runtimeMode
-                                      ( "execution exceeded its derived deadline of "
-                                          <> Text.pack (show deadlineMillis)
-                                          <> " ms"
-                                      )
-                                      decodedRequest
-                                  )
-                                  finished
+                          pure (cancelledExecutionResult runtimeMode cancelledAt decodedRequest)
+                        Right (Just finished) -> pure finished
+                        Right Nothing -> do
+                          current <- snapshotEngineExecutionPlan enginePlan
+                          pure (fromMaybe (reject ("execution exceeded its derived deadline of " <> Text.pack (show deadlineMillis) <> " ms")) (memoryRefusal current))
+            publishedResult <-
+              if Text.null modelIdValue
+                then pure (emptyModelIdRejectionResult runtimeMode decodedRequest)
+                else executeWithinDeadline
             -- Phase 7 Sprint 7.14 follow-on (2026-05-30): one-line trace per
             -- engine-side inference so the host daemon log surfaces the
             -- request id, resolved model id, and final status. Diagnoses
@@ -3202,7 +3204,16 @@ consumeTopicSession transport paths capability maybeEngineKVCache = do
               resultOptions
               (requestId publishedResult)
               (encodeMessage (domainResultToProto publishedResult))
-            pure (executionOutcomeOfResult publishedResult)
+            let cgroupRefusal =
+                  case inferenceError (payload publishedResult) of
+                    Just ModelMemoryLimitExceeded {inferenceErrorSource = source}
+                      | source == cgroupMemoryHeadroomSource -> Just (requestId publishedResult)
+                    _ -> Nothing
+            forM_ cgroupRefusal (reportCgroupSettlement "engineCgroupRefusalPublished: request=")
+            pure (executionOutcomeOfResult publishedResult, cgroupRefusal)
+    reportCgroupSettlement prefix requestIdentity = do
+      putStrLn (prefix <> Text.unpack requestIdentity)
+      hFlush stdout
     requestTopicValue = daemonTopicCapabilityTopic capability
     runtimeMode = daemonTopicCapabilityRuntimeMode capability
     subscriptionType = serviceConsumerSubscriptionType capability
@@ -3605,15 +3616,17 @@ runResultBridgeLoop transport compiledPlan = do
         )
     case sessionResult of
       Right _ -> threadDelay 1_000_000
-      Left err -> do
-        hPutStrLn
-          stderr
-          ( "result-bridge session for "
-              <> Text.unpack resultTopicValue
-              <> " failed:\n"
-              <> displayException err
-          )
-        threadDelay 1_000_000
+      Left err
+        | isAsyncException err -> throwIO err
+        | otherwise -> do
+            hPutStrLn
+              stderr
+              ( "result-bridge session for "
+                  <> Text.unpack resultTopicValue
+                  <> " failed:\n"
+                  <> displayException err
+              )
+            threadDelay 1_000_000
   where
     runtimeMode = compiledPlanRuntimeMode compiledPlan
     resultTopicValue =
@@ -3634,11 +3647,12 @@ handleResultBridgeMessage transport topicNamespace connection = do
           protoResult <- decodeEnvelopePayload "inference result" envelope
           case protoResultToDomain protoResult of
             Nothing ->
-              hPutStrLn
-                stderr
-                ( "result-bridge skipping undecodable inference result "
-                    <> Text.unpack (envelopeMessageId envelope)
-                )
+              Nothing
+                <$ hPutStrLn
+                  stderr
+                  ( "result-bridge skipping undecodable inference result "
+                      <> Text.unpack (envelopeMessageId envelope)
+                  )
             Just resultValue
               | Text.null (resultUserId resultValue)
                   || Text.null (resultContextId resultValue)
@@ -3646,18 +3660,36 @@ handleResultBridgeMessage transport topicNamespace connection = do
                   -- Legacy / Phase 4 result without durable-context
                   -- routing fields. Skip silently so the legacy
                   -- manual-inference path is not broken by the bridge.
-                  pure ()
-              | otherwise -> bridgeResultToConversation transport topicNamespace resultValue
+                  pure Nothing
+              | otherwise -> do
+                  let delivery =
+                        "context="
+                          <> resultContextId resultValue
+                          <> " prompt="
+                          <> resultCausalRef resultValue
+                          <> " brokerMessage="
+                          <> envelopeMessageId envelope
+                  traceResultBridge "resultBridgeWriteback: " delivery
+                  bridgeResultToConversation transport topicNamespace resultValue
+                  pure (Just delivery)
       )
   case handled of
-    Right _ -> sendAck connection (envelopeMessageId envelope)
-    Left err -> do
-      sendNegativeAck connection (envelopeMessageId envelope)
-      hPutStrLn
-        stderr
-        ( "result-bridge message handling failed:\n"
-            <> displayException err
-        )
+    Right delivery -> do
+      sendAck connection (envelopeMessageId envelope)
+      forM_ delivery (traceResultBridge "resultBridgeAck: ")
+    Left err
+      | isAsyncException err -> throwIO err
+      | otherwise -> do
+          sendNegativeAck connection (envelopeMessageId envelope)
+          hPutStrLn
+            stderr
+            ( "result-bridge message handling failed:\n"
+                <> displayException err
+            )
+  where
+    traceResultBridge event delivery = do
+      putStrLn (Text.unpack (event <> delivery))
+      hFlush stdout
 
 -- | Publish a @ConversationInferenceResultEvent@ on the per-context
 -- conversation topic for the given result. The producer name is
@@ -4301,6 +4333,7 @@ verifyRequestConversationPrefix (Just transport) (Just seed) = do
     Right messages ->
       case Prefix.reconstructVerifiedPrefix
         contextIdValue
+        (Contracts.MessageId (KVCache.kvSeedPromptMessageId seed))
         (KVCache.kvSeedConversationLogOffset seed)
         (KVCache.kvSeedPrefixHash seed)
         messages of
@@ -4847,6 +4880,12 @@ authorizeModelBootstrapRequest compiledPlan request = do
   validateModelBootstrapRequest compiledPlan request
   pure (AuthorizedBootstrapRequest request)
 
+newtype BootstrapStorageConfigFailure = BootstrapStorageConfigFailure String
+  deriving (Show)
+
+instance Exception BootstrapStorageConfigFailure where
+  displayException (BootstrapStorageConfigFailure reason) = reason
+
 processBootstrapRequest ::
   PulsarTransport ->
   ConversationTopic.TopicNamespace ->
@@ -4856,7 +4895,7 @@ processBootstrapRequest transport systemNamespace (AuthorizedBootstrapRequest re
   presignedConfigResult <- loadBootstrapPresignedConfig
   case presignedConfigResult of
     Left configError ->
-      ioError (userError ("model-bootstrap unable to load MinIO credentials: " <> configError))
+      throwIO (BootstrapStorageConfigFailure ("model-bootstrap unable to load MinIO configuration: " <> configError))
     Right presigned -> do
       let modelId = BootstrapModels.bootstrapRequestModelId request
           payloadObject =
@@ -4874,7 +4913,7 @@ processBootstrapRequest transport systemNamespace (AuthorizedBootstrapRequest re
       now <- getCurrentTime
       let downloadUrl = BootstrapModels.bootstrapRequestDownloadUrl request
       sentinelPresent <- minioObjectExists presigned manager sentinelObject
-      if isMultiFileModelRepoUrl downloadUrl || isHuggingFaceModelRepoUrl downloadUrl
+      if modelSourceUsesSnapshot downloadUrl
         then do
           runModelBootstrapSnapshotHelper presigned request
           publishBootstrapReadyEvent transport systemNamespace request
@@ -5039,24 +5078,28 @@ sweepEagerModelCacheModels transport systemNamespace compiledPlan modelDescripto
           systemNamespace
           authorizedRequest
     case outcome of
-      Right _ -> putStrLn ("serviceEagerModelCacheStaged: " <> Text.unpack (modelId model))
-      Left err ->
-        hPutStrLn
-          stderr
-          -- The lazy per-inference fallback does cover this model, but only
-          -- because the engine-side precondition proves hydration and reports
-          -- the classified `model_cache_not_populated` miss that drives
-          -- bootstrap-and-retry. Before Phase 4 Sprint 4.35 that was true of
-          -- the Python adapters alone: a native runner opened the absent
-          -- payload directly and failed unretryably, so this line named a
-          -- fallback that could not fire for it.
-          ( "eager model-cache staging failed for "
-              <> Text.unpack (modelId model)
-              <> " (the first inference for this model reports a cache miss "
-              <> "and drives the bootstrap-and-retry path):\n"
-              <> displayException err
-          )
+      Right _ -> do
+        reportStage model Cache.CacheStaged
+        putStrLn ("serviceEagerModelCacheStaged: " <> Text.unpack (modelId model))
+      Left err
+        | isAsyncException err -> throwIO err
+        | otherwise -> do
+            reportStage model (Cache.CacheStagingFailed (classifyCacheStagingFailure err))
+            hPutStrLn stderr ("eager model-cache staging failed for " <> Text.unpack (modelId model) <> ":\n" <> displayException err)
   putStrLn "serviceEagerModelCacheSweep: complete"
+  where
+    reportStage model outcome = do
+      let evidence = Cache.CacheStagingEvidence (compiledPlanRuntimeMode compiledPlan) (modelId model) outcome
+      ByteString8.putStrLn ("serviceEagerModelCacheOutcome: " <> Lazy.toStrict (encode evidence))
+      hFlush stdout
+
+classifyCacheStagingFailure :: SomeException -> Cache.CacheStagingFailure
+classifyCacheStagingFailure err
+  | Just (BootstrapStorageConfigFailure _) <- fromException err = Cache.CacheStagingConfigurationUnavailable
+  | Just (DownloadRateLimited _) <- fromException err = Cache.CacheStagingUpstreamRateLimited
+  | Just (DownloadTransient _) <- fromException err = Cache.CacheStagingUpstreamUnavailable
+  | Just (DownloadPermanent _) <- fromException err = Cache.CacheStagingUpstreamRefused
+  | otherwise = Cache.CacheStagingOperationFailed
 
 -- | Phase 8 Sprint 8.5: the @cluster up@ warm-model-cache barrier. Polls
 -- MinIO at a host-reachable endpoint for each configured model's @.ready@
@@ -5243,25 +5286,6 @@ waitForEagerModelCacheReady minioBaseEndpoint modelIds logProgress = do
     (const (WarmModelCacheStillPending <$> readIORef pendingRef))
     (const (WarmModelCacheStillPending <$> readIORef pendingRef))
     outcome
-
--- | Multi-file model sources (e.g. Open-Unmix `umxhq`, which is four per-target
--- Zenodo state dicts, not one file or a HuggingFace repo) are staged through the
--- snapshot helper, which downloads each file and mirrors the directory into
--- `infernix-models/<modelId>/`.
-isMultiFileModelRepoUrl :: Text.Text -> Bool
-isMultiFileModelRepoUrl rawUrl =
-  "zenodo.org/records/3370489" `Text.isInfixOf` rawUrl
-    || "github.com/kunato/mt3-pytorch" `Text.isInfixOf` rawUrl
-
-isPackageBackedNativeModel :: Text.Text -> Bool
-isPackageBackedNativeModel modelId =
-  modelId `elem` ["audio-basic-pitch-coreml", "tool-audiveris"]
-
-isHuggingFaceModelRepoUrl :: Text.Text -> Bool
-isHuggingFaceModelRepoUrl rawUrl =
-  ("https://huggingface.co/" `Text.isPrefixOf` rawUrl || "http://huggingface.co/" `Text.isPrefixOf` rawUrl)
-    && not ("/resolve/" `Text.isInfixOf` rawUrl)
-    && not ("/blob/" `Text.isInfixOf` rawUrl)
 
 runModelBootstrapSnapshotHelper ::
   Presigned.PresignedUrlConfig ->
@@ -5972,13 +5996,12 @@ publishedResultFromRequest maybeTransport paths runtimeMode executionPlan maybeE
           <> traceToken
       )
     hFlush stdout
-    let runtimePlan = engineExecutionRuntimePlan executionPlan
     domainResult <-
       executeInferenceWithModelBootstrapRetry
         (view ProtoInferenceFields.requestId protoRequest)
         maybeTransport
         paths
-        runtimePlan
+        executionPlan
         maybeEngineKVCache
         (kvCacheRequestFromProto protoRequest)
         (protoRequestToDomain protoRequest)
@@ -6024,12 +6047,12 @@ executeInferenceWithModelBootstrapRetry ::
   Text.Text ->
   Maybe PulsarTransport ->
   Paths ->
-  RuntimePlan ->
+  EngineExecutionPlan ->
   Maybe KVCache.EngineKVCache ->
   Maybe KVCache.KVCacheRequestSeed ->
   InferenceRequest ->
   IO (Either ErrorResponse InferenceResult)
-executeInferenceWithModelBootstrapRetry requestIdentity maybeTransport paths runtimePlan maybeEngineKVCache maybeKVCacheRequest requestValue = do
+executeInferenceWithModelBootstrapRetry requestIdentity maybeTransport paths executionPlan maybeEngineKVCache maybeKVCacheRequest requestValue = do
   firstResult <- runOnce
   case firstResult of
     Left errorValue
@@ -6039,6 +6062,7 @@ executeInferenceWithModelBootstrapRetry requestIdentity maybeTransport paths run
             Just transport -> bootstrapAndRetry transport errorValue
     _ -> pure firstResult
   where
+    runtimePlan = engineExecutionRuntimePlan executionPlan
     runOnce =
       case lookupExecutableModel (requestModelId requestValue) runtimePlan of
         Nothing ->
@@ -6062,8 +6086,12 @@ executeInferenceWithModelBootstrapRetry requestIdentity maybeTransport paths run
                 putStrLn
                   ( "engineConversationPrefix: context="
                       <> Text.unpack (KVCache.kvSeedContextId seed)
+                      <> " prompt="
+                      <> Text.unpack (KVCache.kvSeedPromptMessageId seed)
                       <> " offset="
                       <> show (KVCache.kvSeedConversationLogOffset seed)
+                      <> " hash="
+                      <> Text.unpack (unPrefixHash (Prefix.verifiedPrefixHash verified))
                       <> " turns="
                       <> show (length (Prefix.verifiedPrefixTurns verified))
                       <> " bytes="
@@ -6073,6 +6101,7 @@ executeInferenceWithModelBootstrapRetry requestIdentity maybeTransport paths run
               executeExecutableInferenceWithKVCache
                 requestIdentity
                 paths
+                (engineExecutionCpuTimingContext executionPlan)
                 maybeEngineKVCache
                 maybeKVCacheRequest
                 maybeVerifiedPrefix
@@ -6657,6 +6686,7 @@ kvCacheRequestFromProto protoRequest = do
           { KVCache.kvSeedContextId = contextIdValue,
             KVCache.kvSeedModelId = modelIdValue,
             KVCache.kvSeedTenantId = tenantIdValue,
+            KVCache.kvSeedPromptMessageId = view ProtoInferenceFields.userPromptMessageId protoRequest,
             KVCache.kvSeedPrefixHash = PrefixHash prefixHashValue,
             KVCache.kvSeedConversationLogOffset = fromIntegral offsetValue
           }

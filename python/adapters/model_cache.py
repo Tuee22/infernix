@@ -115,6 +115,21 @@ def _open_cache_regular(root_fd: int, parts: tuple[str, ...]) -> int:
         return leaf
 
 
+def model_inventory_digest(root: Path) -> str:
+    """Identify the inventory for a path already verified by get_model_path."""
+    root_fd = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
+    try:
+        with os.fdopen(
+            _open_cache_regular(root_fd, (ARTIFACT_INVENTORY_NAME,)), "rb"
+        ) as handle:
+            raw = handle.read(ARTIFACT_INVENTORY_LIMIT + 1)
+    finally:
+        os.close(root_fd)
+    if not raw or len(raw) > ARTIFACT_INVENTORY_LIMIT:
+        raise ModelCacheNotPopulated("verified weight inventory has an invalid extent")
+    return hashlib.sha256(raw).hexdigest()
+
+
 def _verify_artifact_inventory_at(root_fd: int, raw: bytes | None = None) -> None:
     if raw is None:
         try:
@@ -205,6 +220,10 @@ def _verify_cache_contents_at(root_fd: int, expected: set[str]) -> None:
         for parts in [path.split("/")]
         for index in range(1, len(parts))
     }
+    download_locks = {
+        f"{path}.download.held"
+        for path in expected | {ARTIFACT_INVENTORY_NAME, NATIVE_SNAPSHOT_INDEX_NAME}
+    }
 
     def visit(directory_fd: int, prefix: str, depth: int) -> None:
         nonlocal count
@@ -234,12 +253,15 @@ def _verify_cache_contents_at(root_fd: int, expected: set[str]) -> None:
                     finally:
                         os.close(descriptor)
                 elif stat.S_ISREG(metadata.st_mode):
-                    if relative not in {
+                    if relative in {
                         READY_SENTINEL_NAME,
                         ARTIFACT_INVENTORY_NAME,
                         NATIVE_SNAPSHOT_INDEX_NAME,
                     }:
-                        observed.add(relative)
+                        continue
+                    if relative in download_locks and metadata.st_size == 0:
+                        continue
+                    observed.add(relative)
                 else:
                     raise ModelCacheNotPopulated(
                         "artifact cache contains a non-regular entry"

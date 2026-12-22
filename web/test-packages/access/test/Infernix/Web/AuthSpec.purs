@@ -1,12 +1,18 @@
 module Infernix.Web.AuthSpec
-  ( spec
+  ( main
+  , spec
   ) where
 
 import Prelude
 
+import Effect (Effect)
 import Infernix.Web.Auth (tokenHasAdminRole)
+import Infernix.Web.TestRunner (runSpec)
 import Test.Spec (Spec, describe, it)
 import Test.Spec.Assertions (shouldEqual)
+
+main :: Effect Unit
+main = runSpec spec
 
 spec :: Spec Unit
 spec =

@@ -1,0 +1,1619 @@
+import { Buffer } from "node:buffer";
+import { createHash, randomUUID } from "node:crypto";
+import { expect } from "playwright/test";
+import {
+  binaryArtifactBuffer,
+  jsonPreviewBody,
+  musicXmlBuffer,
+  textPreviewBody,
+  tinyMidiBuffer,
+  tinyMp4Buffer,
+  tinyPdfBuffer,
+  tinyPngBuffer,
+  tinyWavBuffer,
+} from "../test/fixtures/artifactSamples.js";
+import {
+  test,
+  websocketReconnectTimeoutMs,
+  conversationPatchMessageId,
+  submitFreshRegistrationForm,
+  waitForRegistrationRedirect,
+  collectWebSocketFrames,
+  waitForSentFrame,
+  waitForSentFrameAfter,
+  waitForReceivedFrame,
+  waitForReceivedFrameAfter,
+  fillDraftAndWaitForUpdate,
+  prepareEngineDeploymentForModelId,
+  completeLoginPrompt,
+  fillLoginPrompt,
+  browserAccessToken,
+  browserCookieValue,
+  decodeJwtPayload,
+  fillIfPresent,
+  uploadArtifactThroughBrowser,
+  expectConversationUploadVisible,
+} from "./routed-helpers.js";
+
+const accountCleanupRedirectTimeoutMs = 420000;
+
+const accountDeletionTestTimeoutMs = 480000;
+
+test("routed keycloak auth supports self-registration without email verification", { tag: "@infernix-self-registration" }, async ({ page, infernixFixture }) => {
+  test.setTimeout(90000);
+  const fixture = infernixFixture;
+  expect(fixture?.host).toBeTruthy();
+  expect(fixture?.edgePort).toBeTruthy();
+  const baseUrl = `http://${fixture.host}:${fixture.edgePort}`;
+  const registration = await registerFreshKeycloakUser(page, baseUrl);
+
+  expect(registration.state).toBeTruthy();
+  expect(registration.code).toBeTruthy();
+});
+
+test("browser auth lifecycle covers logout re-login and token refresh", { tag: "@infernix-auth-lifecycle" }, async ({ page, infernixFixture }) => {
+  test.setTimeout(120000);
+  const fixture = infernixFixture;
+  expect(fixture?.host).toBeTruthy();
+  expect(fixture?.edgePort).toBeTruthy();
+  const baseUrl = `http://${fixture.host}:${fixture.edgePort}`;
+  const wsFrames = collectWebSocketFrames(page);
+
+  await page.goto(baseUrl);
+  await page.locator("#login-button").click();
+  const credentials = await submitFreshRegistrationForm(page, baseUrl);
+  await expect(page.locator("#connection-state")).toHaveText("Authenticated", { timeout: 60000 });
+  await waitForSentFrame(wsFrames, (frame) => frame.tag === "ClientHello");
+  await waitForReceivedFrame(wsFrames, (frame) => frame.tag === "ServerContextListSnapshot");
+  const firstToken = await browserAccessToken(page);
+  expect(firstToken).toBeTruthy();
+  expect(await browserCookieValue(page, baseUrl, "infernix_operator_token")).toBe(firstToken);
+
+  await page.locator("#logout-button").click();
+  await expect(page.locator("#connection-state")).toHaveText("Signed out");
+  expect(await browserAccessToken(page)).toBe("");
+  expect(await browserCookieValue(page, baseUrl, "infernix_operator_token")).toBe("");
+
+  const reloginStartIndex = wsFrames.sent.length;
+  await page.locator("#login-button").click();
+  await completeLoginPrompt(page, credentials);
+  await expect(page.locator("#connection-state")).toHaveText("Authenticated", { timeout: 60000 });
+  await waitForSentFrameAfter(wsFrames, reloginStartIndex, (frame) => frame.tag === "ClientHello");
+  const reloginToken = await browserAccessToken(page);
+  expect(reloginToken).toBeTruthy();
+  expect(await browserCookieValue(page, baseUrl, "infernix_operator_token")).toBe(reloginToken);
+
+  const refreshSentStartIndex = wsFrames.sent.length;
+  const refreshReceivedStartIndex = wsFrames.received.length;
+  const refreshedToken = await page.evaluate(async () => {
+    if (typeof window.__infernixRefreshAccessToken !== "function") {
+      throw new Error("refresh hook was not installed");
+    }
+    return window.__infernixRefreshAccessToken();
+  });
+  expect(refreshedToken).toBeTruthy();
+  await expect.poll(() => browserAccessToken(page), { timeout: 60000 }).toBe(refreshedToken);
+  await expect.poll(() => browserCookieValue(page, baseUrl, "infernix_operator_token"), { timeout: 60000 }).toBe(refreshedToken);
+  await waitForSentFrameAfter(wsFrames, refreshSentStartIndex, (frame) => frame.tag === "ClientHello");
+  await waitForReceivedFrameAfter(wsFrames, refreshReceivedStartIndex, (frame) => frame.tag === "ServerDraftMapSnapshot");
+});
+
+test("routed WebSocket validates JWTs and reports malformed frames", { tag: "@infernix-websocket-frames" }, async ({ page, request, infernixFixture }) => {
+  test.setTimeout(240000);
+  const fixture = infernixFixture;
+  expect(fixture?.host).toBeTruthy();
+  expect(fixture?.edgePort).toBeTruthy();
+  const baseUrl = `http://${fixture.host}:${fixture.edgePort}`;
+  const registration = await registerFreshKeycloakUser(page, baseUrl);
+  const tokenPayload = await exchangeRegistrationCodeForToken(request, baseUrl, registration);
+  const accessToken = tokenPayload.access_token;
+  expect(accessToken).toBeTruthy();
+
+  // Phase 3 Sprint 3.13: the /minio/s3 external gateway route is removed, so it
+  // no longer reaches MinIO (it falls through to the demo SPA route, non-2xx).
+  const minioRouteResponse = await request.get(`${baseUrl}/minio/s3/models/demo.bin`);
+  expect(minioRouteResponse.ok()).toBeFalsy();
+
+  const validResult = await probeWebSocket(page, websocketUrl(baseUrl, accessToken));
+  expect(validResult.opened).toBe(true);
+
+  const decodeErrorResult = await probeWebSocketDecodeError(page, websocketUrl(baseUrl, accessToken));
+  expect(decodeErrorResult.opened).toBe(true);
+  expect(decodeErrorResult.message?.tag).toBe("ServerError");
+  expect(decodeErrorResult.message?.serverErrorErrorCode).toBe("ws_frame_decode_failed");
+
+  const missingModelId = `missing-model-${randomUUID()}`;
+  const unknownModelResult = await probeWebSocketMessage(page, websocketUrl(baseUrl, accessToken), {
+    tag: "ClientCreateContext",
+    clientCreateContextId: `ctx-${randomUUID()}`,
+    clientCreateContextModelId: missingModelId,
+    clientCreateContextTitle: "Unknown model",
+  });
+  expect(unknownModelResult.opened).toBe(true);
+  expect(unknownModelResult.message?.tag).toBe("ServerError");
+  expect(unknownModelResult.message?.serverErrorErrorCode).toBe("unknown-model");
+  expect(unknownModelResult.message?.serverErrorMessage).toContain(missingModelId);
+
+  const invalidResult = await probeWebSocket(page, websocketUrl(baseUrl, "not-a-real-token"));
+  expect(invalidResult.opened).toBe(false);
+
+  const wrongRealmToken = await keycloakAdminAccessToken(request, baseUrl);
+  const wrongRealmResult = await probeWebSocket(page, websocketUrl(baseUrl, wrongRealmToken));
+  expect(wrongRealmResult.opened).toBe(false);
+
+  const expiredAccessToken = await mintExpiredAccessTokenViaRealmLifespan(request, page, baseUrl);
+  await expect
+    .poll(
+      async () => {
+        const expiredResult = await probeWebSocket(page, websocketUrl(baseUrl, expiredAccessToken));
+        return expiredResult.opened;
+      },
+      {
+        timeout: 150000,
+        intervals: [1000, 2000, 5000],
+      },
+    )
+    .toBe(false);
+});
+
+test("a signed-in user can upload, preview and delete their artifacts", { tag: "@infernix-object-proxy" }, async ({ page, request, infernixFixture }) => {
+  test.setTimeout(120000);
+  const fixture = infernixFixture;
+  expect(fixture?.host).toBeTruthy();
+  expect(fixture?.edgePort).toBeTruthy();
+  const baseUrl = `http://${fixture.host}:${fixture.edgePort}`;
+  const registration = await registerFreshKeycloakUser(page, baseUrl);
+  const tokenPayload = await exchangeRegistrationCodeForToken(request, baseUrl, registration);
+  expect(tokenPayload.access_token).toBeTruthy();
+
+  const accessToken = tokenPayload.access_token;
+  const claims = decodeJwtPayload(accessToken);
+  expect(claims.sub).toBeTruthy();
+  const contextId = `ctx-${randomUUID()}`;
+  const displayName = `proxy-object-${randomUUID()}.txt`;
+  const expectedKey = `users/${claims.sub}/contexts/${contextId}/uploads/${displayName}`;
+  const objectBody = `hello from ${contextId}\n`;
+  const uploadUrl = (ctx, name) =>
+    `${baseUrl}/api/objects/upload?contextId=${encodeURIComponent(ctx)}&displayName=${encodeURIComponent(name)}`;
+  const bytesUrl = (key, mime) =>
+    `${baseUrl}/api/objects/download?key=${encodeURIComponent(key)}&mimeType=${encodeURIComponent(mime)}`;
+  const downloadGrantRequest = {
+    artifactUploadRequestContextId: contextId,
+    artifactUploadRequestMimeType: "text/plain",
+    artifactUploadRequestDisplayName: displayName,
+  };
+
+  // Phase 7 Sprint 7.25: the upload proxy requires a valid bearer JWT.
+  const invalidUpload = await request.post(uploadUrl(contextId, displayName), {
+    headers: { Authorization: "Bearer not-a-real-token", "Content-Type": "text/plain" },
+    data: objectBody,
+  });
+  expect(invalidUpload.status()).toBe(401);
+
+  const wrongRealmToken = await keycloakAdminAccessToken(request, baseUrl);
+  const wrongRealmUpload = await request.post(uploadUrl(contextId, displayName), {
+    headers: { Authorization: `Bearer ${wrongRealmToken}`, "Content-Type": "text/plain" },
+    data: objectBody,
+  });
+  expect(wrongRealmUpload.status()).toBe(401);
+
+  // Upload bytes through the webapp proxy; the response carries only the
+  // server-derived ObjectRef (no browser presigned URL).
+  const uploadResponse = await request.post(uploadUrl(contextId, displayName), {
+    headers: { Authorization: `Bearer ${accessToken}`, "Content-Type": "text/plain" },
+    data: objectBody,
+  });
+  expect(uploadResponse.ok()).toBeTruthy();
+  const uploadGrant = await uploadResponse.json();
+  expect(uploadGrant.artifactUploadGrantObjectRef.objectBucket).toBe("infernix-demo-objects");
+  expect(uploadGrant.artifactUploadGrantObjectRef.objectKey).toBe(expectedKey);
+  expect(uploadGrant.artifactUploadGrantPresignedUrl).toBeUndefined();
+
+  // The download grant carries the authoritative disposition, no URL.
+  const downloadGrantResponse = await request.post(`${baseUrl}/api/objects/download`, {
+    headers: { Authorization: `Bearer ${accessToken}` },
+    data: downloadGrantRequest,
+  });
+  expect(downloadGrantResponse.ok()).toBeTruthy();
+  const downloadGrant = await downloadGrantResponse.json();
+  expect(downloadGrant.artifactDownloadGrantObjectRef.objectKey).toBe(expectedKey);
+  expect(downloadGrant.artifactDownloadGrantMimeType).toBe("text/plain");
+  expect(renderDispositionTag(downloadGrant)).toBe("BoundedTextPreview");
+  expect(downloadGrant.artifactDownloadGrantPresignedUrl).toBeUndefined();
+
+  // Bytes stream from the webapp proxy under header auth and under the
+  // operator cookie (the browser media src path).
+  const headerGet = await request.get(bytesUrl(expectedKey, "text/plain"), {
+    headers: { Authorization: `Bearer ${accessToken}` },
+  });
+  expect(headerGet.ok()).toBeTruthy();
+  expect(await headerGet.text()).toBe(objectBody);
+
+  const cookieGet = await request.get(bytesUrl(expectedKey, "text/plain"), {
+    headers: { Cookie: operatorTokenCookieHeader(accessToken) },
+  });
+  expect(cookieGet.ok()).toBeTruthy();
+  expect(await cookieGet.text()).toBe(objectBody);
+
+  // Render-disposition matrix (Phase 7 Sprint 7.27 flips MIDI/MusicXML/ZIP).
+  const dispositionCases = [
+    { mimeType: "image/png", displayName: "inline-image.png", disposition: "RenderInline" },
+    { mimeType: "audio/wav", displayName: "inline-audio.wav", disposition: "RenderInline" },
+    { mimeType: "video/mp4", displayName: "inline-video.mp4", disposition: "RenderInline" },
+    { mimeType: "application/pdf", displayName: "document.pdf", disposition: "BrowserNativePdf" },
+    { mimeType: "application/json", displayName: "preview.json", disposition: "BoundedTextPreview" },
+    { mimeType: "audio/midi", displayName: "score.mid", disposition: "RenderMidi" },
+    { mimeType: "application/vnd.recordare.musicxml+xml", displayName: "score.musicxml", disposition: "RenderMusicXml" },
+    { mimeType: "application/zip", displayName: "stems.zip", disposition: "RenderZipStems" },
+    { mimeType: "application/octet-stream", displayName: "artifact.bin", disposition: "DownloadOnly" },
+  ];
+
+  for (const artifactCase of dispositionCases) {
+    const caseGrantResponse = await request.post(`${baseUrl}/api/objects/download`, {
+      headers: { Authorization: `Bearer ${accessToken}` },
+      data: {
+        artifactUploadRequestContextId: contextId,
+        artifactUploadRequestMimeType: artifactCase.mimeType,
+        artifactUploadRequestDisplayName: artifactCase.displayName,
+      },
+    });
+    expect(caseGrantResponse.ok()).toBeTruthy();
+    const caseGrant = await caseGrantResponse.json();
+    expect(caseGrant.artifactDownloadGrantMimeType).toBe(artifactCase.mimeType);
+    expect(renderDispositionTag(caseGrant)).toBe(artifactCase.disposition);
+  }
+
+  // The Files list (Phase 7 Sprint 7.26) includes the uploaded object.
+  const listResponse = await request.get(`${baseUrl}/api/objects/list`, {
+    headers: { Authorization: `Bearer ${accessToken}` },
+  });
+  expect(listResponse.ok()).toBeTruthy();
+  const listJson = await listResponse.json();
+  expect(listJson.some((ref) => ref.objectKey === expectedKey)).toBe(true);
+  expect(listJson.every((ref) => ref.objectKey.startsWith(`users/${claims.sub}/`))).toBe(true);
+
+  // Delete (Phase 7 Sprint 7.26) removes the caller's own object.
+  const deleteResponse = await request.delete(`${baseUrl}/api/objects?key=${encodeURIComponent(expectedKey)}`, {
+    headers: { Authorization: `Bearer ${accessToken}` },
+  });
+  expect(deleteResponse.ok()).toBeTruthy();
+  const missingAfterDelete = await request.get(bytesUrl(expectedKey, "text/plain"), {
+    headers: { Authorization: `Bearer ${accessToken}` },
+  });
+  expect(missingAfterDelete.status()).toBe(404);
+});
+
+test("self-service account deletion reaps demo state before Keycloak account action", { tag: "@infernix-account-deletion" }, async ({ page, request, infernixFixture }) => {
+  test.setTimeout(accountDeletionTestTimeoutMs);
+  const fixture = infernixFixture;
+  expect(fixture?.host).toBeTruthy();
+  expect(fixture?.edgePort).toBeTruthy();
+  const baseUrl = `http://${fixture.host}:${fixture.edgePort}`;
+  const wsFrames = collectWebSocketFrames(page);
+
+  const unauthenticatedDelete = await request.delete(`${baseUrl}/api/account`);
+  expect(unauthenticatedDelete.status()).toBe(401);
+
+  page.on("dialog", async (dialog) => {
+    expect(dialog.message()).toContain("Delete this account");
+    await dialog.accept();
+  });
+
+  await page.goto(baseUrl);
+  await page.locator("#login-button").click();
+  await submitFreshRegistrationForm(page, baseUrl);
+  await expect(page.locator("#connection-state")).toHaveText("Authenticated", { timeout: 60000 });
+  await expect(page.locator("#delete-account-button")).toBeVisible();
+  await waitForSentFrame(wsFrames, (frame) => frame.tag === "ClientHello");
+  await waitForReceivedFrame(wsFrames, (frame) => frame.tag === "ServerContextListSnapshot");
+  await waitForReceivedFrame(wsFrames, (frame) => frame.tag === "ServerDraftMapSnapshot");
+  await expect(page.locator("#catalog-count")).not.toHaveText("0", { timeout: 60000 });
+
+  const accessToken = await browserAccessToken(page);
+  expect(accessToken).toBeTruthy();
+  const claims = decodeJwtPayload(accessToken);
+  expect(claims.sub).toBeTruthy();
+
+  await page.locator("[data-role='open-new-context']").click();
+  await expect(page.locator("[data-role='new-context-dialog']")).toBeVisible();
+  await selectFirstSupportedModel(page);
+  const createContextSentStartIndex = wsFrames.sent.length;
+  await page.locator("[data-role='create-context']").click();
+  const createContextFrame = await waitForSentFrameAfter(
+    wsFrames,
+    createContextSentStartIndex,
+    (frame) => frame.tag === "ClientCreateContext",
+  );
+  const contextId = createContextFrame.clientCreateContextId;
+  await waitForReceivedFrame(
+    wsFrames,
+    (frame) => frame.tag === "ServerContextListPatch" && JSON.stringify(frame).includes(contextId),
+  );
+
+  const draftReceivedStartIndex = wsFrames.received.length;
+  const draftText = `account deletion draft ${randomUUID()}`;
+  await fillDraftAndWaitForUpdate(page, wsFrames, wsFrames.sent.length, contextId, draftText);
+  await waitForReceivedFrameAfter(
+    wsFrames,
+    draftReceivedStartIndex,
+    (frame) => frame.tag === "ServerDraftMapPatch" && JSON.stringify(frame).includes(draftText),
+  );
+
+  const displayName = `account-delete-${randomUUID()}.txt`;
+  const objectKey = `users/${claims.sub}/contexts/${contextId}/uploads/${displayName}`;
+  const objectBytesUrl = `${baseUrl}/api/objects/download?key=${encodeURIComponent(objectKey)}&mimeType=${encodeURIComponent("text/plain")}`;
+  const objectBody = `delete me ${randomUUID()}\n`;
+  const uploadResponse = await request.post(
+    `${baseUrl}/api/objects/upload?contextId=${encodeURIComponent(contextId)}&displayName=${encodeURIComponent(displayName)}`,
+    {
+      headers: { Authorization: `Bearer ${accessToken}`, "Content-Type": "text/plain" },
+      data: objectBody,
+    },
+  );
+  expect(uploadResponse.ok()).toBeTruthy();
+  const uploadGrant = await uploadResponse.json();
+  expect(uploadGrant.artifactUploadGrantObjectRef.objectKey).toBe(objectKey);
+  const readableBeforeDelete = await request.get(objectBytesUrl, {
+    headers: { Authorization: `Bearer ${accessToken}` },
+  });
+  expect(readableBeforeDelete.ok()).toBeTruthy();
+  expect(await readableBeforeDelete.text()).toBe(objectBody);
+
+  const cleanupReports = [];
+  // Every cleanup answer is kept, not only the complete one: a cleanup that
+  // never completes answers 202 with the topics still remaining, and that is
+  // the evidence a failure here needs.
+  const cleanupAttempts = [];
+  await page.route("**/api/account", async (route) => {
+    const routeResponse = await route.fetch();
+    const body = await routeResponse.text();
+    if (route.request().method() === "DELETE") {
+      cleanupAttempts.push({ status: routeResponse.status(), body: body.slice(0, 600) });
+    }
+    if (route.request().method() === "DELETE" && routeResponse.status() === 200) {
+      cleanupReports.push(JSON.parse(body));
+    }
+    await route.fulfill({ response: routeResponse, body });
+  });
+
+  const deleteResponsePromise = page.waitForResponse(
+    (response) =>
+      response.url() === `${baseUrl}/api/account` &&
+      response.request().method() === "DELETE" &&
+      response.status() === 200,
+    { timeout: accountCleanupRedirectTimeoutMs },
+  );
+  const cleanupReportPromise = (async () => {
+    try {
+      await expect
+        .poll(
+          () => cleanupReports.some((report) => report && report.cleanupComplete !== false),
+          { timeout: accountCleanupRedirectTimeoutMs },
+        )
+        .toBeTruthy();
+    } catch (error) {
+      throw new Error(
+        `account cleanup never reported complete; ${cleanupAttempts.length} answers, last: ${JSON.stringify(cleanupAttempts.slice(-5))}\n${error.message}`,
+      );
+    }
+    return cleanupReports.find((report) => report && report.cleanupComplete !== false);
+  })();
+  const deleteActionRequestPromise = page.waitForRequest(
+    (requestValue) =>
+      requestValue.url().includes("/protocol/openid-connect/auth") &&
+      requestValue.url().includes("kc_action=delete_account"),
+    { timeout: accountCleanupRedirectTimeoutMs },
+  );
+  await page.locator("#delete-account-button").click();
+  const [deleteResponse, deleteActionRequest, cleanupReport] = await Promise.all([
+    deleteResponsePromise,
+    deleteActionRequestPromise,
+    cleanupReportPromise,
+  ]);
+  expect(deleteResponse.ok()).toBeTruthy();
+  expect(cleanupReport.userId).toBe(claims.sub);
+  expect(cleanupReport.cleanupComplete).toBe(true);
+  expect(cleanupReport.minioObjectsDeleted).toBeGreaterThanOrEqual(1);
+  expect(cleanupReport.pulsarTopicsDeleted).toBeGreaterThan(0);
+  expect(cleanupReport.pulsarTopicsRemaining).toEqual([]);
+  expect(new URL(deleteActionRequest.url()).searchParams.get("kc_action")).toBe("delete_account");
+
+  const missingAfterDelete = await request.get(objectBytesUrl, {
+    headers: { Authorization: `Bearer ${accessToken}` },
+  });
+  expect(missingAfterDelete.status()).toBe(404);
+});
+
+test("returning user signs back in with the stored password", { tag: "@infernix-returning-user" }, async ({ page, infernixFixture }) => {
+  test.setTimeout(120000);
+  const fixture = infernixFixture;
+  expect(fixture?.host).toBeTruthy();
+  expect(fixture?.edgePort).toBeTruthy();
+  const baseUrl = `http://${fixture.host}:${fixture.edgePort}`;
+
+  await page.goto(baseUrl);
+  await page.locator("#login-button").click();
+  const credentials = await submitFreshRegistrationForm(page, baseUrl);
+  await expect(page.locator("#connection-state")).toHaveText("Authenticated", { timeout: 60000 });
+
+  await page.locator("#logout-button").click();
+  await expect(page.locator("#connection-state")).toHaveText("Signed out");
+
+  // The returning user signs back in with the correct password after app
+  // Sign out has cleared the upstream Keycloak SSO session.
+  await page.locator("#login-button").click();
+  await completeLoginPrompt(page, credentials);
+  await expect(page.locator("#connection-state")).toHaveText("Authenticated", { timeout: 60000 });
+});
+
+test("sign-in with the wrong password is rejected at Keycloak", { tag: "@infernix-wrong-password" }, async ({ page, browser, infernixFixture }) => {
+  test.setTimeout(120000);
+  const fixture = infernixFixture;
+  expect(fixture?.host).toBeTruthy();
+  expect(fixture?.edgePort).toBeTruthy();
+  const baseUrl = `http://${fixture.host}:${fixture.edgePort}`;
+
+  // Register a user to obtain valid credentials.
+  await page.goto(baseUrl);
+  await page.locator("#login-button").click();
+  const credentials = await submitFreshRegistrationForm(page, baseUrl);
+  await expect(page.locator("#connection-state")).toHaveText("Authenticated", { timeout: 60000 });
+
+  // Attempt the wrong password in a fresh context. A wrong password is rejected
+  // by Keycloak: the error renders and the flow never redirects back to the app
+  // with an auth code.
+  const freshContext = await browser.newContext();
+  const freshPage = await freshContext.newPage();
+  try {
+    await freshPage.goto(baseUrl);
+    await freshPage.locator("#login-button").click();
+    const usernameField = freshPage.locator("#username, input[name='username']").first();
+    await expect(usernameField).toBeVisible({ timeout: 60000 });
+    await usernameField.fill(credentials.username);
+    await freshPage.locator("#password, input[name='password']").first().fill(`${credentials.password}-wrong`);
+    await freshPage
+      .locator("#kc-login, #kc-form-buttons input[type='submit'], button[type='submit'], input[type='submit']")
+      .first()
+      .click();
+
+    await expect(
+      freshPage
+        .locator(".kc-feedback-text, #input-error, .pf-c-alert.pf-m-danger, .pf-v5-c-alert.pf-m-danger, .alert-error")
+        .first(),
+    ).toBeVisible({ timeout: 60000 });
+    const stuckUrl = new URL(freshPage.url());
+    expect(stuckUrl.pathname).toContain("/auth/realms/infernix/");
+    expect(stuckUrl.searchParams.has("code")).toBe(false);
+    await expect(freshPage.locator("#username, input[name='username']").first()).toBeVisible();
+  } finally {
+    await freshContext.close();
+  }
+});
+
+test("deleted account credentials can no longer sign in", { tag: "@infernix-deleted-credentials" }, async ({ page, request, infernixFixture }) => {
+  test.setTimeout(accountDeletionTestTimeoutMs);
+  const fixture = infernixFixture;
+  expect(fixture?.host).toBeTruthy();
+  expect(fixture?.edgePort).toBeTruthy();
+  const baseUrl = `http://${fixture.host}:${fixture.edgePort}`;
+
+  await page.goto(baseUrl);
+  await page.locator("#login-button").click();
+  const credentials = await submitFreshRegistrationForm(page, baseUrl);
+  await expect(page.locator("#connection-state")).toHaveText("Authenticated", { timeout: 60000 });
+
+  // Sign out so no live SSO session survives the deletion, then delete the
+  // account (the app's own DELETE /api/account reaping flow is covered by the
+  // dedicated account-deletion test; here we reach the deleted-account state
+  // deterministically via the Keycloak admin API and prove the auth loop fails).
+  await page.locator("#logout-button").click();
+  await expect(page.locator("#connection-state")).toHaveText("Signed out");
+  await deleteKeycloakUserByUsername(request, baseUrl, credentials.username);
+
+  // The deleted credentials no longer authenticate: Keycloak rejects them and
+  // the app never reaches an authenticated session.
+  await page.locator("#login-button").click();
+  const usernameField = page.locator("#username, input[name='username']").first();
+  await expect(usernameField).toBeVisible({ timeout: 60000 });
+  await usernameField.fill(credentials.username);
+  await page.locator("#password, input[name='password']").first().fill(credentials.password);
+  await page
+    .locator("#kc-login, #kc-form-buttons input[type='submit'], button[type='submit'], input[type='submit']")
+    .first()
+    .click();
+
+  await expect(
+    page
+      .locator(".kc-feedback-text, #input-error, .pf-c-alert.pf-m-danger, .pf-v5-c-alert.pf-m-danger, .alert-error")
+      .first(),
+  ).toBeVisible({ timeout: 60000 });
+  const stuckUrl = new URL(page.url());
+  expect(stuckUrl.pathname).toContain("/auth/realms/infernix/");
+  expect(stuckUrl.searchParams.has("code")).toBe(false);
+});
+
+test("browser artifact upload covers preview media PDF and download-only grants", { tag: "@infernix-artifact-conversation" }, async ({ page, request, infernixFixture }) => {
+  test.setTimeout(900000);
+  const fixture = infernixFixture;
+  expect(fixture?.host).toBeTruthy();
+  expect(fixture?.edgePort).toBeTruthy();
+  const baseUrl = `http://${fixture.host}:${fixture.edgePort}`;
+  const wsFrames = collectWebSocketFrames(page);
+  const demoConfig = await fetchDemoConfig(request, baseUrl);
+
+  await page.goto(baseUrl);
+  await page.locator("#login-button").click();
+  const credentials = await submitFreshRegistrationForm(page, baseUrl);
+  await expect(page.locator("#connection-state")).toHaveText("Authenticated", { timeout: 60000 });
+  await expect(page.locator("#catalog-count")).not.toHaveText("0", { timeout: 60000 });
+  const helloFrame = await waitForSentFrame(wsFrames, (frame) => frame.tag === "ClientHello");
+  expect(helloFrame.clientHelloUserId).toBeDefined();
+  await waitForReceivedFrame(wsFrames, (frame) => frame.tag === "ServerContextListSnapshot");
+  await waitForReceivedFrame(wsFrames, (frame) => frame.tag === "ServerDraftMapSnapshot");
+
+  const cancelledContextStartIndex = wsFrames.sent.length;
+  await page.locator("[data-role='open-new-context']").click();
+  await expect(page.locator("[data-role='new-context-dialog']")).toBeVisible();
+  await page.locator("[data-role='close-new-context']").click();
+  await expect(page.locator("[data-role='new-context-dialog']")).toHaveCount(0);
+  await page.waitForTimeout(250);
+  expect(wsFrames.sent.slice(cancelledContextStartIndex).some((frame) => frame.tag === "ClientCreateContext")).toBe(false);
+  await expect(page.locator(".chat-context-item")).toHaveCount(0);
+
+  await page.locator("[data-role='open-new-context']").click();
+  await expect(page.locator("[data-role='new-context-dialog']")).toBeVisible();
+  const selectedModelId = await selectFirstSupportedModel(page);
+  const createContextSentStartIndex = wsFrames.sent.length;
+  await page.locator("[data-role='create-context']").click();
+  await expect(page.locator("[data-role='new-context-dialog']")).toHaveCount(0);
+  await expect(page.locator(".chat-context-item.active")).toBeVisible();
+  const createContextFrame = await waitForSentFrameAfter(
+    wsFrames,
+    createContextSentStartIndex,
+    (frame) => frame.tag === "ClientCreateContext" && frame.clientCreateContextModelId === selectedModelId,
+  );
+  expect(createContextFrame.clientCreateContextId).toBeTruthy();
+  expect(createContextFrame.clientCreateContextTitle).toBe("New context");
+  const subscribeFrame = await waitForSentFrameAfter(
+    wsFrames,
+    createContextSentStartIndex,
+    (frame) => frame.tag === "ClientSubscribeContext" && frame.clientSubscribeContextId === createContextFrame.clientCreateContextId,
+  );
+  expect(subscribeFrame.clientSubscribeContextId).toBeTruthy();
+  const contextPatchFrame = await waitForReceivedFrame(
+    wsFrames,
+    (frame) =>
+      frame.tag === "ServerContextListPatch" &&
+      JSON.stringify(frame).includes(subscribeFrame.clientSubscribeContextId) &&
+      JSON.stringify(frame).includes(selectedModelId),
+  );
+  expect(JSON.stringify(contextPatchFrame)).toContain("ContextListUpsert");
+  await expect(page.locator(".chat-context-item.active")).toHaveAttribute("data-model-id", selectedModelId);
+  await expect(page.locator(".chat-context-item.active .chat-context-model")).toHaveText(selectedModelId);
+
+  const renamedContextTitle = `Renamed context ${randomUUID()}`;
+  const renameSentStartIndex = wsFrames.sent.length;
+  const renameReceivedStartIndex = wsFrames.received.length;
+  await page.locator(".chat-context-item.active [data-role='context-rename-title']").fill(renamedContextTitle);
+  await page.locator(".chat-context-item.active [data-role='rename-context']").click();
+  const renameFrame = await waitForSentFrameAfter(
+    wsFrames,
+    renameSentStartIndex,
+    (frame) =>
+      frame.tag === "ClientRenameContext" &&
+      frame.clientRenameContextId === subscribeFrame.clientSubscribeContextId &&
+      frame.clientRenameContextTitle === renamedContextTitle,
+  );
+  expect(renameFrame.clientRenameContextTitle).toBe(renamedContextTitle);
+  const renamePatchFrame = await waitForReceivedFrameAfter(
+    wsFrames,
+    renameReceivedStartIndex,
+    (frame) =>
+      frame.tag === "ServerContextListPatch" &&
+      JSON.stringify(frame).includes(subscribeFrame.clientSubscribeContextId) &&
+      JSON.stringify(frame).includes(renamedContextTitle),
+  );
+  expect(JSON.stringify(renamePatchFrame)).toContain("ContextListUpsert");
+  await expect(page.locator(".chat-context-item.active .chat-context-title")).toHaveText(renamedContextTitle);
+
+  const softDeleteSentStartIndex = wsFrames.sent.length;
+  const softDeleteReceivedStartIndex = wsFrames.received.length;
+  await page.locator(".chat-context-item.active [data-role='soft-delete-context']").click();
+  const softDeleteFrame = await waitForSentFrameAfter(
+    wsFrames,
+    softDeleteSentStartIndex,
+    (frame) => frame.tag === "ClientSoftDeleteContext" && frame.clientSoftDeleteContextId === subscribeFrame.clientSubscribeContextId,
+  );
+  expect(softDeleteFrame.clientSoftDeleteContextId).toBe(subscribeFrame.clientSubscribeContextId);
+  const softDeletePatchFrame = await waitForReceivedFrameAfter(
+    wsFrames,
+    softDeleteReceivedStartIndex,
+    (frame) =>
+      frame.tag === "ServerContextListPatch" &&
+      JSON.stringify(frame).includes(subscribeFrame.clientSubscribeContextId) &&
+      JSON.stringify(frame).includes("contextSummarySoftDeleted") &&
+      JSON.stringify(frame).includes("true"),
+  );
+  expect(JSON.stringify(softDeletePatchFrame)).toContain("ContextListUpsert");
+  await expect(page.locator(".chat-context-item.active")).toHaveAttribute("data-soft-deleted", "true");
+
+  await page.locator("#route-artifacts").click();
+  const artifactDownloadOptions = { frames: wsFrames, contextId: subscribeFrame.clientSubscribeContextId };
+
+  const textName = `browser-upload-${randomUUID()}.txt`;
+  const textArtifact = {
+    name: textName,
+    mimeType: "text/plain",
+    buffer: Buffer.from(textPreviewBody, "utf8"),
+  };
+  const uploadSentStart = wsFrames.sent.length;
+  const uploadReceivedStart = wsFrames.received.length;
+  await uploadArtifactThroughBrowser(page, textArtifact);
+  const textObjectRef = await waitForArtifactUploadRecorded(wsFrames, textArtifact, artifactDownloadOptions.contextId, uploadSentStart, uploadReceivedStart);
+  await expectExpiredArtifactGrant(page, textObjectRef);
+  const textCard = await clickArtifactDownloadUntilReady(page, textArtifact);
+  await expect(textCard.locator(".artifact-preview-text")).toHaveText(textPreviewBody);
+  // Phase 7 Sprint 7.33: a preview that fits states that it was not truncated,
+  // so the truncation signal is exercised in both directions rather than only
+  // when it fires.
+  await expect(textCard.locator(".artifact-preview-text")).toHaveAttribute(
+    "data-preview-truncated",
+    "false",
+  );
+
+  const jsonName = `browser-json-${randomUUID()}.json`;
+  const jsonCard = await uploadAndDownloadArtifact(page, {
+    name: jsonName,
+    mimeType: "application/json",
+    buffer: Buffer.from(jsonPreviewBody, "utf8"),
+  }, artifactDownloadOptions);
+  await expect(jsonCard.locator(".artifact-preview-text")).toHaveText(jsonPreviewBody);
+
+  const pngName = `browser-inline-${randomUUID()}.png`;
+  const imageCard = await uploadAndDownloadArtifact(page, {
+    name: pngName,
+    mimeType: "image/png",
+    buffer: tinyPngBuffer(),
+  }, artifactDownloadOptions);
+  await expectRoutedPreviewSource(imageCard, ".artifact-preview-image");
+
+  const audioName = `browser-audio-${randomUUID()}.wav`;
+  const audioCard = await uploadAndDownloadArtifact(page, {
+    name: audioName,
+    mimeType: "audio/wav",
+    buffer: tinyWavBuffer(),
+  }, artifactDownloadOptions);
+  await expectRoutedPreviewSource(audioCard, ".artifact-preview-audio");
+
+  const videoName = `browser-video-${randomUUID()}.mp4`;
+  const videoCard = await uploadAndDownloadArtifact(page, {
+    name: videoName,
+    mimeType: "video/mp4",
+    buffer: tinyMp4Buffer(),
+  }, artifactDownloadOptions);
+  await expectRoutedPreviewSource(videoCard, ".artifact-preview-video");
+
+  const pdfName = `browser-pdf-${randomUUID()}.pdf`;
+  const pdfCard = await uploadAndDownloadArtifact(page, {
+    name: pdfName,
+    mimeType: "application/pdf",
+    buffer: tinyPdfBuffer(),
+  }, artifactDownloadOptions);
+  await expect(pdfCard).toHaveAttribute("data-render-disposition", "BrowserNativePdf");
+  await expectRoutedPreviewSource(pdfCard, ".artifact-preview-pdf");
+  // Phase 1 Sprint 1.51: route changes run the same full application render
+  // that a late ServerArtifactReady/files refresh does. The issued grant is
+  // transport state, so the replacement PDF card must recover its routed src
+  // and readiness evidence without another click.
+  await page.locator("#route-chat").click();
+  await page.locator("#route-artifacts").click();
+  const replacedPdfCard = page
+    .locator("#artifacts-root")
+    .locator(`.artifact-entry[data-display-name="${pdfName}"]`)
+    .first();
+  await expect(replacedPdfCard).toBeVisible();
+  await expectRoutedPreviewSource(replacedPdfCard, ".artifact-preview-pdf");
+
+  const midiName = `browser-midi-${randomUUID()}.mid`;
+  const midiCard = await uploadAndDownloadArtifact(page, {
+    name: midiName,
+    mimeType: "audio/midi",
+    buffer: tinyMidiBuffer(),
+  }, artifactDownloadOptions);
+  await expectInBrowserRenderReady(midiCard, "RenderMidi", ".artifact-preview-midi");
+  await expectMidiRenderAndPlayback(midiCard);
+
+  const musicXmlName = `browser-musicxml-${randomUUID()}.musicxml`;
+  const artifactsView = page.locator("#artifacts-root .artifacts-view");
+  const scoreMount = artifactsView.locator(".artifact-list-section")
+    .filter({ has: page.getByRole("heading", { name: "Context artifacts", exact: true }) })
+    .locator(`.artifact-entry[data-display-name=${JSON.stringify(musicXmlName)}] .artifact-preview-musicxml`);
+  await page.route((url) =>
+    url.pathname === "/api/objects/download" && url.searchParams.get("key")?.endsWith(`/${musicXmlName}`), async (route) => {
+    try {
+      await artifactsView.evaluate((view) => { view.dataset.fixtureBeforeRedraw = "true"; });
+      await scoreMount.evaluate((mount) => { mount.dataset.fixtureBeforeRedraw = "true"; });
+      await page.locator("#route-artifacts").click();
+      await expect(artifactsView).not.toHaveAttribute("data-fixture-before-redraw", "true");
+      await expect(scoreMount).toHaveAttribute("data-fixture-before-redraw", "true");
+    } finally {
+      await route.continue();
+    }
+  }, { times: 1 });
+  const musicXmlCard = await uploadAndDownloadArtifact(page, {
+    name: musicXmlName,
+    mimeType: "application/vnd.recordare.musicxml+xml",
+    buffer: musicXmlBuffer(),
+  }, artifactDownloadOptions);
+  await expectInBrowserRenderReady(musicXmlCard, "RenderMusicXml", ".artifact-preview-musicxml");
+  const score = musicXmlCard.locator(".artifact-preview-musicxml");
+  await expect(score).toHaveAttribute("data-fixture-before-redraw", "true");
+  await expect(score).toHaveAttribute("data-preview-pitched-notes", "1");
+  await expect(score.locator("svg").first()).toBeVisible();
+
+  const binaryName = `browser-binary-${randomUUID()}.bin`;
+  const binaryCard = await uploadAndDownloadArtifact(page, {
+    name: binaryName,
+    mimeType: "application/octet-stream",
+    buffer: binaryArtifactBuffer(),
+  }, artifactDownloadOptions);
+  await expectDownloadOnlyReady(binaryCard);
+
+  await page.locator("#route-chat").click();
+  const uploadedArtifacts = [
+    { name: textName, mimeType: "text/plain" },
+    { name: jsonName, mimeType: "application/json" },
+    { name: pngName, mimeType: "image/png" },
+    { name: audioName, mimeType: "audio/wav" },
+    { name: videoName, mimeType: "video/mp4" },
+    { name: pdfName, mimeType: "application/pdf" },
+    { name: midiName, mimeType: "audio/midi" },
+    { name: musicXmlName, mimeType: "application/vnd.recordare.musicxml+xml" },
+    { name: binaryName, mimeType: "application/octet-stream" },
+  ];
+  for (const artifact of uploadedArtifacts) {
+    await expectConversationUploadVisible(page, wsFrames, artifact, subscribeFrame.clientSubscribeContextId);
+  }
+
+  prepareEngineDeploymentForModelId(fixture, demoConfig, selectedModelId);
+  const initialPromptText = `summarize uploaded artifacts ${randomUUID()}`;
+  await page.locator("textarea[name='prompt']").fill(initialPromptText);
+  const draftFrame = await waitForSentFrame(
+    wsFrames,
+    (frame) => frame.tag === "ClientUpdateDraft" && frame.clientUpdateDraftText === initialPromptText,
+  );
+  expect(draftFrame.clientUpdateDraftContextId).toBe(subscribeFrame.clientSubscribeContextId);
+  const draftPatchFrame = await waitForReceivedFrame(
+    wsFrames,
+    (frame) => frame.tag === "ServerDraftMapPatch" && JSON.stringify(frame).includes(initialPromptText),
+  );
+  expect(JSON.stringify(draftPatchFrame)).toContain("DraftMapUpsert");
+  await expect(page.locator("textarea[name='prompt']")).toHaveValue(initialPromptText);
+
+  const draftReconnectSentStartIndex = wsFrames.sent.length;
+  const draftReconnectReceivedStartIndex = wsFrames.received.length;
+  await page.evaluate(() => {
+    if (typeof window.__infernixForceWebSocketClose !== "function") {
+      throw new Error("WebSocket diagnostic close hook was not installed");
+    }
+    window.__infernixForceWebSocketClose();
+  });
+  await waitForSentFrameAfter(
+    wsFrames,
+    draftReconnectSentStartIndex,
+    (frame) => frame.tag === "ClientHello",
+    websocketReconnectTimeoutMs,
+  );
+  await waitForSentFrameAfter(
+    wsFrames,
+    draftReconnectSentStartIndex,
+    (frame) => frame.tag === "ClientSubscribeContext" && frame.clientSubscribeContextId === subscribeFrame.clientSubscribeContextId,
+    websocketReconnectTimeoutMs,
+  );
+  await waitForReceivedFrameAfter(
+    wsFrames,
+    draftReconnectReceivedStartIndex,
+    (frame) => frame.tag === "ServerDraftMapPatch" && JSON.stringify(frame).includes(initialPromptText),
+    websocketReconnectTimeoutMs,
+  );
+  await expect(page.locator("textarea[name='prompt']")).toHaveValue(initialPromptText, { timeout: 60000 });
+
+  const promptText = `replace draft after reconnect ${randomUUID()}`;
+  const replacementSentStartIndex = wsFrames.sent.length;
+  const replacementReceivedStartIndex = wsFrames.received.length;
+  await fillDraftAndWaitForUpdate(
+    page,
+    wsFrames,
+    replacementSentStartIndex,
+    subscribeFrame.clientSubscribeContextId,
+    promptText,
+    60000,
+  );
+  await waitForReceivedFrameAfter(
+    wsFrames,
+    replacementReceivedStartIndex,
+    (frame) => frame.tag === "ServerDraftMapPatch" && JSON.stringify(frame).includes(promptText),
+    websocketReconnectTimeoutMs,
+  );
+  await expect(page.locator("textarea[name='prompt']")).toHaveValue(promptText);
+
+  await page.locator("form[data-role='chat-draft-editor'] button[type='submit']").click();
+
+  const submitFrame = await waitForSentFrame(
+    wsFrames,
+    (frame) => frame.tag === "ClientSubmitPrompt" && frame.clientSubmitPromptPayload?.promptText === promptText,
+  );
+  expect(submitFrame.clientSubmitPromptContextId).toBe(subscribeFrame.clientSubscribeContextId);
+  const patchFrame = await waitForReceivedFrame(
+    wsFrames,
+    (frame) => frame.tag === "ServerConversationPatch" && JSON.stringify(frame).includes(promptText),
+  );
+  const promptMessageId = conversationPatchMessageId(patchFrame);
+  expect(promptMessageId).toBeTruthy();
+  await expect(page.locator(".chat-message.prompt").last()).toContainText(promptText);
+  expect(JSON.stringify(patchFrame)).toContain("ConversationStateAppendMessage");
+  const uploadedKeys = submitFrame.clientSubmitPromptPayload.promptUserUploads.map((ref) => ref.objectKey);
+  expect(uploadedKeys).toEqual(
+    expect.arrayContaining([
+      expect.stringContaining(textName),
+      expect.stringContaining(jsonName),
+      expect.stringContaining(pngName),
+      expect.stringContaining(audioName),
+      expect.stringContaining(videoName),
+      expect.stringContaining(pdfName),
+    ]),
+  );
+  expect(submitFrame.clientSubmitPromptPayload.promptClientIdempotencyKey).toContain("prompt-");
+
+  const queuedPromptText = `second queued prompt ${randomUUID()}`;
+  const queuedPromptSentStartIndex = wsFrames.sent.length;
+  const queuedPromptReceivedStartIndex = wsFrames.received.length;
+  await page.locator("textarea[name='prompt']").fill(queuedPromptText);
+  await waitForSentFrameAfter(
+    wsFrames,
+    queuedPromptSentStartIndex,
+    (frame) => frame.tag === "ClientUpdateDraft" && frame.clientUpdateDraftText === queuedPromptText,
+  );
+  await waitForReceivedFrameAfter(
+    wsFrames,
+    queuedPromptReceivedStartIndex,
+    (frame) =>
+      frame.tag === "ServerDraftMapPatch" &&
+      JSON.stringify(frame).includes(subscribeFrame.clientSubscribeContextId) &&
+      JSON.stringify(frame).includes(queuedPromptText),
+  );
+  await expect(page.locator("textarea[name='prompt']")).toHaveValue(queuedPromptText, { timeout: 30000 });
+  await page.locator("form[data-role='chat-draft-editor'] button[type='submit']").click();
+  const queuedSubmitFrame = await waitForSentFrameAfter(
+    wsFrames,
+    queuedPromptSentStartIndex,
+    (frame) => frame.tag === "ClientSubmitPrompt" && frame.clientSubmitPromptPayload?.promptText === queuedPromptText,
+  );
+  expect(queuedSubmitFrame.clientSubmitPromptContextId).toBe(subscribeFrame.clientSubscribeContextId);
+  expect(queuedSubmitFrame.clientSubmitPromptPayload.promptClientIdempotencyKey).toContain("prompt-");
+  const queuedPatchFrame = await waitForReceivedFrameAfter(
+    wsFrames,
+    queuedPromptReceivedStartIndex,
+    (frame) => frame.tag === "ServerConversationPatch" && JSON.stringify(frame).includes(queuedPromptText),
+  );
+  const queuedPromptMessageId = conversationPatchMessageId(queuedPatchFrame);
+  expect(queuedPromptMessageId).toBeTruthy();
+  await expect(page.locator(".chat-message.prompt").last()).toContainText(queuedPromptText);
+  await expect(page.locator(".chat-pending-indicator.warning")).toHaveText("2 queued prompts", { timeout: 60000 });
+
+  const clearDraftFrame = await waitForSentFrame(
+    wsFrames,
+    (frame) => frame.tag === "ClientUpdateDraft" && frame.clientUpdateDraftText === "",
+  );
+  expect(clearDraftFrame.clientUpdateDraftContextId).toBe(subscribeFrame.clientSubscribeContextId);
+  const draftRemovePatchFrame = await waitForReceivedFrame(
+    wsFrames,
+    (frame) => frame.tag === "ServerDraftMapPatch" && JSON.stringify(frame).includes("DraftMapRemove"),
+  );
+  expect(JSON.stringify(draftRemovePatchFrame)).toContain(subscribeFrame.clientSubscribeContextId);
+
+  const cancelSentStartIndex = wsFrames.sent.length;
+  const cancelReceivedStartIndex = wsFrames.received.length;
+  await page.locator("[data-role='cancel-latest-prompt']").click();
+  const cancelFrame = await waitForSentFrameAfter(
+    wsFrames,
+    cancelSentStartIndex,
+    (frame) => frame.tag === "ClientCancelPrompt" && frame.clientCancelPromptUserPromptMessageId === queuedPromptMessageId,
+  );
+  expect(cancelFrame.clientCancelPromptContextId).toBe(subscribeFrame.clientSubscribeContextId);
+  const cancelPatchFrame = await waitForReceivedFrameAfter(
+    wsFrames,
+    cancelReceivedStartIndex,
+    (frame) =>
+      frame.tag === "ServerConversationPatch" &&
+      JSON.stringify(frame).includes("ConversationCancelEvent") &&
+      JSON.stringify(frame).includes(queuedPromptMessageId),
+  );
+  expect(JSON.stringify(cancelPatchFrame)).toContain("ConversationStateAppendMessage");
+  await expect(page.locator(".chat-message.cancel").last()).toContainText(queuedPromptMessageId);
+
+  const reconnectSentStartIndex = wsFrames.sent.length;
+  const reconnectReceivedStartIndex = wsFrames.received.length;
+  await page.evaluate(() => {
+    if (typeof window.__infernixForceWebSocketClose !== "function") {
+      throw new Error("WebSocket diagnostic close hook was not installed");
+    }
+    window.__infernixForceWebSocketClose();
+  });
+  await expect(page.locator("#connection-state")).toHaveText("Authenticated");
+  await waitForSentFrameAfter(
+    wsFrames,
+    reconnectSentStartIndex,
+    (frame) => frame.tag === "ClientHello",
+    websocketReconnectTimeoutMs,
+  );
+  const reconnectSubscribeFrame = await waitForSentFrameAfter(
+    wsFrames,
+    reconnectSentStartIndex,
+    (frame) => frame.tag === "ClientSubscribeContext" && frame.clientSubscribeContextId === subscribeFrame.clientSubscribeContextId,
+    websocketReconnectTimeoutMs,
+  );
+  expect(reconnectSubscribeFrame.clientSubscribeContextId).toBe(subscribeFrame.clientSubscribeContextId);
+  await waitForReceivedFrameAfter(
+    wsFrames,
+    reconnectReceivedStartIndex,
+    (frame) => frame.tag === "ServerConversationSnapshot" && JSON.stringify(frame).includes(subscribeFrame.clientSubscribeContextId),
+    websocketReconnectTimeoutMs,
+  );
+
+  const postReconnectPrompt = `continue after websocket reconnect ${randomUUID()}`;
+  const postReconnectSentStartIndex = wsFrames.sent.length;
+  await fillDraftAndWaitForUpdate(
+    page,
+    wsFrames,
+    postReconnectSentStartIndex,
+    subscribeFrame.clientSubscribeContextId,
+    postReconnectPrompt,
+    60000,
+  );
+  const postReconnectSubmitStartIndex = wsFrames.sent.length;
+  const postReconnectReceivedStartIndex = wsFrames.received.length;
+  await page.locator("form[data-role='chat-draft-editor'] button[type='submit']").click();
+  await waitForSentFrameAfter(
+    wsFrames,
+    postReconnectSubmitStartIndex,
+    (frame) => frame.tag === "ClientSubmitPrompt" && frame.clientSubmitPromptPayload?.promptText === postReconnectPrompt,
+  );
+  await waitForReceivedFrameAfter(
+    wsFrames,
+    postReconnectReceivedStartIndex,
+    (frame) => frame.tag === "ServerConversationPatch" && JSON.stringify(frame).includes(postReconnectPrompt),
+  );
+
+  // Phase 6 Sprint 6.47 retired the frontend pod-replacement section that ran
+  // here. It killed the demo pods and asserted that the browser reconnected,
+  // resubscribed, and continued submitting — a recovery property of a replicated
+  // frontend that no longer exists. One process per role per machine means a
+  // killed demo pod is an outage until it restarts, not a failover. The
+  // WebSocket reconnect coverage immediately above survives: it drops the
+  // socket, not the pod, and reconnect is a client property rather than an HA
+  // one.
+
+  const reloadDraftText = `restore this draft after reload ${randomUUID()}`;
+  const reloadDraftSentStartIndex = wsFrames.sent.length;
+  const reloadDraftReceivedStartIndex = wsFrames.received.length;
+  await page.locator("textarea[name='prompt']").fill(reloadDraftText);
+  await waitForSentFrameAfter(
+    wsFrames,
+    reloadDraftSentStartIndex,
+    (frame) => frame.tag === "ClientUpdateDraft" && frame.clientUpdateDraftText === reloadDraftText,
+  );
+  await waitForReceivedFrameAfter(
+    wsFrames,
+    reloadDraftReceivedStartIndex,
+    (frame) => frame.tag === "ServerDraftMapPatch" && JSON.stringify(frame).includes(reloadDraftText),
+  );
+
+  const reloadSentStartIndex = wsFrames.sent.length;
+  const reloadReceivedStartIndex = wsFrames.received.length;
+  await page.reload();
+  await expect(page.locator("#connection-state")).toHaveText("Signed out");
+  await page.locator("#login-button").click();
+  await completeLoginPromptIfPresent(page, credentials);
+  await expect(page.locator("#connection-state")).toHaveText("Authenticated", { timeout: 60000 });
+  await waitForSentFrameAfter(wsFrames, reloadSentStartIndex, (frame) => frame.tag === "ClientHello");
+  await waitForSentFrameAfter(
+    wsFrames,
+    reloadSentStartIndex,
+    (frame) => frame.tag === "ClientSubscribeContext" && frame.clientSubscribeContextId === subscribeFrame.clientSubscribeContextId,
+  );
+  await waitForReceivedFrameAfter(
+    wsFrames,
+    reloadReceivedStartIndex,
+    (frame) => frame.tag === "ServerDraftMapPatch" && JSON.stringify(frame).includes(reloadDraftText),
+  );
+  await expect(page.locator("textarea[name='prompt']")).toHaveValue(reloadDraftText, { timeout: 60000 });
+});
+
+function renderDispositionTag(downloadGrant) {
+  const disposition = downloadGrant.artifactDownloadGrantRenderDisposition;
+  return typeof disposition === "string" ? disposition : disposition?.tag;
+}
+
+async function registerFreshKeycloakUser(page, baseUrl) {
+  const state = `state-${randomUUID()}`;
+  const nonce = `nonce-${randomUUID()}`;
+  const codeVerifier = `infernix-e2e-${randomUUID().replaceAll("-", "")}`;
+  const codeChallenge = createHash("sha256").update(codeVerifier).digest("base64url");
+  const authUrl = new URL(`${baseUrl}/auth/realms/infernix/protocol/openid-connect/auth`);
+  authUrl.searchParams.set("client_id", "infernix-spa");
+  authUrl.searchParams.set("redirect_uri", `${baseUrl}/`);
+  authUrl.searchParams.set("response_type", "code");
+  authUrl.searchParams.set("scope", "openid");
+  authUrl.searchParams.set("state", state);
+  authUrl.searchParams.set("nonce", nonce);
+  authUrl.searchParams.set("code_challenge", codeChallenge);
+  authUrl.searchParams.set("code_challenge_method", "S256");
+
+  await page.goto(authUrl.toString());
+  await expect(page.locator("#username")).toBeVisible();
+  await expect(page.locator("#kc-registration a")).toBeVisible();
+  await page.locator("#kc-registration a").click();
+  await expect(page.locator("#kc-register-form, form[action*='registration']")).toBeVisible();
+
+  const username = `e2e-${randomUUID().slice(0, 8)}`;
+  const password = `Infernix-${randomUUID().slice(0, 8)}-1`;
+  await page.locator("#username, input[name='username']").fill(username);
+  await fillIfPresent(page, "#email, input[name='email']", `${username}@example.invalid`);
+  await fillIfPresent(page, "#firstName, input[name='firstName']", "Infernix");
+  await fillIfPresent(page, "#lastName, input[name='lastName']", "E2E");
+  await page.locator("#password, input[name='password']").fill(password);
+  await fillIfPresent(page, "#password-confirm, input[name='password-confirm']", password);
+  await page.locator("#kc-form-buttons input[type='submit'], button[type='submit'], input[type='submit']").first().click();
+
+  const redirected = await waitForRegistrationRedirect(page, baseUrl);
+  expect(redirected.searchParams.get("state")).toBe(state);
+  expect(redirected.searchParams.get("code")).toBeTruthy();
+  expect(redirected.searchParams.get("error")).toBeNull();
+  return {
+    code: redirected.searchParams.get("code"),
+    codeVerifier,
+    state,
+  };
+}
+
+async function fetchDemoConfig(request, baseUrl) {
+  const demoConfigResponse = await request.get(`${baseUrl}/api/demo-config`);
+  expect(demoConfigResponse.ok()).toBeTruthy();
+  return demoConfigResponse.json();
+}
+
+async function completeLoginPromptIfPresent(page, credentials) {
+  const usernameField = page.locator("#username, input[name='username']").first();
+  if (await usernameField.isVisible({ timeout: 5000 }).catch(() => false)) {
+    await fillLoginPrompt(page, usernameField, credentials);
+  }
+}
+
+// Phase 9 Sprint 9.8: reach the deleted-account state deterministically via the
+// Keycloak admin API (the app's own DELETE /api/account reaping flow is covered
+// by the dedicated account-deletion test). Uses the master-realm superuser to
+// look up and delete the infernix-realm user by exact username.
+async function deleteKeycloakUserByUsername(request, baseUrl, username) {
+  const adminToken = await keycloakAdminAccessToken(request, baseUrl);
+  const lookup = await request.get(
+    `${baseUrl}/auth/admin/realms/infernix/users?username=${encodeURIComponent(username)}&exact=true`,
+    { headers: { Authorization: `Bearer ${adminToken}` } },
+  );
+  expect(lookup.ok()).toBeTruthy();
+  const users = await lookup.json();
+  expect(Array.isArray(users)).toBe(true);
+  expect(users.length).toBeGreaterThan(0);
+  const userId = users[0].id;
+  expect(userId).toBeTruthy();
+  const deletion = await request.delete(
+    `${baseUrl}/auth/admin/realms/infernix/users/${encodeURIComponent(userId)}`,
+    { headers: { Authorization: `Bearer ${adminToken}` } },
+  );
+  expect(deletion.ok()).toBeTruthy();
+  return userId;
+}
+
+function operatorTokenCookieHeader(accessToken) {
+  return `infernix_operator_token=${accessToken}`;
+}
+
+async function exchangeRegistrationCodeForToken(request, baseUrl, registration) {
+  const tokenResponse = await request.post(`${baseUrl}/auth/realms/infernix/protocol/openid-connect/token`, {
+    form: {
+      grant_type: "authorization_code",
+      client_id: "infernix-spa",
+      redirect_uri: `${baseUrl}/`,
+      code: registration.code,
+      code_verifier: registration.codeVerifier,
+    },
+  });
+  expect(tokenResponse.ok()).toBeTruthy();
+  return tokenResponse.json();
+}
+
+async function mintExpiredAccessTokenViaRealmLifespan(request, page, baseUrl) {
+  const adminToken = await keycloakAdminAccessToken(request, baseUrl);
+  const originalRealm = await keycloakAdminGetRealm(request, baseUrl, adminToken);
+  const originalLifespan = originalRealm.accessTokenLifespan;
+  expect(Number.isInteger(originalLifespan)).toBe(true);
+
+  try {
+    await keycloakAdminPutRealm(request, baseUrl, adminToken, { accessTokenLifespan: 1 });
+    await expect.poll(async () => (await keycloakAdminGetRealm(request, baseUrl, adminToken)).accessTokenLifespan).toBe(1);
+
+    const shortLivedRegistration = await requestAuthCodeForCurrentSession(page, baseUrl);
+    const shortLivedTokenPayload = await exchangeRegistrationCodeForToken(request, baseUrl, shortLivedRegistration);
+    const shortLivedToken = shortLivedTokenPayload.access_token;
+    expect(shortLivedToken).toBeTruthy();
+    const claims = decodeJwtPayload(shortLivedToken);
+    expect(claims.exp - claims.iat).toBeLessThanOrEqual(5);
+    await waitUntilJwtExpiresPastLeeway(claims);
+    return shortLivedToken;
+  } finally {
+    await keycloakAdminPutRealm(request, baseUrl, adminToken, { accessTokenLifespan: originalLifespan });
+    await expect.poll(async () => (await keycloakAdminGetRealm(request, baseUrl, adminToken)).accessTokenLifespan).toBe(originalLifespan);
+  }
+}
+
+async function requestAuthCodeForCurrentSession(page, baseUrl) {
+  const state = `state-${randomUUID()}`;
+  const nonce = `nonce-${randomUUID()}`;
+  const codeVerifier = `infernix-e2e-${randomUUID().replaceAll("-", "")}`;
+  const codeChallenge = createHash("sha256").update(codeVerifier).digest("base64url");
+  const authUrl = new URL(`${baseUrl}/auth/realms/infernix/protocol/openid-connect/auth`);
+  authUrl.searchParams.set("client_id", "infernix-spa");
+  authUrl.searchParams.set("redirect_uri", `${baseUrl}/`);
+  authUrl.searchParams.set("response_type", "code");
+  authUrl.searchParams.set("scope", "openid");
+  authUrl.searchParams.set("state", state);
+  authUrl.searchParams.set("nonce", nonce);
+  authUrl.searchParams.set("code_challenge", codeChallenge);
+  authUrl.searchParams.set("code_challenge_method", "S256");
+
+  await page.goto(authUrl.toString());
+  const usernameField = page.locator("#username, input[name='username']").first();
+  if (await usernameField.isVisible({ timeout: 5000 }).catch(() => false)) {
+    throw new Error("expected the existing Keycloak SSO session to issue a fresh auth code");
+  }
+  const redirected = await waitForRegistrationRedirect(page, baseUrl);
+  expect(redirected.searchParams.get("state")).toBe(state);
+  return {
+    code: redirected.searchParams.get("code"),
+    codeVerifier,
+    state,
+  };
+}
+
+async function keycloakAdminAccessToken(request, baseUrl) {
+  const tokenResponse = await request.post(`${baseUrl}/auth/realms/master/protocol/openid-connect/token`, {
+    form: {
+      grant_type: "password",
+      client_id: "admin-cli",
+      username: "admin",
+      password: "infernix-bootstrap-admin",
+    },
+  });
+  expect(tokenResponse.ok()).toBeTruthy();
+  const payload = await tokenResponse.json();
+  expect(payload.access_token).toBeTruthy();
+  return payload.access_token;
+}
+
+async function keycloakAdminGetRealm(request, baseUrl, adminToken) {
+  const realmResponse = await request.get(`${baseUrl}/auth/admin/realms/infernix`, {
+    headers: { Authorization: `Bearer ${adminToken}` },
+  });
+  expect(realmResponse.ok()).toBeTruthy();
+  return realmResponse.json();
+}
+
+async function keycloakAdminPutRealm(request, baseUrl, adminToken, patch) {
+  const realmResponse = await request.put(`${baseUrl}/auth/admin/realms/infernix`, {
+    headers: { Authorization: `Bearer ${adminToken}` },
+    data: patch,
+  });
+  expect(realmResponse.ok()).toBeTruthy();
+}
+
+async function waitUntilJwtExpiresPastLeeway(claims) {
+  const waitMs = Math.max(0, claims.exp * 1000 + 33000 - Date.now());
+  expect(waitMs).toBeLessThanOrEqual(45000);
+  if (waitMs > 0) {
+    await new Promise((resolve) => setTimeout(resolve, waitMs));
+  }
+}
+
+function websocketUrl(baseUrl, token) {
+  const url = new URL(baseUrl);
+  url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
+  url.pathname = "/ws";
+  url.search = "";
+  url.searchParams.set("token", token);
+  return url.toString();
+}
+
+async function probeWebSocket(page, url) {
+  return page.evaluate(
+    async (targetUrl) =>
+      new Promise((resolve) => {
+        const socket = new WebSocket(targetUrl);
+        let opened = false;
+        const timeout = setTimeout(() => {
+          resolve({ opened: false, closeCode: null, reason: "timeout" });
+          socket.close();
+        }, 10000);
+
+        socket.addEventListener("open", () => {
+          opened = true;
+          clearTimeout(timeout);
+          socket.close(1000, "probe complete");
+          resolve({ opened: true, closeCode: null, reason: "open" });
+        });
+
+        socket.addEventListener("close", (event) => {
+          if (!opened) {
+            clearTimeout(timeout);
+            resolve({ opened: false, closeCode: event.code, reason: event.reason });
+          }
+        });
+
+        socket.addEventListener("error", () => {
+          if (!opened) {
+            clearTimeout(timeout);
+            resolve({ opened: false, closeCode: null, reason: "error" });
+          }
+        });
+      }),
+    url,
+  );
+}
+
+async function probeWebSocketDecodeError(page, url) {
+  return page.evaluate(
+    async (targetUrl) =>
+      new Promise((resolve) => {
+        const socket = new WebSocket(targetUrl);
+        const timeout = setTimeout(() => {
+          resolve({ opened: false, message: null, reason: "timeout" });
+          socket.close();
+        }, 10000);
+
+        socket.addEventListener("open", () => {
+          socket.send("{not valid json");
+        });
+
+        socket.addEventListener("message", (event) => {
+          clearTimeout(timeout);
+          socket.close(1000, "decode probe complete");
+          resolve({ opened: true, message: JSON.parse(event.data), reason: "message" });
+        });
+
+        socket.addEventListener("close", (event) => {
+          clearTimeout(timeout);
+          resolve({ opened: false, message: null, reason: `closed:${event.code}` });
+        });
+
+        socket.addEventListener("error", () => {
+          clearTimeout(timeout);
+          resolve({ opened: false, message: null, reason: "error" });
+        });
+      }),
+    url,
+  );
+}
+
+async function probeWebSocketMessage(page, url, message) {
+  return page.evaluate(
+    async ({ targetUrl, payload }) =>
+      new Promise((resolve) => {
+        const socket = new WebSocket(targetUrl);
+        const timeout = setTimeout(() => {
+          resolve({ opened: false, message: null, reason: "timeout" });
+          socket.close();
+        }, 10000);
+
+        socket.addEventListener("open", () => {
+          socket.send(JSON.stringify(payload));
+        });
+
+        socket.addEventListener("message", (event) => {
+          clearTimeout(timeout);
+          socket.close(1000, "message probe complete");
+          resolve({ opened: true, message: JSON.parse(event.data), reason: "message" });
+        });
+
+        socket.addEventListener("close", (event) => {
+          clearTimeout(timeout);
+          resolve({ opened: false, message: null, reason: `closed:${event.code}` });
+        });
+
+        socket.addEventListener("error", () => {
+          clearTimeout(timeout);
+          resolve({ opened: false, message: null, reason: "error" });
+        });
+      }),
+    { targetUrl: url, payload: message },
+  );
+}
+
+async function uploadAndDownloadArtifact(page, artifact, options = {}) {
+  const uploadSentStart = options.frames ? options.frames.sent.length : 0;
+  const uploadReceivedStart = options.frames ? options.frames.received.length : 0;
+  await uploadArtifactThroughBrowser(page, artifact);
+  if (options.frames && options.contextId) {
+    await waitForArtifactUploadRecorded(
+      options.frames,
+      artifact,
+      options.contextId,
+      uploadSentStart,
+      uploadReceivedStart,
+    );
+  }
+  const card = await clickArtifactDownloadUntilReady(page, artifact);
+  if (artifact.mimeType === "text/plain" || artifact.mimeType === "application/json") {
+    await expect(card.locator(".artifact-preview-text")).toHaveAttribute("data-preview-status", "ready", {
+      timeout: 60000,
+    });
+  }
+  return card;
+}
+
+async function expectExpiredArtifactGrant(page, { objectBucket, objectKey }) {
+  const card = page.locator("#artifacts-root .artifact-list-section")
+    .filter({ has: page.getByRole("heading", { name: "Context artifacts", exact: true }) })
+    .locator(`.artifact-entry[data-object-bucket=${JSON.stringify(objectBucket)}][data-object-key=${JSON.stringify(objectKey)}]`);
+  await expect(card).toHaveCount(1);
+  const reads = [];
+  const trackRead = (request) => {
+    const url = new URL(request.url());
+    if (request.method() === "GET" && url.pathname === "/api/objects/download" && url.searchParams.get("key") === objectKey) {
+      reads.push(url.pathname);
+    }
+  };
+  page.on("request", trackRead);
+  try {
+    await page.route("**/api/objects/download", async (route) => {
+      const response = await route.fetch();
+      expect(response.ok()).toBeTruthy();
+      const grant = await response.json();
+      expect(grant.artifactDownloadGrantObjectRef.objectKey).toBe(objectKey);
+      await route.fulfill({ response, json: { ...grant, artifactDownloadGrantExpiresAtIso8601: "2000-01-01T00:00:00Z" } });
+    }, { times: 1 });
+    const button = card.locator("[data-role='artifact-download']");
+    await button.click();
+    const status = page.locator("#app-status");
+    await expect(status).toHaveText("The artifact download grant has expired.");
+    await expect(status).toBeVisible();
+    expect(reads).toHaveLength(0);
+  } finally {
+    page.off("request", trackRead);
+  }
+}
+
+async function waitForArtifactUploadRecorded(frames, artifact, contextId, sentStartIndex, receivedStartIndex) {
+  const uploadFrame = await waitForSentFrameAfter(
+    frames,
+    sentStartIndex,
+    (frame) =>
+      frame.tag === "ClientRecordUpload" &&
+      frame.clientRecordUploadContextId === contextId &&
+      frame.clientRecordUploadPayload?.uploadDisplayName === artifact.name &&
+      frame.clientRecordUploadPayload?.uploadMimeType === artifact.mimeType,
+    60000,
+  );
+  const objectRef = uploadFrame.clientRecordUploadPayload.uploadObjectRef;
+  expect(objectRef.objectKey).toContain(artifact.name);
+
+  await waitForReceivedFrameAfter(
+    frames,
+    receivedStartIndex,
+    (frame) =>
+      frame.tag === "ServerConversationPatch" &&
+      JSON.stringify(frame).includes("ConversationUserUploadEvent") &&
+      JSON.stringify(frame).includes(contextId) &&
+      JSON.stringify(frame).includes(artifact.name) &&
+      JSON.stringify(frame).includes(artifact.mimeType),
+    60000,
+  );
+  return objectRef;
+}
+
+async function clickArtifactDownloadUntilReady(page, artifact, timeoutMs = 60000) {
+  const deadline = Date.now() + timeoutMs;
+  let lastError = null;
+  while (Date.now() < deadline) {
+    const remainingMs = Math.max(1000, deadline - Date.now());
+    const card = page.locator("#artifacts-root").locator(`.artifact-entry[data-display-name="${artifact.name}"]`).first();
+    await expect(card).toBeVisible({ timeout: Math.min(5000, remainingMs) });
+    const downloadButton = card.locator("[data-role='artifact-download']");
+    await downloadButton.click();
+    try {
+      await expect(downloadButton).toHaveAttribute("data-download-status", "ready", {
+        timeout: Math.min(10000, remainingMs),
+      });
+      await expect(downloadButton).toHaveAttribute("data-download-url", /\/api\/objects\/download\?key=/, {
+        timeout: Math.min(5000, Math.max(1000, deadline - Date.now())),
+      });
+      return card;
+    } catch (error) {
+      lastError = error;
+      await page.waitForTimeout(250);
+    }
+  }
+  throw new Error(
+    `Timed out waiting for artifact download grant for ${artifact.name}; last error: ${lastError?.message || "none"}`,
+  );
+}
+
+async function selectFirstSupportedModel(page) {
+  const modelSelect = page.locator("[data-role='model-picker']");
+  await expect(modelSelect).toBeVisible();
+  const options = await modelSelect.locator("option").evaluateAll((nodes) =>
+    nodes.map((node) => ({
+      value: node.value,
+      label: node.textContent || "",
+    })),
+  );
+  const selected =
+    options.find((option) => option.value && !option.label.includes("Not recommended")) ||
+    options.find((option) => option.value);
+  expect(selected?.value).toBeTruthy();
+  await modelSelect.selectOption(selected.value);
+  await expect(modelSelect).toHaveValue(selected.value);
+  return selected.value;
+}
+
+async function expectRoutedPreviewSource(card, selector) {
+  const preview = card.locator(selector);
+  await expect(preview).toHaveAttribute("data-preview-status", "ready");
+  // Phase 7 Sprint 7.25: media src is the webapp proxy, never a presigned MinIO URL.
+  await expect(preview).toHaveAttribute("src", /\/api\/objects\/download\?key=/);
+}
+
+async function expectDownloadOnlyReady(card) {
+  await expect(card).toHaveAttribute("data-render-disposition", "DownloadOnly");
+  await expect(card.locator(".artifact-preview-download-only")).toHaveAttribute("data-preview-status", "ready");
+}
+
+// Phase 7 Sprint 7.27: MIDI / MusicXML / ZIP flip from download-only to an
+// in-browser render disposition. The download handler sets the card's
+// disposition and emits the matching mount node; the dynamically-imported FFI
+// renderer (validated by the bundle) populates it from the fetched bytes. This
+// asserts the disposition flip + mount node (the contract change); rendering a
+// real score from a valid fixture is the deeper cohort check.
+// Phase 7 Sprint 7.33: a mount node with the right class is what a renderer
+// that failed also leaves behind. The renderer states its own outcome, and the
+// assertion reads that rather than the element's existence.
+async function expectInBrowserRenderReady(card, dispositionTag, previewSelector) {
+  await expect(card).toHaveAttribute("data-render-disposition", dispositionTag);
+  const mount = card.locator(previewSelector);
+  await expect(mount).toHaveCount(1);
+  await expect(mount).toHaveAttribute("data-preview-status", "ready", { timeout: 60000 });
+}
+
+// Phase 7 Sprint 7.33: MIDI is the case where "the widget is there" was the
+// whole assertion. What is checked now is that the file decoded to notes, and
+// that pressing Play scheduled audio for them — the two things a renderer that
+// silently failed to load its instrument could not do.
+async function expectMidiRenderAndPlayback(card) {
+  const mount = card.locator(".artifact-preview-midi");
+  await expect(mount).toHaveAttribute("data-preview-status", "ready", { timeout: 60000 });
+  const renderedNotes = await mount.getAttribute("data-preview-rendered-notes");
+  expect(Number(renderedNotes)).toBeGreaterThan(0);
+  await expect(mount.locator("canvas.artifact-midi-pianoroll")).toHaveCount(1);
+
+  const play = mount.locator("button.artifact-midi-play");
+  await expect(play).toHaveCount(1);
+  // The click is the user gesture browser autoplay policy requires; what is
+  // asserted is the scheduling the renderer performed, never audibility.
+  await play.click();
+  await expect(mount).toHaveAttribute("data-preview-playback-outcome", /^(playing|finished)$/, { timeout: 30000 });
+  const scheduled = Number(await mount.getAttribute("data-preview-playback-scheduled-notes"));
+  expect(scheduled).toBeGreaterThan(0);
+  // Every decoded note was scheduled, not merely some of them.
+  expect(scheduled).toBe(Number(renderedNotes));
+  expect(await play.getAttribute("data-playback-error")).toBeNull();
+  // The outcome outlives the notes: once the last one ends, the preview keeps
+  // the finished outcome and the count of notes it scheduled.
+  await expect(mount).toHaveAttribute("data-preview-playback-outcome", "finished", { timeout: 60000 });
+  expect(Number(await mount.getAttribute("data-preview-playback-scheduled-notes"))).toBe(scheduled);
+}
+
+test("pre-auth landing exposes sign-in and create-account entry points", { tag: "@infernix-signed-out-landing" }, async ({ page, infernixFixture }) => {
+  test.setTimeout(90000);
+  const fixture = infernixFixture;
+  expect(fixture?.host).toBeTruthy();
+  expect(fixture?.edgePort).toBeTruthy();
+  const baseUrl = `http://${fixture.host}:${fixture.edgePort}`;
+
+  await page.goto(baseUrl);
+  await expect(page.locator("body")).toHaveClass("auth-signed-out");
+  await expect(page.locator(".app-landing")).toBeVisible();
+  await expect(page.locator(".app-shell")).toBeHidden();
+  await expect(page.locator(".app-landing h1")).toHaveText("Infernix");
+  await expectReadableContrast(page, ".app-landing h1");
+  await expectReadableContrast(page, ".app-landing-subtitle");
+  await expectReadableContrast(page, "#login-button");
+  await expectUnobscuredAtCenter(page, ".app-landing h1");
+  await expect(page.locator(".app-landing-actions button")).toHaveCount(2);
+  await expect(page.locator("#login-button")).toHaveText("Sign in");
+  await expect(page.locator("#register-button")).toHaveText("Create account");
+
+  await page.locator("#login-button").click();
+  await expect(page.locator("#username, input[name='username']").first()).toBeVisible({ timeout: 60000 });
+  await expect(page.getByText("Sign in to Infernix")).toBeVisible();
+  await expectReadableContrast(page, "#kc-page-title");
+  await expectReadableContrast(page, "#kc-registration a");
+  await expectUnobscuredAtCenter(page, "#kc-header-wrapper");
+  await expect(page.locator("#kc-registration a")).toBeVisible();
+  await expect(page.locator("#kc-register-form, form[action*='registration']")).toHaveCount(0);
+
+  await page.goto(baseUrl);
+  await expect(page.locator("body")).toHaveClass("auth-signed-out");
+  await page.locator("#register-button").click();
+  await expect(page.locator("#kc-register-form, form[action*='registration'], form[action*='registrations']")).toBeVisible({ timeout: 60000 });
+  await expect(page.getByText("Create your Infernix account")).toBeVisible();
+  await expectReadableContrast(page, "#kc-page-title");
+  await expectUnobscuredAtCenter(page, "#kc-header-wrapper");
+  expect(page.url()).toContain("/auth/realms/infernix/");
+});
+
+async function expectReadableContrast(page, selector, minimumRatio = 4.5) {
+  const ratio = await page.locator(selector).first().evaluate((element) => {
+    function parseColor(value) {
+      const match = value.match(/rgba?\(([^)]+)\)/);
+      if (!match) {
+        return { r: 255, g: 255, b: 255, a: 1 };
+      }
+      const parts = match[1].split(",").map((part) => part.trim());
+      return {
+        r: Number(parts[0]),
+        g: Number(parts[1]),
+        b: Number(parts[2]),
+        a: parts.length >= 4 ? Number(parts[3]) : 1,
+      };
+    }
+
+    function channel(value) {
+      const normalized = value / 255;
+      return normalized <= 0.03928 ? normalized / 12.92 : ((normalized + 0.055) / 1.055) ** 2.4;
+    }
+
+    function luminance(color) {
+      return 0.2126 * channel(color.r) + 0.7152 * channel(color.g) + 0.0722 * channel(color.b);
+    }
+
+    function effectiveBackground(start) {
+      let current = start;
+      while (current && current.nodeType === Node.ELEMENT_NODE) {
+        const color = parseColor(window.getComputedStyle(current).backgroundColor);
+        if (color.a > 0.01) {
+          return color;
+        }
+        current = current.parentElement;
+      }
+      return { r: 255, g: 255, b: 255, a: 1 };
+    }
+
+    const style = window.getComputedStyle(element);
+    const foreground = parseColor(style.color);
+    const background = effectiveBackground(element);
+    const light = Math.max(luminance(foreground), luminance(background));
+    const dark = Math.min(luminance(foreground), luminance(background));
+    return (light + 0.05) / (dark + 0.05);
+  });
+  expect(ratio, `${selector} contrast ratio`).toBeGreaterThanOrEqual(minimumRatio);
+}
+
+async function expectUnobscuredAtCenter(page, selector) {
+  const result = await page.locator(selector).first().evaluate((element) => {
+    const rect = element.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) {
+      return false;
+    }
+    const top = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
+    return top === element || element.contains(top) || Boolean(top && top.contains(element));
+  });
+  expect(result, `${selector} is not covered at its center point`).toBe(true);
+}

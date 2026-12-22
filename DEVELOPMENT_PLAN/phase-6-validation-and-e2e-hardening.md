@@ -1,8 +1,6 @@
 # Phase 6: Validation, E2E, and Hardening
 
-**Status**: Blocked — Sprint 6.57; see [wave V6](cohort-validation-waves.md#wave-table).
-
-**Blocked by**: Sprint 5.15 code-side closure.
+**Status**: Done — [Phase 6 attestation](cohort-validation-waves.md#recorded-attestations).
 
 **Referenced by**: [README.md](README.md),
 [00-overview.md](00-overview.md), [system-components.md](system-components.md),
@@ -18,17 +16,18 @@
 
 ## Phase Status
 
-Sprints 6.1–6.54 retain their closed headings and only their established scope. Sprint 6.55 puts every fixture child under an owner that terminates, reaps once, and closes its pipes on return, failure, readiness timeout, and cancellation, and exercises that contract on the CPU lane with controlled children. The outer launcher does not itself request GPU access, so its exit code alone cannot establish GPU behavioral sign-off.
-
-The existing Phase 6 row in [Recorded Attestations](cohort-validation-waves.md#recorded-attestations) is retained for the source and assertions it records; it does not close these new criteria.
-
-Implementation follows the named code-side prerequisites below; pending accelerator scheduling alone does not block subsequent implementation. The engine-log selector and GPU framework budget require code-side revalidation. The selected sign-off is `linux-gpu` plus native `linux-cpu`, recorded in Wave R6 in [cohort-validation-waves.md](cohort-validation-waves.md), against one frozen implementation. Both lanes have now validated these criteria; see the Phase 6 row in Recorded Attestations.
-
-Sprint 6.56 gives the validation harness the mechanics that keep slow engines, inherited work, and fixed constants from masquerading as stalls: deadlines derived from a measured engine cost, waits on the earliest engine boundary event, slow-versus-stalled classification, run isolation from earlier runs' retained requests, and a declared lane budget. It adds no CUDA-bound deliverable, so its sign-off is `apple-silicon` plus native `linux-cpu` in Wave R6, against one frozen implementation, verified against this phase's closure bound.
+Sprint 6.55 verifies CUDA workload behavior, required-check accounting, and owned fixture cleanup.
+Its CUDA and native amd64 Linux CPU evidence is recorded for the tested source. Sprint 6.56 derives
+deadlines from measured engine cost, detects stalled execution, isolates retained requests between
+runs, and checks the lane budget. Sprint 6.57 verifies mandatory completions and allowed refusals
+against complete routed result inventories. Apple Silicon and native arm64 Linux CPU verified these
+later criteria on the same source. [Recorded Attestations](cohort-validation-waves.md#recorded-attestations)
+identifies the scope, source, and receipt for each lane.
 
 ## Current Repo Assessment
 
-The lint, unit, integration, and browser entrypoints exist. Sprint 6.55 owns required-check accounting, actual CUDA execution in the supported engine workload, fixture cleanup, and results. Existing Phase 6 evidence is scope-limited and does not prove checks that were skipped or assertions that only accepted a refusal. Kernel prevention, sampled breach, engine failure, and missing result require distinct evidence. Sprint 6.56 owns the deadline kernel, evidence waits, slow-versus-stalled classification, run isolation, and the lane budget; until it closes, inference waits are fixed per-lane constants and a failed run's unanswered requests carry into the next run.
+The lint, unit, integration, and browser entrypoints record check-level outcomes. Kernel prevention,
+sampled breach, engine failure, and missing result require distinct evidence.
 
 ## Validation Surface
 
@@ -70,7 +69,7 @@ commands.
 ## Sprint 6.1: Static Quality Gates, Testing Doctrine, and Unit Suites [Done]
 
 **Status**: Done
-**Implementation**: `src/Infernix/CLI.hs`, `src/Infernix/Lint/`, `src/Infernix/Lint/HaskellStyle.hs`, `src/Infernix/Lint/Files.hs`, `test/haskell-style/Spec.hs`, `test/unit/Spec.hs`, `web/test/Main.purs`
+**Implementation**: `src/Infernix/CLI.hs`, `src/Infernix/Lint/`, `src/Infernix/Lint/HaskellStyle.hs`, `src/Infernix/Lint/Files.hs`, `test/haskell-style/Spec.hs`, `test/unit/Spec.hs`, `web/test-packages/`
 **Docs to update**: `documents/development/haskell_style.md`, `documents/development/testing_strategy.md`, `documents/engineering/testing.md`, `documents/engineering/implementation_boundaries.md`, `documents/engineering/portability.md`, `documents/engineering/storage_and_state.md`
 
 ### Objective
@@ -168,11 +167,11 @@ not reported against any declared budget, so the cost of the cluster lifecycle (
 
 None.
 
-## Sprint 6.57: Require complete row outcomes through the validation prefix [Blocked]
+## Sprint 6.57: Require complete row outcomes through the validation prefix [Done]
 
-**Status**: Blocked
-**Blocked by**: Sprint 5.15 code-side closure
-**Implementation**: `src/Infernix/Validation.hs`, `test/integration/Spec.hs`
+**Status**: Done — [Phase 6 attestation](cohort-validation-waves.md#recorded-attestations).
+**Code-side closure**: Apple M1 lint `run-IvcgWI` and unit `run-cIV4ze` verified through Phase 6 on source inventory SHA-256 `74cc661145c3d56f6a2b8d3ab3ebaecddc238026bb2988b395117a7d38e572fb`. The recorder control covers failure-state and terminal writes. The row-report controls reject missing and duplicate rows, mandatory refusals, breaches, unexecuted rows, and changes to the source, lane, fixture or oracle identifiers. The versioned browser matrix submits a factual question for text generation.
+**Implementation**: `src/Infernix/Validation.hs`, `test/integration/Spec.hs`, `test/unit/Spec.hs`, `web/playwright/inference.spec.js`
 **Docs to update**: [Contract](../documents/engineering/testing.md), [wave inventory](cohort-validation-waves.md)
 
 ### Objective
@@ -181,7 +180,7 @@ Require complete row outcomes through the validation prefix.
 
 ### Deliverables
 
-Bind receipt inventory to source, lane, fixture version, mandatory successes and oracle IDs. Distinguish completed, refused, breached, unsupported, failed and unexecuted rows.
+Integration and the browser matrix report each reviewed row. The browser recorder persists the failure state before exercising a row and replaces it with the observed terminal outcome. Text-generation rows submit a factual prompt. Distinct contexts and routed request and result identifiers correlate the rows. The Phase 6 receipt binds the reports to the source inventory, lane, fixture version and oracle IDs. Mandatory models must complete. The inventory distinguishes completed, refused, breached, unsupported, failed and unexecuted rows.
 
 ### Validation
 
@@ -189,7 +188,7 @@ An all-refused run fails, as does refusal of one mandatory ID with other success
 
 ### Remaining Work
 
-Implement and run the controls above. Record the owner-scoped outcome in wave V6.
+None.
 
 ## Documentation Requirements
 

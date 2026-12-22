@@ -33,6 +33,7 @@ module Infernix.Web.Artifacts
   , handleArtifactsServerMessage
   , renderArtifactsView
   , renderFilesView
+  , renderGeneratedResult
   ) where
 
 import Prelude
@@ -243,8 +244,10 @@ mimeFromObjectKey key =
   else if endsWith ".wav" key then "audio/wav"
   else if endsWith ".mp3" key then "audio/mpeg"
   else if endsWith ".ogg" key then "audio/ogg"
+  else if endsWith ".flac" key then "audio/flac"
   else if endsWith ".mp4" key then "video/mp4"
   else if endsWith ".webm" key then "video/webm"
+  else if endsWith ".mov" key then "video/quicktime"
   else if endsWith ".pdf" key then "application/pdf"
   else if endsWith ".json" key then "application/json"
   else if endsWith ".txt" key || endsWith ".md" key then "text/plain"
@@ -350,8 +353,8 @@ appendArtifactEntry document list entry = do
   appendElement list card
 
 renderArtifactPreview :: Document.Document -> ArtifactEntry -> Effect Element.Element
-renderArtifactPreview document entry =
-  case entry.disposition of
+renderArtifactPreview document entry = do
+  preview <- case entry.disposition of
     RenderInline
       | hasPrefix "image/" entry.mimeType ->
           mediaElement document "img" "artifact-preview-image" entry
@@ -373,6 +376,8 @@ renderArtifactPreview document entry =
       notationMountElement document "artifact-preview-zip" entry "Stems wait for a download grant."
     DownloadOnly ->
       textElement document "p" "artifact-preview-download-only" "Download-only artifact."
+  Element.setAttribute "data-artifact-preview" "" preview
+  pure preview
 
 -- | A mount node for an in-browser renderer (MIDI piano-roll, MusicXML SVG,
 -- | or ZIP-stem audio list). The shell's download handler fetches the bytes
@@ -513,7 +518,11 @@ appendFileEntry document list entry = do
   Element.setAttribute "data-render-disposition" (dispositionTag entry.disposition) card
   title <- textElement document "h3" "artifact-title" (kindLabel entry.kind <> " - " <> objectKeyValue entry.objectRef)
   metadata <- textElement document "p" "artifact-metadata" (entry.mimeType <> " - " <> dispositionLabel entry.disposition)
-  preview <- renderArtifactPreview document entry
+  preview <-
+    if entry.kind == ArtifactKindGenerated then
+      renderGeneratedResult document entry.objectRef
+    else
+      renderArtifactPreview document entry
   actions <- renderFileActions document entry
   appendElement card title
   appendElement card metadata
@@ -524,21 +533,55 @@ appendFileEntry document list entry = do
 renderFileActions :: Document.Document -> ArtifactEntry -> Effect Element.Element
 renderFileActions document entry = do
   actions <- createElement document "div" "artifact-actions"
-  download <- textElement document "button" "artifact-download-button" "Download"
-  Element.setAttribute "type" "button" download
-  Element.setAttribute "data-role" "artifact-download" download
-  Element.setAttribute "data-object-bucket" (objectBucketValue entry.objectRef) download
-  Element.setAttribute "data-object-key" (objectKeyValue entry.objectRef) download
-  Element.setAttribute "data-context-id" (contextIdRawValue entry.contextId) download
-  Element.setAttribute "data-mime-type" entry.mimeType download
-  Element.setAttribute "data-display-name" (objectDisplayName entry.objectRef) download
+  when (entry.kind /= ArtifactKindGenerated) do
+    download <- textElement document "button" "artifact-download-button" "Download"
+    Element.setAttribute "type" "button" download
+    Element.setAttribute "data-role" "artifact-download" download
+    Element.setAttribute "data-object-bucket" (objectBucketValue entry.objectRef) download
+    Element.setAttribute "data-object-key" (objectKeyValue entry.objectRef) download
+    Element.setAttribute "data-context-id" (contextIdRawValue entry.contextId) download
+    Element.setAttribute "data-mime-type" entry.mimeType download
+    Element.setAttribute "data-display-name" (objectDisplayName entry.objectRef) download
+    appendElement actions download
   delete <- textElement document "button" "artifact-delete-button" "Delete"
   Element.setAttribute "type" "button" delete
   Element.setAttribute "data-role" "file-delete" delete
   Element.setAttribute "data-object-key" (objectKeyValue entry.objectRef) delete
-  appendElement actions download
   appendElement actions delete
   pure actions
+
+renderGeneratedResult :: Document.Document -> ObjectRef -> Effect Element.Element
+renderGeneratedResult document ref = do
+  let entry = fileEntryFromObjectRef ref
+  let kind
+        | hasPrefix "image/" entry.mimeType = "image"
+        | entry.disposition == RenderInline && hasPrefix "audio/" entry.mimeType = "audio"
+        | hasPrefix "video/" entry.mimeType = "video"
+        | otherwise = "download"
+  result <- createElement document "div" ("chat-result-artifact chat-result-" <> kind)
+  Element.setAttribute "data-object-bucket" (objectBucketValue ref) result
+  Element.setAttribute "data-object-key" (objectKeyValue ref) result
+  Element.setAttribute "data-mime-type" entry.mimeType result
+  Element.setAttribute "data-result-artifact-kind" kind result
+  actions <- createElement document "div" "artifact-actions"
+  let addAction action label = do
+        button <- textElement document "button" "artifact-download-button" label
+        Element.setAttribute "type" "button" button
+        Element.setAttribute "data-result-action" action button
+        appendElement actions button
+  when (entry.disposition /= DownloadOnly) (addAction "preview" "Open preview")
+  addAction "download" "Download"
+  appendElement result actions
+  when (entry.disposition /= DownloadOnly) do
+    preview <- renderArtifactPreview document entry
+    Element.setAttribute "data-result-preview" "" preview
+    Element.setAttribute "hidden" "" preview
+    appendElement result preview
+  status <- textElement document "p" "artifact-result-status" ""
+  Element.setAttribute "data-result-status" "" status
+  Element.setAttribute "role" "status" status
+  appendElement result status
+  pure result
 
 createElement :: Document.Document -> String -> String -> Effect Element.Element
 createElement document tagName classNameValue = do

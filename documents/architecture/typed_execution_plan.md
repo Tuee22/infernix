@@ -518,7 +518,11 @@ The contract is proved by:
 
 ## Placement conformance
 
-Carry the admitted resource and placement through engine selection. Bind the observed framework execution and weights to the request. Refuse an unavailable required backend before returning a successful result.
+The runtime derives the required CPU, MPS, or CUDA backend from the admitted Python placement and sends it with the memory budget and execution shape. The adapter checks availability before loading weights and observes the backend used by the completed operation. The daemon accepts a successful response only when its worker PID, backend, and weight-inventory digest match the launched process and the cache generation under lease.
+
+The sealed Apple llama.cpp and whisper.cpp invocations request Metal. The daemon checks full llama.cpp layer offload and a nonzero Metal compute buffer at the native launcher's trace level. Whisper reports its selected inference backend in the same child's diagnostics. The MLX worker selects Metal before loading weights and reports the backend after synchronizing generation. llama.cpp and whisper.cpp use their explicit CPU profiles on Linux.
+
+The placement trace records the request, model, adapter, daemon and worker processes, admitted resources, observed backend, and weight-inventory digest. Calibration checks the trace against the routed result and the inventory read from MinIO. The Apple calibration also checks the daemon's PID after broker reconciliation. The Linux calibration exercises a typed live cgroup headroom refusal and checks that the result is published before the batch is acknowledged.
 
 ## Cross-References
 

@@ -48,7 +48,10 @@ module Infernix.Models
     renderConfigMapManifest,
     resultFamilyForDescriptor,
     matrixRowReadmeKeys,
+    isMultiFileModelRepoUrl,
+    isPackageBackedNativeModel,
     modelRequiresInputObject,
+    modelSourceUsesSnapshot,
     resultTopicForMode,
     residualMatrixRowIdsForMode,
     routeInventory,
@@ -161,6 +164,26 @@ modelRequiresInputObject model =
     MusicTranscription -> True
     OpticalMusicRecognition -> True
     _ -> False
+
+isMultiFileModelRepoUrl :: Text -> Bool
+isMultiFileModelRepoUrl rawUrl =
+  "zenodo.org/records/3370489" `Text.isInfixOf` rawUrl
+    || "github.com/kunato/mt3-pytorch" `Text.isInfixOf` rawUrl
+
+isPackageBackedNativeModel :: Text -> Bool
+isPackageBackedNativeModel identifier =
+  identifier `elem` ["audio-basic-pitch-coreml", "tool-audiveris"]
+
+-- | Snapshot sources have a staged file index shared by the uploader and
+-- the cache owner.
+modelSourceUsesSnapshot :: Text -> Bool
+modelSourceUsesSnapshot rawUrl =
+  isMultiFileModelRepoUrl rawUrl || huggingFaceRepository
+  where
+    huggingFaceRepository =
+      ("https://huggingface.co/" `Text.isPrefixOf` rawUrl || "http://huggingface.co/" `Text.isPrefixOf` rawUrl)
+        && not ("/resolve/" `Text.isInfixOf` rawUrl)
+        && not ("/blob/" `Text.isInfixOf` rawUrl)
 
 engineBindingsForMode :: RuntimeMode -> [EngineBinding]
 engineBindingsForMode runtimeMode =

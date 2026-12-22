@@ -36,32 +36,37 @@ import Data.Word (Word64)
 import GHC.Clock (getMonotonicTimeNSec)
 import GHC.IO.Encoding (setLocaleEncoding, utf8)
 import Infernix.BuildMemory
-  ( DarwinAppleMaterializerTest
+  ( CompileFixtureScope (ClusterTeardownCompileFixtures, FoundationCompileFixtures, RuntimeCompileFixtures),
+    DarwinAppleMaterializerTest
       ( DarwinInstalledPythonSourceIsolation,
         DarwinProductionAudiverisCancellation
       ),
     ToolchainInvocation
       ( ToolchainBuildAll,
+        ToolchainBuildControlPlane,
         ToolchainCabalFormat,
         ToolchainDarwinAppleMaterializerTest,
         ToolchainIntegration,
-        ToolchainTest
+        ToolchainTest,
+        ToolchainTestCompileFixtureScope,
+        ToolchainTestUnitGroup
       ),
     ToolchainSpawnAuthority,
     ToolchainTestSuite
       ( AppleMaterializerSuite,
         ArtifactTransactionSuite,
         CappedEngineObserverSuite,
-        CompileFailSuite,
         ExecutionPlanInternalSuite,
         HaskellStyleSuite,
-        UnitSuite
+        SubprocessUnitSuite,
+        ValidationScheduleSuite
       ),
+    UnitGroup (UnitSharedAssertions, UnitSubprocess),
   )
 import Infernix.BuildMemory qualified as BuildMemory
 import Infernix.Cluster
 import Infernix.Cluster.Discover
-import Infernix.Cluster.Internal (withDelegatedHarnessChildGroup, withHarnessConfigTransaction, withRuntimeConfigWriteAccessAt)
+import Infernix.Cluster.Internal (runPlaywrightGenerateArtifact, withDelegatedHarnessChildGroup, withHarnessConfigTransaction, withRuntimeConfigWriteAccessAt)
 import Infernix.Cluster.PublishImages qualified as PublishImages
 import Infernix.Cluster.Subprocess qualified as Subprocess
 import Infernix.CommandRegistry
@@ -74,7 +79,7 @@ import Infernix.DemoConfig
     renderModelListing,
     restampMachineContractPin,
   )
-import Infernix.DemoConfig.Internal (decodeDemoConfigFile)
+import Infernix.DemoConfig.Internal (decodeBootstrapDemoConfigFile, decodeDemoConfigFile, renderGeneratedDemoConfigPayload)
 import Infernix.DescriptorSpace (establishBoundedDescriptorSpace, requireBoundedDescriptorSpace)
 import Infernix.DhallSchema (renderDhallSchema)
 import Infernix.Engines.AppleSilicon (materializeMetalEngines, metalEngineArtifactAdapterIds)
@@ -90,7 +95,7 @@ import Infernix.Evidence.Readiness qualified as Readiness
 import Infernix.ExecutionPlan qualified as ExecutionPlan
 import Infernix.HostConfig qualified as HostConfig
 import Infernix.HostMemory qualified as HostMemory
-import Infernix.HostPrereqs (ensureAppleHostPrerequisites)
+import Infernix.HostPrereqs (ensureAppleHostPrerequisites, ensureAppleValidationPython, ensureAppleValidationWeb)
 import Infernix.HostTools (HostTool (..))
 import Infernix.HostTools qualified as HostTools
 import Infernix.Lint.Chart (runChartLint)
@@ -99,10 +104,14 @@ import Infernix.Lint.Files (runFilesLint)
 import Infernix.Lint.Plan (runPlanLint)
 import Infernix.Lint.Proto (runProtoLint)
 import Infernix.Models
-  ( engineMachineCountFromMemberIds,
+  ( catalogForMode,
+    engineMachineCountFromMemberIds,
     expectedDaemonLocationForRuntime,
     expectedInferenceDispatchModeForRuntime,
     expectedInferenceExecutorLocationForRuntime,
+    modelRequiresInputObject,
+    residualMatrixRowIdsForMode,
+    resultFamilyForDescriptor,
   )
 import Infernix.ProjectInit (resolveDeclaredEngineMachines, runProjectInit, runTestInit)
 import Infernix.Python
@@ -133,6 +142,7 @@ import Infernix.Types
     EngineMember (engineMemberId),
     InferenceRequest (..),
     InferenceResult (..),
+    ModelDescriptor (displayName, family, matrixRowId, modelId, requestShape, selectedEngine),
     PersistentClaim (..),
     ResultPayload (..),
     RouteInfo (path),
@@ -140,9 +150,11 @@ import Infernix.Types
     clusterPresent,
     engineMembers,
     publishedDemoConfigPath,
+    resultFamilyId,
     runtimeModeId,
   )
 import Infernix.Validation qualified as Validation
+import Infernix.Validation.Schedule (tryExecution)
 import Infernix.Web.Contracts qualified as Contracts
 import Infernix.Workflow
   ( ensureWebDependencies,
@@ -211,7 +223,13 @@ main = do
             (commandOwnsInterruptedHarnessRecovery command)
             reconcileInterruptedHarnessState
           resolvedRuntimeMode <- validateCommandExecutionContext command
-          ensureAppleHostPrerequisites resolvedRuntimeMode command
+          case command of
+            TestLintCommand -> pure ()
+            TestUnitCommand -> pure ()
+            TestAllCommand -> pure ()
+            TestIntegrationCommand -> pure ()
+            TestE2ECommand -> pure ()
+            _ -> ensureAppleHostPrerequisites resolvedRuntimeMode command
           dispatch command
       | otherwise -> dispatch command
 
@@ -272,32 +290,19 @@ dispatch command =
     LintChartCommand -> Validation.withFocusedValidation Validation.ChartLint runChartLint
     LintPlanCommand -> Validation.withFocusedValidation Validation.PlanLint runPlanLint
     TestLintCommand -> Validation.withValidation Validation.LintScope (`runLint` Nothing)
-    TestUnitCommand -> Validation.withValidation Validation.UnitScope $ \check -> do
-      ensurePythonAdapterDependencies Nothing
-      runMachineIndependentHaskellTests check Nothing
-      check Validation.WebUnit (ensureWebDependencies >> runWebNpmCommand Nothing ["--prefix", "web", "run", "test:unit"])
-    TestIntegrationCommand -> Validation.withIntegrationValidation (Validation.FocusedScope Validation.Integration) $ \_ integration ->
-      runClusterOwnedValidation
-        Nothing
-        ( withTestHarnessConfig
-            ( integration $ \report -> withToolchainAuthority $ \authority ->
-                runToolchainCommand authority Nothing (ToolchainIntegration report)
-            )
-        )
+    TestUnitCommand -> Validation.withValidation Validation.UnitScope (`runUnit` Nothing)
+    TestIntegrationCommand -> Validation.withIntegrationValidation (Validation.FocusedScope Validation.Integration) $ \check integration -> do
+      check (Validation.IntegrationCheck Validation.IntegrationControlPlane) validateControlPlaneConfiguration
+      integration runRoutedIntegration
     TestE2ECommand -> Validation.withValidation (Validation.FocusedScope Validation.Browser) $ \check ->
-      runClusterOwnedValidation
-        Nothing
-        (withTestHarnessConfig (check Validation.Browser (runEndToEnd Nothing)))
+      check Validation.Browser (runRoutedBrowser check)
     TestAllCommand -> Validation.withIntegrationValidation Validation.AllScope $ \check integration -> do
       runLint check Nothing
-      ensurePythonAdapterDependencies Nothing
-      runMachineIndependentHaskellTests check Nothing
-      check Validation.WebUnit (ensureWebDependencies >> runWebNpmCommand Nothing ["--prefix", "web", "run", "test:unit"])
-      runClusterOwnedValidation Nothing $
-        withTestHarnessConfig $ do
-          integration $ \report -> withToolchainAuthority $ \authority ->
-            runToolchainCommand authority Nothing (ToolchainIntegration report)
-          check Validation.Browser (runEndToEnd Nothing)
+      runUnit check Nothing
+      check (Validation.IntegrationCheck Validation.IntegrationControlPlane) validateControlPlaneConfiguration
+      check Validation.RoutedHarness $ do
+        integration runRoutedIntegration
+        check Validation.Browser (runRoutedBrowser check)
     InternalDiscoverImagesCommand renderedChartPath ->
       mapM_ putStrLn =<< discoverChartImagesFile renderedChartPath
     InternalDiscoverClaimsCommand renderedChartPath ->
@@ -390,6 +395,8 @@ dispatch command =
       runInternalPulsarRoundTrip demoConfigPath modelIdValue inputTextValue
     InternalPlaywrightPrepareEngineCommand modelIdValue ->
       runPlaywrightPrepareEngine (Text.pack modelIdValue)
+    InternalPlaywrightGenerateArtifactCommand user context ->
+      runPlaywrightGenerateArtifact (Text.pack user) (Text.pack context)
 
 validateCommandExecutionContext :: Command -> IO (Maybe RuntimeMode)
 validateCommandExecutionContext command = do
@@ -448,39 +455,56 @@ configuredRuntimeMode :: Paths -> IO RuntimeMode
 configuredRuntimeMode = targetRuntimeModeForExecutionContext
 
 runLint :: (Validation.RequiredCheck -> IO () -> IO ()) -> Maybe RuntimeMode -> IO ()
-runLint check maybeRuntimeMode =
-  withToolchainAuthority $ \authority -> do
-    check Validation.HaskellStyle (runToolchainCommand authority maybeRuntimeMode (ToolchainTest HaskellStyleSuite))
-    check Validation.CabalFormat (runToolchainCommand authority maybeRuntimeMode ToolchainCabalFormat)
-    check Validation.FilesLint runFilesLint
-    check Validation.ChartLint runChartLint
-    check Validation.ProtoLint runProtoLint
-    check Validation.DocsLint runDocsLint
-    -- Phase 0 Sprint 0.24: the development-plan standards are enforced by the
-    -- aggregate gate rather than by a maintenance pass someone remembers to
-    -- perform. The scans stayed outside `runLint` only while they measured the
-    -- Section C and Section D backlog that preceded them; with the corpus at
-    -- zero, leaving them out is what would let the backlog silently return.
-    check Validation.PlanLint runPlanLint
-    check Validation.PythonQuality (runPythonQuality maybeRuntimeMode)
-    check Validation.BuildAll (runToolchainCommand authority maybeRuntimeMode ToolchainBuildAll)
+runLint check maybeRuntimeMode = do
+  check Validation.FilesLint runFilesLint
+  check Validation.DocsLint runDocsLint
+  check Validation.PlanLint runPlanLint
+  check Validation.HaskellStyle (toolchain (ToolchainTest HaskellStyleSuite))
+  check Validation.CabalFormat (toolchain ToolchainCabalFormat)
+  check Validation.ProtoLint runProtoLint
+  check Validation.BuildControlPlane (toolchain ToolchainBuildControlPlane)
+  check Validation.ChartLint runChartLint
+  check Validation.PythonQuality (runPythonQuality maybeRuntimeMode)
+  check Validation.BuildAll (toolchain ToolchainBuildAll)
+  where
+    toolchain invocation =
+      withToolchainAuthority $ \authority -> runToolchainCommand authority maybeRuntimeMode invocation
 
--- | The complete machine-independent Haskell gate set. Keeping every suite in
--- the closed 'ToolchainTestSuite' vocabulary means no validation instruction
--- needs a bare host Cabal command, and the compile-fail suite's serialized
--- nested account remains beneath the same outer authority.
-runMachineIndependentHaskellTests :: (Validation.RequiredCheck -> IO () -> IO ()) -> Maybe RuntimeMode -> IO ()
-runMachineIndependentHaskellTests check maybeRuntimeMode =
-  withToolchainAuthority $ \authority ->
-    mapM_
-      (\(required, suite) -> check required (runToolchainCommand authority maybeRuntimeMode (ToolchainTest suite)))
-      [ (Validation.CompileFail, CompileFailSuite),
-        (Validation.ArtifactTransaction, ArtifactTransactionSuite),
-        (Validation.AppleMaterializer, AppleMaterializerSuite),
-        (Validation.CappedEngineObserver, CappedEngineObserverSuite),
-        (Validation.ExecutionPlanInternal, ExecutionPlanInternalSuite),
-        (Validation.HaskellUnit, UnitSuite)
+runUnit :: (Validation.RequiredCheck -> IO () -> IO ()) -> Maybe RuntimeMode -> IO ()
+runUnit check maybeRuntimeMode =
+  mapM_ (uncurry check) (List.sortOn (Validation.checkOwner . fst) checks)
+  where
+    checks =
+      [ (Validation.ValidationSchedule, toolchain (ToolchainTest ValidationScheduleSuite)),
+        (Validation.ArtifactTransaction, toolchain (ToolchainTest ArtifactTransactionSuite)),
+        (Validation.AppleMaterializer, toolchain (ToolchainTest AppleMaterializerSuite)),
+        (Validation.PythonUnitSetup, ensurePythonAdapterDependencies maybeRuntimeMode),
+        (Validation.HaskellUnit, toolchain (ToolchainTestUnitGroup UnitSharedAssertions)),
+        (Validation.PythonRuntimeUnit, runPythonUnit maybeRuntimeMode "--runtime-unit"),
+        (Validation.PythonCacheUnit, runPythonUnit maybeRuntimeMode "--cache-unit"),
+        (Validation.CompileFailClusterTeardown, toolchain (ToolchainTestCompileFixtureScope ClusterTeardownCompileFixtures)),
+        (Validation.CompileFailRuntime, toolchain (ToolchainTestCompileFixtureScope RuntimeCompileFixtures)),
+        (Validation.CappedEngineObserver, toolchain (ToolchainTest CappedEngineObserverSuite)),
+        (Validation.ExecutionPlanInternal, toolchain (ToolchainTest ExecutionPlanInternalSuite)),
+        (Validation.WebUnitSetup, ensureAppleValidationWeb >> ensureWebDependencies),
+        (Validation.WebUnitBuild, runWebNpmCommand maybeRuntimeMode ["--prefix", "web", "run", "build"])
       ]
+        <> [(Validation.HaskellUnitCheck group, toolchain (unitInvocation group)) | group <- Validation.unitGroups]
+        <> [(Validation.CompileFail, toolchain (ToolchainTestCompileFixtureScope FoundationCompileFixtures))]
+        <> map
+          webSpec
+          [ (Validation.WebUnit, "infernix-web-base-tests", "Infernix.Web.BaseSpec"),
+            (Validation.WebUnitConversationContracts, "infernix-web-conversation-tests", "Infernix.Web.ContractsSpec"),
+            (Validation.WebUnitChat, "infernix-web-conversation-tests", "Infernix.Web.ChatSpec"),
+            (Validation.WebUnitArtifacts, "infernix-web-conversation-tests", "Infernix.Web.ArtifactsSpec"),
+            (Validation.WebUnitAccess, "infernix-web-access-tests", "Infernix.Web.AuthSpec")
+          ]
+    unitInvocation UnitSubprocess = ToolchainTest SubprocessUnitSuite
+    unitInvocation group = ToolchainTestUnitGroup group
+    webSpec (required, packageName, entrypoint) =
+      (required, runWebNpmCommand maybeRuntimeMode ["--prefix", "web", "run", "test:unit:group", "--", "--package", packageName, "--main", entrypoint])
+    toolchain invocation =
+      withToolchainAuthority $ \authority -> runToolchainCommand authority maybeRuntimeMode invocation
 
 runDarwinAppleMaterializerTest :: DarwinAppleMaterializerTest -> IO ()
 runDarwinAppleMaterializerTest darwinTest
@@ -495,6 +519,43 @@ runDarwinAppleMaterializerTest darwinTest
           authority
           Nothing
           (ToolchainDarwinAppleMaterializerTest darwinTest)
+
+-- The control-plane integration check exercises the binary renderer and
+-- compiler in an owned directory before any routed harness acquires the slot.
+validateControlPlaneConfiguration :: IO ()
+validateControlPlaneConfiguration = do
+  paths <- discoverPaths
+  active <- decodeBootstrapDemoConfigFile (runtimeConfigPath paths)
+  temporaryRoot <- getTemporaryDirectory
+  let runtimeMode = configRuntimeMode active
+      machineCount = engineMachineCountFromMemberIds (map engineMemberId (engineMembers active))
+  bracketPreservingPrimary
+    (mkdtemp (temporaryRoot </> "infernix-validation-config.XXXXXX"))
+    removePathForcibly
+    ( \root -> do
+        let generated = root </> "infernix.dhall"
+        ByteString.writeFile
+          generated
+          (renderGeneratedDemoConfigPayload paths runtimeMode machineCount (demoUiEnabled active) (inferenceMemoryBudget active))
+        compiled <- requireCompiledRuntimePlanFile generated
+        unless (ExecutionPlan.compiledPlanRuntimeMode compiled == runtimeMode) $
+          ioError (userError "rendered control-plane configuration selected a different runtime")
+    )
+
+runRoutedIntegration :: FilePath -> IO ()
+runRoutedIntegration report = do
+  ensureAppleHostPrerequisites Nothing TestIntegrationCommand
+  runClusterOwnedValidation Nothing (withTestHarnessConfig (runRoutedIntegrationToolchain report))
+
+runRoutedIntegrationToolchain :: FilePath -> IO ()
+runRoutedIntegrationToolchain report =
+  withToolchainAuthority $ \authority ->
+    runToolchainCommand authority Nothing (ToolchainIntegration report)
+
+runRoutedBrowser :: (Validation.RequiredCheck -> IO () -> IO ()) -> IO ()
+runRoutedBrowser check = do
+  ensureAppleHostPrerequisites Nothing TestE2ECommand
+  runClusterOwnedValidation Nothing (withTestHarnessConfig (runEndToEnd check))
 
 -- | Sprint 6.43 — run a cluster-owned validation step under an evidence-gated
 -- seizure of the single cluster slot. 'seizeHarnessClusterSlot' reads the
@@ -599,50 +660,25 @@ runtimeConfigRestorePlan hadExistingRuntimeConfig backupPresent =
     (False, True) ->
       Left "cannot complete harness config removal: an unexpected operator-config backup exists"
 
-runEndToEnd :: Maybe RuntimeMode -> IO ()
-runEndToEnd maybeRuntimeMode = do
+runEndToEnd :: (Validation.RequiredCheck -> IO () -> IO ()) -> IO ()
+runEndToEnd check = do
   paths <- discoverPaths
-  runtimeModes <-
-    case maybeRuntimeMode of
-      Just runtimeMode -> pure [runtimeMode]
-      Nothing -> (: []) <$> resolveRuntimeMode Nothing
-  mapM_ (runRuntimeModeE2E paths) runtimeModes
-
-runRuntimeModeE2E :: Paths -> RuntimeMode -> IO ()
-runRuntimeModeE2E paths runtimeMode =
+  runtimeMode <- resolveRuntimeMode Nothing
+  let fixturePath = runtimeRoot paths </> "playwright-fixture.json"
+      reportPath = runtimeRoot paths </> "playwright-report.json"
+      runGroupAction group = withRuntimeServiceDaemonIfNeeded paths runtimeMode (runBrowserGroup runtimeMode reportPath group)
+      runGroup group =
+        check (Validation.BrowserCheck group) (runGroupAction group)
   ( do
-      clusterUpHarness (Just runtimeMode)
-      let expectedInferenceDispatchMode = Text.unpack (expectedInferenceDispatchModeForRuntime runtimeMode)
-      maybePort <- readEdgePortMaybe paths
-      edgePort <-
-        case maybePort of
-          Just port -> pure port
-          Nothing -> throwIO EdgePortNotPublished
-      let expectedDaemonLocation = Text.unpack (expectedDaemonLocationForRuntime runtimeMode)
-          expectedInferenceExecutorLocation = Text.unpack (expectedInferenceExecutorLocationForRuntime runtimeMode)
-      withRuntimeServiceDaemonIfNeeded paths runtimeMode $
-        case controlPlaneContext paths of
-          HostNative ->
-            runHostNativePlaywright
-              paths
-              runtimeMode
-              edgePort
-              expectedDaemonLocation
-              expectedInferenceExecutorLocation
-              expectedInferenceDispatchMode
-              "cluster-demo"
-          OuterContainer ->
-            runInContainerPlaywright
-              paths
-              runtimeMode
-              (kindControlPlaneNodeName paths runtimeMode)
-              30090
-              expectedDaemonLocation
-              expectedInferenceExecutorLocation
-              expectedInferenceDispatchMode
-              "cluster-demo"
-  )
-    `finallyPreservingPrimary` clusterDownHarness (Just runtimeMode)
+      check Validation.BrowserCluster (clusterUpHarness (Just runtimeMode))
+      check Validation.BrowserFixture (preparePlaywrightFixture paths runtimeMode fixturePath reportPath)
+      mapM_ runGroup Validation.browserGroups
+      check Validation.BrowserAccessIsolation $
+        Validation.withBrowserAccessIsolation
+          (runGroupAction Validation.BrowserBase)
+          (withRuntimeServiceDaemonIfNeeded paths runtimeMode (runBrowserAdminFault runtimeMode reportPath))
+    )
+    `finallyPreservingPrimary` check Validation.BrowserTeardown (clusterDownHarness (Just runtimeMode))
 
 runInternalPulsarRoundTrip :: FilePath -> String -> String -> IO ()
 runInternalPulsarRoundTrip demoConfigPath modelIdValue inputTextValue = do
@@ -718,68 +754,95 @@ printInternalPulsarResult resultValue = do
       putStrLn ("inferenceError: " <> show errorValue)
     _ -> pure ()
 
--- | Phase 3 Sprint 3.10 — invoke Playwright against the routed
--- surface using a typed JSON fixture at
--- @<runtimeRoot>/playwright-fixture.json@. On Linux this runs inside
--- the launcher container against Docker's private @kind@ network; on
--- Apple it runs host-native @npm exec@ against the published localhost
--- edge port. The fixture replaces the retired @INFERNIX_EDGE_PORT@ /
--- @INFERNIX_PLAYWRIGHT_*@ / @INFERNIX_EXPECT_*@ env-var family.
-runHostNativePlaywright ::
-  Paths ->
-  RuntimeMode ->
-  Int ->
-  String ->
-  String ->
-  String ->
-  String ->
-  IO ()
-runHostNativePlaywright paths runtimeMode =
-  runPlaywrightWithFixture paths runtimeMode "127.0.0.1"
-
-runInContainerPlaywright ::
-  Paths ->
-  RuntimeMode ->
-  String ->
-  Int ->
-  String ->
-  String ->
-  String ->
-  String ->
-  IO ()
-runInContainerPlaywright = runPlaywrightWithFixture
-
-runPlaywrightWithFixture ::
-  Paths ->
-  RuntimeMode ->
-  String ->
-  Int ->
-  String ->
-  String ->
-  String ->
-  String ->
-  IO ()
-runPlaywrightWithFixture paths runtimeMode playwrightHost playwrightPort expectedDaemonLocation expectedInferenceExecutorLocation expectedInferenceDispatchMode expectedApiUpstreamMode = do
-  waitForPlaywrightSurface paths playwrightHost playwrightPort expectedDaemonLocation expectedInferenceExecutorLocation expectedInferenceDispatchMode expectedApiUpstreamMode
+-- | Publish the same fixture on both launcher lanes. The cluster already
+-- owns the edge; the browser owns its connection and dependency setup.
+preparePlaywrightFixture :: Paths -> RuntimeMode -> FilePath -> FilePath -> IO ()
+preparePlaywrightFixture paths runtimeMode fixturePath reportPath = do
+  (host, port) <-
+    case controlPlaneContext paths of
+      HostNative -> do
+        edgePort <- maybe (throwIO EdgePortNotPublished) pure =<< readEdgePortMaybe paths
+        pure ("127.0.0.1", edgePort)
+      OuterContainer -> pure (kindControlPlaneNodeName paths runtimeMode, 30090)
+  let daemon = Text.unpack (expectedDaemonLocationForRuntime runtimeMode)
+      executor = Text.unpack (expectedInferenceExecutorLocationForRuntime runtimeMode)
+      dispatchMode = Text.unpack (expectedInferenceDispatchModeForRuntime runtimeMode)
+      upstream = "cluster-demo"
+  ensureAppleValidationWeb
+  ensureWebDependencies
+  waitForPlaywrightSurface paths host port daemon executor dispatchMode upstream
   infernixExecutable <- getExecutablePath
-  let fixturePath = runtimeRoot paths </> "playwright-fixture.json"
-      fixturePayload =
-        encode
-          ( object
-              [ Key.fromText "host" .= playwrightHost,
-                Key.fromText "edgePort" .= playwrightPort,
-                Key.fromText "repoRoot" .= repoRoot paths,
-                Key.fromText "infernixCommand" .= infernixExecutable,
-                Key.fromText "expectedDaemonLocation" .= expectedDaemonLocation,
-                Key.fromText "expectedInferenceExecutorLocation" .= expectedInferenceExecutorLocation,
-                Key.fromText "expectedInferenceDispatchMode" .= expectedInferenceDispatchMode,
-                Key.fromText "expectedApiUpstreamMode" .= expectedApiUpstreamMode,
-                Key.fromText "expectedRoutePrefixes" .= map path (Routes.routeInventory True)
-              ]
-          )
   createDirectoryIfMissing True (runtimeRoot paths)
-  LazyChar8.writeFile fixturePath fixturePayload
-  runWebNpmCommand (Just runtimeMode) ["--prefix", "web", "exec", "--", "playwright", "test", "--config", "web/playwright.config.js"]
+  LazyChar8.writeFile fixturePath $
+    encode $
+      object
+        [ "host" .= host,
+          "edgePort" .= port,
+          "repoRoot" .= repoRoot paths,
+          "infernixCommand" .= infernixExecutable,
+          "reportPath" .= reportPath,
+          "expectedDaemonLocation" .= daemon,
+          "expectedInferenceExecutorLocation" .= executor,
+          "expectedInferenceDispatchMode" .= dispatchMode,
+          "expectedApiUpstreamMode" .= upstream,
+          "expectedRoutePrefixes" .= map path (Routes.routeInventory True),
+          "reviewedCatalog" .= playwrightCatalogInventory runtimeMode,
+          "catalogRowReportPath" .= Validation.browserCatalogReportPath paths,
+          "catalogRowFixture" .= Validation.catalogFixtureVersion Validation.BrowserCatalog,
+          "catalogRows" .= Validation.catalogRowsForLane Validation.BrowserCatalog runtimeMode,
+          "conversationRowReportPath" .= Validation.browserConversationReportPath paths,
+          "conversationRowFixture" .= Validation.catalogFixtureVersion Validation.BrowserConversationCatalog,
+          "conversationRows" .= Validation.catalogRowsForLane Validation.BrowserConversationCatalog runtimeMode
+        ]
+
+-- The browser compares deployed choices to the source matrix for the selected lane.
+playwrightCatalogInventory :: RuntimeMode -> Value
+playwrightCatalogInventory runtimeMode =
+  object
+    [ "runtimeMode" .= runtimeModeId runtimeMode,
+      "residualMatrixRowIds" .= residualMatrixRowIdsForMode runtimeMode,
+      "models" .= map modelEntry (catalogForMode runtimeMode)
+    ]
+  where
+    modelEntry model =
+      object
+        [ "modelId" .= modelId model,
+          "matrixRowId" .= matrixRowId model,
+          "displayName" .= displayName model,
+          "family" .= family model,
+          "selectedEngine" .= selectedEngine model,
+          "requestShape" .= requestShape model,
+          "requiresInputObject" .= modelRequiresInputObject model,
+          "resultFamily" .= resultFamilyId (resultFamilyForDescriptor model)
+        ]
+
+runBrowserGroup :: RuntimeMode -> FilePath -> Validation.BrowserGroup -> IO ()
+runBrowserGroup runtimeMode reportPath group = do
+  let files = case group of
+        Validation.BrowserBase -> ["base.spec.js"]
+        Validation.BrowserMatrix -> ["inference.spec.js"]
+        Validation.BrowserConversation -> ["conversation.spec.js", "chat-draft.spec.js", "upload-draft.spec.js"]
+        Validation.BrowserAccess -> ["access.spec.js"]
+  runBrowserSelection runtimeMode reportPath (Validation.browserCaseIds group) files
+  report <- either (ioError . userError) pure . eitherDecode =<< LazyChar8.readFile reportPath
+  either (ioError . userError) (const (LazyChar8.putStrLn (encode report))) (Validation.validateBrowserReport group report)
+
+runBrowserAdminFault :: RuntimeMode -> FilePath -> IO ()
+runBrowserAdminFault runtimeMode reportPath = do
+  result <- tryExecution (runBrowserSelection runtimeMode reportPath ["admin-fault"] ["access.spec.js"])
+  either (const (pure ())) (const (ioError (userError "the controlled admin browser operation passed"))) result
+  report <- either (ioError . userError) pure . eitherDecode =<< LazyChar8.readFile reportPath
+  either (ioError . userError) (const (LazyChar8.putStrLn (encode report))) (Validation.validateBrowserAdminFaultReport report)
+
+runBrowserSelection :: RuntimeMode -> FilePath -> [String] -> [String] -> IO ()
+runBrowserSelection runtimeMode reportPath cases files = do
+  exists <- doesFileExist reportPath
+  when exists (removeFile reportPath)
+  let tags = map ("@infernix-" <>) cases
+      filterPattern = "(?:^| )(?:" <> intercalate "|" tags <> ")(?: |$)"
+  runWebNpmCommand
+    (Just runtimeMode)
+    (["--prefix", "web", "exec", "--", "playwright", "test", "--config", "web/playwright.config.js", "--forbid-only", "--grep", filterPattern] <> files)
 
 -- | Sprint 6.41 (managed-state-transition doctrine): migrated onto the shared
 -- 'Readiness' kernel under the legacy 60-attempt × 1 s budget. A routed surface
@@ -2327,23 +2390,39 @@ runPythonQuality :: Maybe RuntimeMode -> IO ()
 runPythonQuality maybeRuntimeMode = do
   paths <- discoverPaths
   runtimeMode <- resolveRuntimeMode maybeRuntimeMode
+  ensureAppleValidationPython runtimeMode
   let projectDirectory = pythonProjectDirectory paths runtimeMode
   adaptersPresent <- pythonAdaptersPresent projectDirectory
   unless adaptersPresent $
     ioError (userError "required Python quality check has no adapter project")
   ensurePoetryProjectReady paths projectDirectory
+  runPythonValidation paths maybeRuntimeMode projectDirectory ["check-code", "--static"]
+
+runPythonUnit :: Maybe RuntimeMode -> String -> IO ()
+runPythonUnit maybeRuntimeMode unitScope = do
+  paths <- discoverPaths
+  runtimeMode <- resolveRuntimeMode maybeRuntimeMode
+  runPythonValidation
+    paths
+    maybeRuntimeMode
+    (pythonProjectDirectory paths runtimeMode)
+    ["check-code", unitScope]
+
+runPythonValidation :: Paths -> Maybe RuntimeMode -> FilePath -> [String] -> IO ()
+runPythonValidation paths maybeRuntimeMode projectDirectory arguments = do
   poetryExecutable <- ensurePoetryExecutable paths
   runCommandWithCwdAndEnv
     maybeRuntimeMode
     []
     poetryExecutable
-    ["--directory", projectDirectory, "run", "check-code"]
+    (["--directory", projectDirectory, "run"] <> arguments)
     projectDirectory
 
 ensurePythonAdapterDependencies :: Maybe RuntimeMode -> IO ()
 ensurePythonAdapterDependencies maybeRuntimeMode = do
   paths <- discoverPaths
   runtimeMode <- resolveRuntimeMode maybeRuntimeMode
+  ensureAppleValidationPython runtimeMode
   let projectDirectory = pythonProjectDirectory paths runtimeMode
   adaptersPresent <- pythonAdaptersPresent projectDirectory
   unless adaptersPresent $

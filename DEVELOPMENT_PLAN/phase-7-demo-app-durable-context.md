@@ -1,8 +1,6 @@
 # Phase 7: Demo App Multi-User Durable Context
 
-**Status**: Blocked — Sprint 7.35; see [wave V7](cohort-validation-waves.md#wave-table).
-
-**Blocked by**: Sprint 6.57 code-side closure.
+**Status**: Done — [Phase 7 attestation](cohort-validation-waves.md#recorded-attestations).
 
 **Referenced by**: [README.md](README.md),
 [00-overview.md](00-overview.md), [system-components.md](system-components.md),
@@ -23,7 +21,9 @@ Sprints 7.1–7.29 retain their closed headings and only their established scope
 
 Sprint 7.31 withdraws a cancelled prompt from the turns an engine replays, and Sprint 7.32 settles a cancelled request with its durable `Cancelled` result and an acknowledgement instead of a negative acknowledgement that redelivers and re-executes it. A cancelled prompt that stays in the replayed prefix makes the next request pay for it, and a negatively acknowledged cancellation executes the withdrawn request again. Sprint 7.34 rebuilds the conversation validators on engine boundary events, the cheapest real engine that carries each property, and deadlines derived from the engine's measured cost.
 
-The selected sign-off, `apple-silicon` plus native `linux-cpu` on one frozen implementation, is recorded in [Recorded Attestations](cohort-validation-waves.md#recorded-attestations).
+Apple Silicon and native arm64 Linux CPU verified queued-work recovery, engine redelivery, and
+generated results in authenticated conversations in Sprints 7.35–7.36.
+[Recorded Attestations](cohort-validation-waves.md#recorded-attestations) identifies the tested source.
 
 ## Current Repo Assessment
 
@@ -196,7 +196,7 @@ None.
 ## Sprint 7.2: Browser-Contract ADTs and WS Envelope [Done]
 
 **Status**: Done
-**Implementation**: `src/Infernix/Web/Contracts.hs`, `web/src/Generated/Contracts.purs`, `web/test/Infernix/Web/ContractsSpec.purs`, `src/Infernix/CLI.hs` (import normalization)
+**Implementation**: `src/Infernix/Web/Contracts.hs`, `web/src/Generated/Contracts.purs`, `web/test-packages/conversation/test/Infernix/Web/ContractsSpec.purs`, `src/Infernix/CLI.hs` (import normalization)
 **Docs to update**: `documents/development/frontend_contracts.md`, `documents/architecture/durable_context_design.md`, `documents/architecture/demo_app_design.md`
 
 ### Objective
@@ -598,7 +598,7 @@ None.
 ## Sprint 7.10: SPA Chat View [Done]
 
 **Status**: Done
-**Implementation**: `web/src/Infernix/Web/Chat.purs`, `web/src/Infernix/Web/WebSocket.purs`, `web/src/Infernix/Web/WebSocket.js`, `web/src/Infernix/Web/Auth.purs`, `web/src/Infernix/Web/Auth.js`, `web/src/Infernix/Web/Browser.purs`, `web/src/Infernix/Web/Browser.js`, `web/src/Infernix/Web/DomEvents.purs`, `web/src/Infernix/Web/DomEvents.js`, `web/src/Infernix/Web/Router.purs`, `web/spago.yaml`, `web/test/Infernix/Web/ChatSpec.purs`, `web/src/Main.purs`
+**Implementation**: `web/src/Infernix/Web/Chat.purs`, `web/src/Infernix/Web/WebSocket.purs`, `web/src/Infernix/Web/WebSocket.js`, `web/src/Infernix/Web/Auth.purs`, `web/src/Infernix/Web/Auth.js`, `web/src/Infernix/Web/Browser.purs`, `web/src/Infernix/Web/Browser.js`, `web/src/Infernix/Web/DomEvents.purs`, `web/src/Infernix/Web/DomEvents.js`, `web/src/Infernix/Web/Router.purs`, `web/spago.yaml`, `web/test-packages/conversation/test/Infernix/Web/ChatSpec.purs`, `web/src/Main.purs`
 **Docs to update**: `documents/architecture/web_ui_architecture.md`, `documents/architecture/demo_app_design.md`, `documents/development/purescript_policy.md`
 
 ### Objective
@@ -652,7 +652,7 @@ None.
 **Scope boundary**: A preview label does not impose transfer or DOM bounds. Sprint 7.33 owns bounded preview and observed renderer behavior.
 
 **Status**: Done
-**Implementation**: `web/src/Infernix/Web/Artifacts.purs`, `web/src/Infernix/Web/ArtifactTransport.purs`, `web/src/Infernix/Web/ArtifactTransport.js`, `web/test/Infernix/Web/ArtifactsSpec.purs`
+**Implementation**: `web/src/Infernix/Web/Artifacts.purs`, `web/src/Infernix/Web/ArtifactTransport.purs`, `web/src/Infernix/Web/ArtifactTransport.js`, `web/test-packages/conversation/test/Infernix/Web/ArtifactsSpec.purs`
 **Docs to update**: `documents/architecture/web_ui_architecture.md`, `documents/architecture/demo_app_design.md`, `documents/development/purescript_policy.md`
 
 ### Objective
@@ -746,7 +746,7 @@ None.
 ## Sprint 7.13: Unit-Layer Validation [Done]
 
 **Status**: Done
-**Implementation**: `test/unit/*` (existing `infernix-unit` Cabal stanza), `web/test/Main.purs`, `web/test/Infernix/Web/ContractsSpec.purs`, `web/test/Infernix/Web/ChatSpec.purs`, `web/test/Infernix/Web/ArtifactsSpec.purs`
+**Implementation**: `test/unit/*` (existing `infernix-unit` Cabal stanza), `web/test-packages/`, `web/test-packages/conversation/test/Infernix/Web/ContractsSpec.purs`, `web/test-packages/conversation/test/Infernix/Web/ChatSpec.purs`, `web/test-packages/conversation/test/Infernix/Web/ArtifactsSpec.purs`
 **Docs to update**: `documents/development/demo_app_test_plan.md`, `documents/development/testing_strategy.md`, `documents/development/frontend_contracts.md`
 
 ### Objective
@@ -773,8 +773,8 @@ ordering invariants matter.
 - presigned URL minting tests (correct scope, correct expiration, signature shape)
 - WS envelope codec roundtrip tests for every `WsClientMessage` / `WsServerMessage` variant
 - compacted topic projection tests with synthetic in-memory broker
-- PureScript `purescript-spec` view-model tests in `web/test/Infernix/Web/ChatSpec.purs` and
-  `web/test/Infernix/Web/ArtifactsSpec.purs`, scoped to patch application and rendering only
+- PureScript `purescript-spec` view-model tests in `web/test-packages/conversation/test/Infernix/Web/ChatSpec.purs` and
+  `web/test-packages/conversation/test/Infernix/Web/ArtifactsSpec.purs`, scoped to patch application and rendering only
 
 ### Validation
 
@@ -884,7 +884,7 @@ None. The integration layer is closed.
 ## Sprint 7.15: E2E-Layer Validation [Done]
 
 **Status**: Done — the durable-context browser flow, the fixture-backed artifact flow, and the per-model browser matrix pass on both rebuilt-image Linux lanes.
-**Implementation**: `web/src/Main.purs`, `web/src/index.html`, `web/src/Infernix/Web/ArtifactTransport.purs`, `web/src/Infernix/Web/ArtifactTransport.js`, `web/src/Infernix/Web/Auth.purs`, `web/src/Infernix/Web/Auth.js`, `web/test/Main.purs`, Playwright suites under the repo's Playwright tree, run inside the active Linux substrate image; `web/test/fixtures/`
+**Implementation**: `web/src/Main.purs`, `web/src/index.html`, `web/src/Infernix/Web/ArtifactTransport.purs`, `web/src/Infernix/Web/ArtifactTransport.js`, `web/src/Infernix/Web/Auth.purs`, `web/src/Infernix/Web/Auth.js`, `web/test-packages/`, Playwright suites under the repo's Playwright tree, run inside the active Linux substrate image; `web/test/fixtures/`
 **Docs to update**: `documents/development/demo_app_test_plan.md`, `documents/development/testing_strategy.md`
 
 ### Objective
@@ -1933,12 +1933,12 @@ step asserts at most one terminal result where the contract requires a durable `
 
 None. Wave closed: `apple-silicon` full suite `run-o3gQ8b` and native-arm64 `linux-cpu` full suite `run-JuzbKG` both passed and settled against one frozen implementation (source inventory SHA-256 `507e2ebd44473c3e34f4459bc17c078dfe1a7b02b7fe58ddb09aeb512ce2d3cb`).
 
-## Sprint 7.35: Verify durable recovery with one coordinator [Blocked]
+## Sprint 7.35: Verify durable recovery with one coordinator [Done]
 
-**Status**: Blocked
-**Blocked by**: Sprint 6.57 code-side closure
-**Implementation**: `src/Infernix/Runtime/Pulsar.hs`, `test/integration/Spec.hs`
-**Docs to update**: [Contract](../documents/architecture/daemon_topology.md), [wave inventory](cohort-validation-waves.md)
+**Status**: Done — [Phase 7 attestation](cohort-validation-waves.md#recorded-attestations).
+**Code-side closure**: Complete on Apple M1. Lint `run-sVVxjs` and unit `run-7oayRQ` verify through Phase 7 on source inventory SHA-256 `2d5b98eb1a17b231d46d3e894bf416c95d12b5b5d213cd9e1b17e213f9e86519`. A successful durable prompt populates the calibrated model's cache. Its engine owner must report `CacheVerifiedReady` before the restart and redelivery controls.
+**Implementation**: `src/Infernix/Dispatch/SingleFlight.hs`, `src/Infernix/Conversation/Prefix.hs`, `src/Infernix/Runtime/Pulsar.hs`, `test/integration/Spec.hs`, `test/unit/Spec.hs`
+**Docs to update**: [Daemon topology](../documents/architecture/daemon_topology.md), [durable context](../documents/architecture/durable_context_design.md), [wave inventory](cohort-validation-waves.md)
 
 ### Objective
 
@@ -1956,14 +1956,14 @@ Restart the coordinator mid-dispatch and result writeback. Require one observabl
 
 ### Remaining Work
 
-Implement and run the controls above. Record the owner-scoped outcome in wave V7.
+None.
 
-## Sprint 7.36: Consume generated results in authenticated conversations [Blocked]
+## Sprint 7.36: Consume generated results in authenticated conversations [Done]
 
-**Status**: Blocked
-**Blocked by**: Sprint 7.35 code-side closure
-**Implementation**: `web/playwright/inference.spec.js`, `web/src/Infernix/Web/Chat.purs`
-**Docs to update**: [Contract](../documents/development/demo_app_test_plan.md), [wave inventory](cohort-validation-waves.md)
+**Status**: Done — [Phase 7 attestation](cohort-validation-waves.md#recorded-attestations).
+**Code-side closure**: Apple M1 lint `run-uMWoaZ` and unit `run-MpyFaW` verified through Phase 7 on source inventory SHA-256 `d85fd7d801543d33d3842a27f9475a9723edfcfb528964e86a3ca5c94b7788a2`. The Chromium component control preserves a pending score mount through a redraw and renders eight pitches from MusicXML bytes. The control fails when mount preservation is removed. Authentication replacement and grant expiry prevent preview reuse.
+**Implementation**: `src/Infernix/Runtime/Pulsar.hs`, `src/Infernix/Validation.hs`, `web/playwright/inference.spec.js`, `web/playwright/conversation.spec.js`, `web/src/Infernix/Web/Chat.purs`, `web/src/Infernix/Web/Artifacts.purs`, `web/src/Infernix/Web/ArtifactTransport.js`, `web/src/Infernix/Web/ArtifactTransport.purs`, `web/src/Main.purs`
+**Docs to update**: [Demo app test plan](../documents/development/demo_app_test_plan.md), [Web UI architecture](../documents/architecture/web_ui_architecture.md), [wave inventory](cohort-validation-waves.md)
 
 ### Objective
 
@@ -1977,7 +1977,9 @@ For each lane row authenticate, create context, supply inputs, submit, correlate
 
 Read displayed answers and decode or download actual generated bytes using the authorized control. Check family semantics, mandatory successes and expired grants. An inert link, stale result or typed refusal for a mandatory ID fails.
 
-- Render a pitched MusicXML score from authorized bytes.
+- Check expired grants from the recorded upload in the context's artifact list, including when the same file appears in the library. Require a visible application error and no object byte request.
+
+- Pause the authorized MusicXML read, redraw the Artifacts view, and require the matching mount to render a pitched score after the response.
 
 - Preserve upload drafts across an artifact-list rerender.
 
@@ -1987,7 +1989,7 @@ Read displayed answers and decode or download actual generated bytes using the a
 
 ### Remaining Work
 
-Implement and run the controls above. Record the owner-scoped outcome in wave V7.
+None.
 
 ## Documentation Requirements
 

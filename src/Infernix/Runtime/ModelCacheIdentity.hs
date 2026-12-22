@@ -1,7 +1,7 @@
 {-# LANGUAGE OverloadedStrings #-}
 
 -- | Descriptor-relative verification of the producer's bounded model inventory.
-module Infernix.Runtime.ModelCacheIdentity (verifyModelCacheIdentity) where
+module Infernix.Runtime.ModelCacheIdentity (readModelCacheInventoryDigest, verifyModelCacheIdentity) where
 
 import Control.Exception (mask)
 import Control.Monad (foldM, unless, when)
@@ -45,14 +45,7 @@ instance FromJSON InventoryEntry where
 -- on the path an engine later opens.
 verifyModelCacheIdentity :: FilePath -> [Text] -> IO (Either Text ())
 verifyModelCacheIdentity root required =
-  bracketPreservingPrimary
-    (openFd root ReadOnly defaultFileFlags {nofollow = True, cloexec = True, directory = True})
-    closeFd
-    $ \rootFd -> do
-      raw <- withRelativeFile rootFd [".infernix-artifact-inventory.json"] $ \fd -> readBounded fd (1024 * 1024 + 1)
-      if ByteString.length raw > 1024 * 1024
-        then pure (Left "artifact identity inventory exceeds its bound")
-        else verifyDecoded rootFd (Aeson.eitherDecodeStrict' raw)
+  withModelCacheInventory root $ \rootFd raw -> verifyDecoded rootFd (Aeson.eitherDecodeStrict' raw)
   where
     verifyDecoded rootFd decoded =
       case decoded of
@@ -68,6 +61,22 @@ verifyModelCacheIdentity root required =
                 Right () -> verifyCacheTree rootFd names
     validEntry (InventoryEntry name size digest) =
       validPath name && size >= 0 && Text.length digest == 64 && Text.all (`elem` ("0123456789abcdef" :: String)) digest
+
+readModelCacheInventoryDigest :: FilePath -> IO (Either Text Text)
+readModelCacheInventoryDigest root =
+  withModelCacheInventory root (\_ raw -> pure (Right (Text.decodeUtf8 (Base16.encode (SHA256.hash raw)))))
+    `catchIOError` \failure -> pure (Left ("could not read the verified weight inventory: " <> Text.pack (show failure)))
+
+withModelCacheInventory :: FilePath -> (Fd -> ByteString.ByteString -> IO (Either Text a)) -> IO (Either Text a)
+withModelCacheInventory root consume =
+  bracketPreservingPrimary
+    (openFd root ReadOnly defaultFileFlags {nofollow = True, cloexec = True, directory = True})
+    closeFd
+    $ \rootFd -> do
+      raw <- withRelativeFile rootFd [".infernix-artifact-inventory.json"] $ \fd -> readBounded fd (1024 * 1024 + 1)
+      if ByteString.length raw > 1024 * 1024
+        then pure (Left "artifact identity inventory exceeds its bound")
+        else consume rootFd raw
 
 validPath :: Text -> Bool
 validPath name =
@@ -89,17 +98,18 @@ verifyEntries rootFd (InventoryEntry name expectedSize expectedDigest : rest) = 
         pure (actualSize == expectedSize && Text.decodeUtf8 (Base16.encode (SHA256.finalize digest)) == expectedDigest)
   if result then verifyEntries rootFd rest else pure (Left ("cached artifact identity disagrees for " <> name))
 
--- The downloader's lock files and metadata are the only non-payload leaves
+-- The downloader's empty lock files and metadata are the only non-payload leaves
 -- allowed. All directory traversal stays relative to opened descriptors.
 verifyCacheTree :: Fd -> [Text] -> IO (Either Text ())
 verifyCacheTree rootFd names = do
-  let metadata = [".ready", ".infernix-native-snapshot-files", ".infernix-artifact-inventory.json"]
-      locks = map (<> ".download.held") (names <> drop 1 metadata)
-      allowed = Set.fromList (names <> metadata <> locks)
+  let allowed = Set.fromList (names <> metadata) `Set.union` locks
       directories = Set.fromList (concatMap parents (Set.toList allowed))
   (result, _) <- walk rootFd "" (0 :: Int) 0 allowed directories
   pure (if result then Right () else Left "cache contains an unlisted file or directory")
   where
+    inventories = [".infernix-native-snapshot-files", ".infernix-artifact-inventory.json"]
+    metadata = ".ready" : inventories
+    locks = Set.fromList (map (<> ".download.held") (names <> inventories))
     parents path =
       case Text.breakOnEnd "/" path of
         ("", _) -> []
@@ -120,7 +130,14 @@ verifyCacheTree rootFd names = do
             then do
               (nested, nextCount) <- walk childFd relative (depth + 1) count allowed directories
               pure (valid && Set.member relative directories && nested, nextCount)
-            else pure (valid && isRegularFile status && Set.member relative allowed, count)
+            else
+              pure
+                ( valid
+                    && isRegularFile status
+                    && Set.member relative allowed
+                    && (Set.notMember relative locks || fileSize status == 0),
+                  count
+                )
 
 readDirectoryEntries :: Fd -> Int -> IO [FilePath]
 readDirectoryEntries descriptor limit = mask $ \restore -> do

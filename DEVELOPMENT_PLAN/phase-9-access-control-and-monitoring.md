@@ -1,8 +1,6 @@
 # Phase 9: Access Control and Monitoring Surfaces
 
-**Status**: Blocked — Sprint 9.13; see [wave V9](cohort-validation-waves.md#wave-table).
-
-**Blocked by**: Sprint 8.16 code-side closure.
+**Status**: Done — [Phase 9 attestation](cohort-validation-waves.md#recorded-attestations).
 
 **Referenced by**: [README.md](README.md), [00-overview.md](00-overview.md), [system-components.md](system-components.md), [../documents/architecture/access_control_doctrine.md](../documents/architecture/access_control_doctrine.md), [../documents/architecture/tenant_isolation_doctrine.md](../documents/architecture/tenant_isolation_doctrine.md), [../documents/architecture/daemon_topology.md](../documents/architecture/daemon_topology.md)
 
@@ -15,7 +13,9 @@
 
 Sprints 9.1–9.11 retain their closed headings and only their established scope. Sprint 9.12 decodes a cache mutation into an explicit scope before any effect: an empty object selects every configured model because the caller said so, one nonempty string `modelId` selects one, and every other body is HTTP 400 before selection. Cache status now reports the verified engine-consumed cache that Sprint 4.50 established.
 
-The selected sign-off, `apple-silicon` plus native `linux-cpu` on one frozen implementation, is recorded in [Recorded Attestations](cohort-validation-waves.md#recorded-attestations).
+Apple Silicon and native arm64 Linux CPU verified admin-only failure attribution and cross-tenant
+generated-object denial in Sprint 9.13. [Recorded Attestations](cohort-validation-waves.md#recorded-attestations)
+identifies the tested source.
 
 ## Current Repo Assessment
 
@@ -299,7 +299,7 @@ None.
 **Implementation**: `web/src/Main.purs`, `web/src/index.html`, `web/src/Infernix/Web/Auth.purs`,
 `web/src/Infernix/Web/Auth.js`, `web/src/Infernix/Web/Browser.purs`,
 `web/src/Infernix/Web/Browser.js`, `web/src/Infernix/Web/DashboardTransport.purs`,
-`web/src/Infernix/Web/DashboardTransport.js`, `web/test/Infernix/Web/AuthSpec.purs`,
+`web/src/Infernix/Web/DashboardTransport.js`, `web/test-packages/access/test/Infernix/Web/AuthSpec.purs`,
 `web/playwright/inference.spec.js`
 **Blocked by**: nothing.
 **Docs to update**: none.
@@ -384,11 +384,11 @@ explicit targets.
 
 None. Wave closed: `apple-silicon` full suite `run-o3gQ8b` and native-arm64 `linux-cpu` full suite `run-JuzbKG` both passed and settled against one frozen implementation (source inventory SHA-256 `507e2ebd44473c3e34f4459bc17c078dfe1a7b02b7fe58ddb09aeb512ce2d3cb`).
 
-## Sprint 9.13: Attribute privileged browser outcomes [Blocked]
+## Sprint 9.13: Attribute privileged browser outcomes [Done]
 
-**Status**: Blocked
-**Blocked by**: Sprint 8.16 code-side closure
-**Implementation**: `web/playwright/inference.spec.js`, `src/Infernix/Validation.hs`
+**Status**: Done — [Phase 9 attestation](cohort-validation-waves.md#recorded-attestations).
+**Code-side closure**: Apple M1 lint `run-YTBfDR` and unit `run-nUzaH6` verified through Phase 9 on source inventory SHA-256 `1479cb32ac2e3c99fbb7de30cac10c47e5db9291d94c7dbc6d9a365e2566cebf`. The receipt controls reject unrelated browser failures and preserve the conversation prefix when the access check fails. The generated-object denial and nested admin fault receipt are registered for the paired gate.
+**Implementation**: `web/playwright/access.spec.js`, `web/playwright/conversation.spec.js`, `src/Infernix/CLI.hs`, `src/Infernix/Validation.hs`
 **Docs to update**: [Contract](../documents/development/demo_app_test_plan.md), [wave inventory](cohort-validation-waves.md)
 
 ### Objective
@@ -405,7 +405,7 @@ Use real user and admin sessions. Break the admin-only operation; require full f
 
 ### Remaining Work
 
-Implement and run the controls above. Record the owner-scoped outcome in wave V9.
+None.
 
 ## Documentation Requirements
 

@@ -77,7 +77,8 @@ It invokes the following in sequence and exits non-zero on any failure:
 Rules:
 
 - the gate runs as a single build step in every Linux substrate image
-- `infernix test lint` runs the same gate against the shared project when adapters are present
+- `infernix test lint` runs the static and native-runner contract checks against the shared project
+- `infernix test unit` records adapter-runtime and verified-cache tests as separate checks that consume the shared project setup
 - adapter modules carry inline type annotations on every function and class; `# type: ignore`
   pragmas require an explanatory comment
 

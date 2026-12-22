@@ -63,7 +63,7 @@ and the discipline that PureScript is a thin renderer is a governed contract:
   nullary sums emit `{"tag": "ConstructorName"}`; positional sums emit
   `{"tag": "...", "contents": ...}`; record-syntax sums spread their constructor's fields
   beside the `tag` key (matching Aeson's `TaggedObject "tag" "contents"` behavior). The
-  PureScript roundtrip suite at `web/test/Infernix/Web/ContractsSpec.purs` exercises
+  PureScript roundtrip suite at `web/test-packages/conversation/test/Infernix/Web/ContractsSpec.purs` exercises
   encode/decode roundtrips and wire-shape assertions across every shared-library type to keep the
   lockstep mechanically enforced.
 

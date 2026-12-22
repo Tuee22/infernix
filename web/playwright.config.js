@@ -13,7 +13,7 @@ const fixture = JSON.parse(readFileSync(fixturePath, "utf8"));
 
 export default defineConfig({
   testDir: "./playwright",
-  reporter: "list",
+  reporter: [["list"], ["json", { outputFile: fixture.reportPath }]],
   timeout: 30000,
   use: {
     baseURL: `http://${fixture.host}:${fixture.edgePort}`,

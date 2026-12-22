@@ -563,7 +563,7 @@ observeAppleHostMemoryPartition paths = do
   observed <-
     try
       ( do
-          hostConfig <- HostConfig.decodeHostConfigFile (Config.hostConfigPath paths)
+          hostConfig <- HostConfig.decodeHostConfigFile (Config.activeHostConfigPath paths)
           physicalMib <- appleHostPhysicalRamMib hostConfig
           colimaMib <- appleColimaPledgeMib
           pure (physicalMib, colimaMib)

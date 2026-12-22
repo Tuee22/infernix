@@ -7,7 +7,8 @@
 -- | same bytes so the WebSocket / @/api/objects@ envelopes stay
 -- | symmetric across the language boundary.
 module Infernix.Web.ContractsSpec
-  ( spec
+  ( main
+  , spec
   ) where
 
 import Prelude
@@ -15,6 +16,7 @@ import Prelude
 import Data.Either (Either(..))
 import Data.Maybe (Maybe(..))
 import Data.String (Pattern(..), contains)
+import Effect (Effect)
 import Generated.Contracts
   ( ArtifactKind(..)
   , ArtifactMimeType(..)
@@ -44,6 +46,7 @@ import Generated.Contracts
   , WsServerMessage(..)
   )
 import Simple.JSON as JSON
+import Infernix.Web.TestRunner (runSpec)
 import Test.Spec (Spec, describe, it)
 import Test.Spec.Assertions (shouldEqual)
 
@@ -83,6 +86,9 @@ encodesContaining label value needle =
   it (label <> " encodes containing " <> needle) do
     let encoded = JSON.writeJSON value
     contains (Pattern needle) encoded `shouldEqual` true
+
+main :: Effect Unit
+main = runSpec spec
 
 spec :: Spec Unit
 spec = do

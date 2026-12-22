@@ -6,9 +6,12 @@ from typing import Any, cast
 
 from adapters.common import (
     AdapterContext,
+    BackendPlacementError,
     ConversationTurn,
     TextExecutionStages,
     TextResult,
+    WorkerPlacement,
+    require_torch_backend,
     run_context_adapter,
     run_setup_from_argv,
 )
@@ -61,14 +64,8 @@ def transform(context: AdapterContext) -> TextResult:
             "transformers/torch are not installed in this engine venv; "
             "install the prebuilt host wheels for the transformers engine."
         ) from exc
+    device = require_torch_backend(torch, context)
     weights_dir = get_model_path(context.model_id)
-    device = (
-        "cpu" if context.cpu_execution is not None else _preferred_torch_device(torch)
-    )
-    if device == "cpu" and context.cpu_execution is None:
-        raise RuntimeError(
-            "the Transformers placement has no admitted CPU execution profile"
-        )
     load_dtype = (
         context.cpu_execution.torch_dtype(torch)
         if context.cpu_execution is not None
@@ -86,6 +83,10 @@ def transform(context: AdapterContext) -> TextResult:
             f"Transformers loaded weights as {model.dtype}, expected {load_dtype}"
         )
     model = model.to(device)
+    if model.device.type != device:
+        raise BackendPlacementError(
+            f"Transformers loaded weights on {model.device.type}"
+        )
     model.eval()
     # Phase 7 Sprint 7.31: this engine holds no state between requests, so the
     # verified prefix is replayed in full rather than a reuse being claimed.
@@ -110,6 +111,7 @@ def transform(context: AdapterContext) -> TextResult:
     return TextResult(
         continuation,
         positions=prompt_length + generated_length - 1,
+        placement=WorkerPlacement(generated.device.type, weights_dir),
         weight_dtype=model.dtype,
         stages=timing.stages(prompt_length, generated_length),
     )
@@ -139,18 +141,6 @@ def _tokenize_prompt(tokenizer: Any, turns: list[ConversationTurn]) -> dict[str,
             return dict(templated)
     flattened = "\n".join(f"{turn.role}: {turn.text}" for turn in turns)
     return cast(dict[str, Any], tokenizer(flattened, return_tensors="pt"))
-
-
-def _preferred_torch_device(torch_module: Any) -> str:
-    mps_backend = getattr(getattr(torch_module, "backends", object()), "mps", None)
-    if mps_backend is not None and mps_backend.is_available():
-        return "mps"
-    cuda_available = getattr(
-        getattr(torch_module, "cuda", object()), "is_available", None
-    )
-    if cuda_available is not None and cuda_available():
-        return "cuda"
-    return "cpu"
 
 
 def main() -> int:

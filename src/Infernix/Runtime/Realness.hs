@@ -1,44 +1,19 @@
 {-# LANGUAGE OverloadedStrings #-}
 
--- | Phase 4 Sprint 4.50 — what a validation run has to hold before it may call
--- one inference a real success.
---
--- The static guards this repository already carries (the Python adapter AST
--- check and the Haskell fabrication lint) bound what adapter *source* may say.
--- They are syntactic, and they are worth keeping, but they cannot decide the
--- proposition a passing suite actually claims: that a model ran and that the
--- bytes returned came from it. A transform that returns a plausible constant
--- passes every one of them.
---
--- So the claim is made here instead, from evidence a run collects rather than
--- from source it reads. Four facts are required of every asserted success, and
--- a fifth of every family whose output is a function of the prompt:
---
---   1. the result names the model the case asked for;
---   2. an engine invocation was observed, rather than a result appearing
---      without one;
---   3. the case's input was chosen and is non-degenerate, so a blank or
---      trivial prompt cannot make a trivial answer look responsive;
---   4. the output validated for its family — inline text containing a letter or digit, or
---      an artifact with a positive extent;
---   5. for a prompt-sensitive family, two independently chosen inputs produced
---      two different outputs.
---
--- Point 5 is the one a constant cannot survive, and it is why the acceptance
--- takes a case rather than a result: a single observation, however well shaped,
--- is consistent with an adapter that ignores its input entirely.
---
--- What this does not establish: that the output is *correct*, that the weights
--- were the intended ones, or that an adversary controlling the executor and the
--- evidence store together could not construct a passing case. Those are the
--- trust-boundary limits the testing doctrine states; this module bounds the
--- accidental substitutions, not a determined forgery.
+-- | Behavioral acceptance of evidence collected from routed inference.
+-- The common checks establish the model, execution, terminal outcome, and
+-- output surface. Controlled cases additionally check the returned content
+-- against expectations written independently of the engine.
 module Infernix.Runtime.Realness
   ( InferenceExecutionObservation (..),
     RealInferenceCase (..),
     RealnessRefusal (..),
+    TextExpectation (..),
+    acceptArtifactAssociation,
     acceptArtifactInference,
+    acceptDistinctArtifacts,
     acceptInputSensitiveInference,
+    acceptTextSemantics,
     minimumNondegenerateInputCharacters,
     realnessRefusalText,
     sourceSeparationArchiveHasStems,
@@ -49,7 +24,9 @@ import Data.Bits (complement, shiftR, xor, (.&.))
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
 import Data.Char (isAlphaNum, isSpace)
-import Data.List (nub)
+import Data.Foldable (toList)
+import Data.List (isInfixOf, isPrefixOf, nub, tails)
+import Data.List.NonEmpty (NonEmpty)
 import Data.Text (Text)
 import Data.Text qualified as Text
 import Data.Word (Word32)
@@ -219,6 +196,10 @@ data RealnessRefusal
     RealnessEmptyOutput Text
   | -- | Every independently chosen input produced the same output.
     RealnessConstantOutput Text
+  | RealnessPromptEcho Text
+  | RealnessIncorrectAnswer Text
+  | RealnessTranscriptMismatch Text
+  | RealnessArtifactOwnershipMismatch Text
   deriving (Eq, Show)
 
 realnessRefusalText :: RealnessRefusal -> Text
@@ -260,6 +241,82 @@ realnessRefusalText refusal =
       "every independently chosen input produced the same output for "
         <> modelIdValue
         <> ", which is what a constant-returning transform produces"
+    RealnessPromptEcho caseId -> "the result echoed the supplied prompt for " <> caseId
+    RealnessIncorrectAnswer caseId -> "the answer did not satisfy the expected words for " <> caseId
+    RealnessTranscriptMismatch caseId -> "the transcription did not match the spoken words for " <> caseId
+    RealnessArtifactOwnershipMismatch reference -> "the result referred to an artifact outside the request's ownership: " <> reference
+
+acceptArtifactAssociation :: Text -> Text -> Text -> Either RealnessRefusal ()
+acceptArtifactAssociation expectedBucket expectedPrefix reference =
+  case Text.breakOn "/" reference of
+    (bucket, keyWithSlash)
+      | not (Text.null keyWithSlash),
+        bucket == expectedBucket,
+        expectedPrefix `Text.isPrefixOf` Text.drop 1 keyWithSlash ->
+          Right ()
+    _ -> Left (RealnessArtifactOwnershipMismatch reference)
+
+-- | Each answer allows a set of equivalent phrases. A transcription must
+-- contain an accepted phrase from each of its independently chosen anchors.
+data TextExpectation
+  = AnswerPhrases (NonEmpty Text) [Text]
+  | AnswerWithOpening Text (NonEmpty Text) [Text]
+  | TranscriptAnchors (NonEmpty (NonEmpty Text)) [Text]
+  deriving (Eq, Show)
+
+acceptTextSemantics :: Text -> Text -> TextExpectation -> Text -> Either RealnessRefusal ()
+acceptTextSemantics caseId prompt expectation output
+  | length promptWords >= 4 && promptWords `isInfixOf` outputWords = Left (RealnessPromptEcho caseId)
+  | otherwise =
+      case expectation of
+        AnswerPhrases choices conflicting
+          | any matches choices && not (any matches conflicting) -> Right ()
+          | otherwise -> Left (RealnessIncorrectAnswer caseId)
+        AnswerWithOpening answer openings conflicting
+          | (matchesWhole answer || any startsWith openings)
+              && not (any matches conflicting) ->
+              Right ()
+          | otherwise -> Left (RealnessIncorrectAnswer caseId)
+        TranscriptAnchors anchors conflicting
+          | orderedAnchors (toList anchors) outputWords && not (any matches conflicting) -> Right ()
+          | otherwise -> Left (RealnessTranscriptMismatch caseId)
+  where
+    promptWords = semanticWords prompt
+    outputWords = semanticWords output
+    matches phrase =
+      let expected = semanticWords phrase
+       in not (null expected) && expected `isInfixOf` outputWords
+    startsWith phrase =
+      let expected = semanticWords phrase
+       in not (null expected) && expected `isPrefixOf` outputWords
+    matchesWhole phrase =
+      let expected = semanticWords phrase
+       in not (null expected) && expected == outputWords
+    orderedAnchors remaining wordsToCheck =
+      case remaining of
+        [] -> True
+        choices : rest ->
+          case matchingEnds choices wordsToCheck of
+            [] -> False
+            after : _ -> orderedAnchors rest after
+    matchingEnds choices wordsToCheck =
+      [ drop (length expected) ending
+      | ending <- tails wordsToCheck,
+        phrase <- toList choices,
+        let expected = semanticWords phrase,
+        not (null expected),
+        expected `isPrefixOf` ending
+      ]
+
+semanticWords :: Text -> [Text]
+semanticWords = Text.words . Text.map (\character -> if isAlphaNum character then character else ' ') . Text.toCaseFold
+
+-- | Compare the actual bytes collected from two independently formulated
+-- cases. Equal-size files can still carry different content.
+acceptDistinctArtifacts :: Text -> ByteString -> ByteString -> Either RealnessRefusal ()
+acceptDistinctArtifacts family first second
+  | first == second = Left (RealnessConstantOutput family)
+  | otherwise = Right ()
 
 -- | The shortest input this acceptance treats as a real choice. Short enough
 -- that ordinary fixtures clear it, long enough that a one-character prompt

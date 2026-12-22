@@ -75,6 +75,7 @@
 - `infernix internal verify-validation-receipt SCOPE PATH [--through-phase PHASE]` - verifies a retained receipt against the execution context, configuration, and required check scope
 - `infernix internal pulsar-roundtrip DEMO_CONFIG_PATH MODEL_ID INPUT_TEXT` - publishes one inference request through Pulsar and waits for the matching result
 - `infernix internal playwright prepare-engine MODEL_ID` - selects the generated model's closed engine deployment under harness ownership
+- `infernix internal playwright generate-artifact USER_ID CONTEXT_ID` - generates a scoped separation artifact for the base browser checks under harness ownership
 <!-- infernix:command-registry:end -->
 
 ## Rules

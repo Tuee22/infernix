@@ -11,10 +11,12 @@ from unittest.mock import Mock, patch
 
 from adapters.common import (
     AdapterContext,
+    BackendPlacementError,
     ConversationTurn,
     CpuExecution,
     _decode_cpu_execution,
     inference_pb2,
+    require_torch_backend,
 )
 from adapters.transformers_python import _tokenize_prompt, transform
 
@@ -68,6 +70,7 @@ class CpuProfileTests(unittest.TestCase):
         )
         context = Mock(spec=AdapterContext)
         context.model_id = "llm-smollm2-safetensors"
+        context.required_backend = "cpu"
         context.cpu_execution = CpuExecution(
             inference_pb2.WORKER_WEIGHT_PRECISION_BFLOAT16, 2
         )
@@ -82,6 +85,39 @@ class CpuProfileTests(unittest.TestCase):
         ):
             transform(context)
         self.assertEqual(load.call_args.kwargs["torch_dtype"], "bfloat16")
+
+    def test_unavailable_mps_placement_refuses_before_loading_weights(self) -> None:
+        load = Mock()
+        cuda_available = Mock(return_value=True)
+        torch = SimpleNamespace(
+            backends=SimpleNamespace(mps=SimpleNamespace(is_available=lambda: False)),
+            cuda=SimpleNamespace(is_available=cuda_available),
+        )
+        transformers = SimpleNamespace(
+            AutoTokenizer=Mock(),
+            AutoModelForCausalLM=SimpleNamespace(from_pretrained=load),
+        )
+        context = Mock(spec=AdapterContext)
+        context.required_backend = "mps"
+        context.cpu_execution = None
+        with (
+            patch.dict(sys.modules, torch=torch, transformers=transformers),
+            patch("adapters.transformers_python.get_model_path") as weights,
+            self.assertRaisesRegex(BackendPlacementError, "admitted mps backend"),
+        ):
+            transform(context)
+        cuda_available.assert_not_called()
+        weights.assert_not_called()
+        load.assert_not_called()
+
+    def test_admitted_cpu_placement_never_probes_accelerators(self) -> None:
+        backend = SimpleNamespace()
+        context = Mock(spec=AdapterContext)
+        context.required_backend = "cpu"
+        context.cpu_execution = CpuExecution(
+            inference_pb2.WORKER_WEIGHT_PRECISION_FLOAT32, 2
+        )
+        self.assertEqual(require_torch_backend(backend, context), "cpu")
 
     def test_cpu_acknowledgement_reads_actual_backend_state(self) -> None:
         profile = CpuExecution(inference_pb2.WORKER_WEIGHT_PRECISION_FLOAT32, 2)

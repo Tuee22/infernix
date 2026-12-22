@@ -1,8 +1,6 @@
 # Phase 5: Web UI and Shared Types
 
-**Status**: Blocked — Sprint 5.14; see [wave V5](cohort-validation-waves.md#wave-table).
-
-**Blocked by**: Sprint 4.56 code-side closure.
+**Status**: Done — [Phase 5 attestation](cohort-validation-waves.md#recorded-attestations).
 
 **Referenced by**: [README.md](README.md), [00-overview.md](00-overview.md),
 [system-components.md](system-components.md),
@@ -14,7 +12,10 @@
 
 ## Phase Status
 
-Sprint 5.13 validates each decoded segment and canonicalizes the resolved path against the served root before any read, measures the deployed Gateway's handling of the same payloads separately, and checks the served application and published route inventory. The selected cohort is recorded in [Recorded Attestations](cohort-validation-waves.md#recorded-attestations).
+Sprint 5.13 validates decoded path segments and checks both backend path containment and the
+deployed Gateway. Apple Silicon and native arm64 Linux CPU verified generated-result previews,
+byte-exact downloads, and published model choices in Sprints 5.14–5.15.
+[Recorded Attestations](cohort-validation-waves.md#recorded-attestations) identifies the tested source.
 
 ## Current Repo Assessment
 
@@ -68,7 +69,7 @@ None.
 ## Sprint 5.2: Haskell-Owned Frontend Contract Foundation [Done]
 
 **Status**: Done
-**Implementation**: `src/Infernix/Web/Contracts.hs`, `src/Infernix/CLI.hs`, `src/Infernix/Models.hs`, `src/Infernix/Types.hs`, `web/src/Main.purs`, `web/src/Infernix/Web/`, `web/test/Main.purs`, `infernix.cabal`, `web/package.json`
+**Implementation**: `src/Infernix/Web/Contracts.hs`, `src/Infernix/CLI.hs`, `src/Infernix/Models.hs`, `src/Infernix/Types.hs`, `web/src/Main.purs`, `web/src/Infernix/Web/`, `web/test-packages/`, `infernix.cabal`, `web/package.json`
 **Docs to update**: `documents/architecture/web_ui_architecture.md`, `documents/development/frontend_contracts.md`
 
 ### Objective
@@ -98,7 +99,7 @@ None.
 ## Sprint 5.3: Frontend Contract and View-Level Coverage via `purescript-spec` [Done]
 
 **Status**: Done
-**Implementation**: `web/test/Main.purs`, `web/src/Infernix/Web/`, `web/package.json`, `src/Infernix/CLI.hs`
+**Implementation**: `web/test-packages/`, `web/src/Infernix/Web/`, `web/package.json`, `src/Infernix/CLI.hs`
 **Docs to update**: `documents/development/testing_strategy.md`, `documents/development/frontend_contracts.md`
 
 ### Objective
@@ -201,7 +202,7 @@ None.
 ## Sprint 5.6: Substrate-Driven Demo Catalog and SPA Parity in PureScript [Done]
 
 **Status**: Done
-**Implementation**: `web/src/Main.purs`, `web/src/Infernix/Web/`, `web/playwright/inference.spec.js`, `web/test/Main.purs`
+**Implementation**: `web/src/Main.purs`, `web/src/Infernix/Web/`, `web/playwright/inference.spec.js`, `web/test-packages/`
 **Docs to update**: `documents/architecture/web_ui_architecture.md`, `documents/reference/web_portal_surface.md`, `documents/development/testing_strategy.md`
 
 ### Objective
@@ -260,7 +261,7 @@ None.
 ## Sprint 5.8: Clustered Demo Surface on Apple and Container-Owned Playwright Closure [Done]
 
 **Status**: Done
-**Implementation**: `src/Infernix/CLI.hs`, `src/Infernix/Cluster.hs`, `src/Infernix/Demo/Api.hs`, `web/playwright/inference.spec.js`, `web/src/Infernix/Web/`, `web/src/Main.purs`, `web/src/index.html`, `web/test/Main.purs`, `web/test/run_playwright_matrix.mjs`
+**Implementation**: `src/Infernix/CLI.hs`, `src/Infernix/Cluster.hs`, `src/Infernix/Demo/Api.hs`, `web/playwright/inference.spec.js`, `web/src/Infernix/Web/`, `web/src/Main.purs`, `web/src/index.html`, `web/test-packages/`, `web/test/run_playwright_matrix.mjs`
 **Docs to update**: `README.md`, `documents/architecture/web_ui_architecture.md`, `documents/reference/web_portal_surface.md`, `documents/development/local_dev.md`, `documents/development/testing_strategy.md`
 
 ### Objective
@@ -429,8 +430,8 @@ waits for text and JSON previews to reach their own ready marker after that gran
 preview contents.
 **Implementation**: `src/Infernix/Web/Contracts.hs`,
 `src/Infernix/Bridge/Result.hs`, `web/src/Infernix/Web/Chat.purs`,
-`web/src/Generated/Contracts.purs`, `web/test/Infernix/Web/ContractsSpec.purs`,
-`web/test/Infernix/Web/ChatSpec.purs`, and routed Playwright assertions under `web/playwright/`.
+`web/src/Generated/Contracts.purs`, `web/test-packages/conversation/test/Infernix/Web/ContractsSpec.purs`,
+`web/test-packages/conversation/test/Infernix/Web/ChatSpec.purs`, and routed Playwright assertions under `web/playwright/`.
 **Docs to update**: `README.md`, `documents/development/demo_app_test_plan.md`,
 `documents/reference/web_portal_surface.md`, `documents/reference/api_surface.md`,
 `documents/development/frontend_contracts.md`, `documents/development/testing_strategy.md`, and
@@ -554,11 +555,11 @@ Serve only permitted public assets and validate the routed application and publi
 
 None.
 
-## Sprint 5.14: Exercise base generated-result controls [Blocked]
+## Sprint 5.14: Exercise base generated-result controls [Done]
 
-**Status**: Blocked
-**Blocked by**: Sprint 4.56 code-side closure
-**Implementation**: `web/src/Infernix/Web/Chat.purs`, `web/src/Infernix/Web/ArtifactTransport.js`
+**Status**: Done — [Phase 5 attestation](cohort-validation-waves.md#recorded-attestations).
+**Code-side closure**: Lint `run-eRCNWC` and unit `run-BTnkpp` verify through Phase 5 on source inventory SHA-256 `5c1a067c2eb04b254bc4b26121f6bf38d3245297524f2ffb44aa7ddc40d1ccc2`. The focused Chromium check verifies that a pending control survives a redraw, the image decodes, and the media URL is released after a session change or route exit. The fixture rejects the redraw that replaces the pending control.
+**Implementation**: `web/src/Main.purs`, `web/src/Infernix/Web/Chat.purs`, `web/src/Infernix/Web/Artifacts.purs`, `web/src/Infernix/Web/ArtifactTransport.purs`, `web/src/Infernix/Web/ArtifactTransport.js`, `web/playwright/base.spec.js`, `src/Infernix/Cluster/Internal.hs`
 **Docs to update**: [Contract](../documents/architecture/web_ui_architecture.md), [wave inventory](cohort-validation-waves.md)
 
 ### Objective
@@ -567,21 +568,21 @@ Exercise base generated-result controls.
 
 ### Deliverables
 
-Connect rendered controls to scoped object bytes. Release managed media URLs and surface fetch or decode failure. Test the base UI without requiring a durable conversation.
+Chat and Files share the generated-result controls. Files lists the user's generated objects and exercises the controls independently of durable conversation creation and replay. The browser fetches scoped bytes, preserves matching controls across redraws of the active authenticated view, and releases media URLs when the preview leaves the view. The browser surfaces fetch and decode failures.
 
 ### Validation
 
-Open media and actually download from the result control. Remove its source or download target and require a user-action failure. A component fixture earns component credit only.
+Hold the real preview response while Files redraws and verify the existing control stays pending. Complete the response and verify decoded media and a byte-exact download. Remove the source during a download, then require a real HTTP 404 and a visible error in the application status. A component fixture earns component credit only.
 
 ### Remaining Work
 
-Implement and run the controls above. Record the owner-scoped outcome in wave V5.
+None.
 
-## Sprint 5.15: Check published model choices against lane inventory [Blocked]
+## Sprint 5.15: Check published model choices against lane inventory [Done]
 
-**Status**: Blocked
-**Blocked by**: Sprint 5.14 code-side closure
-**Implementation**: `src/Infernix/Models.hs`, `web/playwright/inference.spec.js`
+**Status**: Done — [Phase 5 attestation](cohort-validation-waves.md#recorded-attestations).
+**Code-side closure**: Complete on Apple M1. Lint `run-1l2pmt` and unit `run-546Ylj` verified through Phase 5 on source inventory SHA-256 `1495520ce5737f7139993af029f329ba2aae259525d55361730022346d1f5402`. The inventory controls rejected omitted, duplicated and extra model choices and altered request fields.
+**Implementation**: `src/Infernix/CLI.hs`, `src/Infernix/Models.hs`, `web/playwright/base.spec.js`, `web/playwright/inference.spec.js`
 **Docs to update**: [Contract](../documents/architecture/model_catalog.md), [wave inventory](cohort-validation-waves.md)
 
 ### Objective
@@ -590,7 +591,7 @@ Check published model choices against lane inventory.
 
 ### Deliverables
 
-Derive expected IDs from reviewed README rows, lane bindings and explicit residuals independently of deployed configuration. Check supported inputs and result controls.
+The harness supplies the reviewed model IDs, lane bindings, request fields, result families and explicit residuals independently of deployed configuration. The API and picker are each compared to those expectations. The per-model checks select input fixtures and result controls from the reviewed families.
 
 ### Validation
 
@@ -598,7 +599,7 @@ Remove the same row from the API and picker. The independent manifest comparison
 
 ### Remaining Work
 
-Implement and run the controls above. Record the owner-scoped outcome in wave V5.
+None.
 
 ## Documentation Requirements
 

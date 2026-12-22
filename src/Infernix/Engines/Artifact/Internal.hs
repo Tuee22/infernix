@@ -2226,15 +2226,17 @@ forceArtifactTerminalOutcome terminalOutcome =
     ArtifactTerminalProjectionRefused reason ->
       Text.length reason `seq` terminalOutcome
     ArtifactTerminalProcess
+      workerPid
       processOutcome
       exitCode
       stdoutOutput
       stderrOutput ->
-        forceArtifactProcessOutcome processOutcome `seq`
-          exitCode `seq`
-            ByteString.length stdoutOutput `seq`
-              ByteString.length stderrOutput `seq`
-                terminalOutcome
+        maybe () (`seq` ()) workerPid `seq`
+          forceArtifactProcessOutcome processOutcome `seq`
+            exitCode `seq`
+              ByteString.length stdoutOutput `seq`
+                ByteString.length stderrOutput `seq`
+                  terminalOutcome
 
 forceArtifactProcessOutcome :: ArtifactProcessOutcome -> ()
 forceArtifactProcessOutcome processOutcome =

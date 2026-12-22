@@ -4,7 +4,8 @@
 -- | mechanical surface plus the projected-state helpers the renderer
 -- | will read.
 module Infernix.Web.ChatSpec
-  ( spec
+  ( main
+  , spec
   ) where
 
 import Prelude
@@ -30,6 +31,7 @@ import Generated.Contracts
   , UserPromptPayload(..)
   , WsServerMessage(..)
   )
+import Effect (Effect)
 import Infernix.Web.Chat
   ( applyContextListPatch
   , applyConversationStatePatch
@@ -42,8 +44,12 @@ import Infernix.Web.Chat
   , pendingPromptCount
   , projectRenderableChatState
   )
+import Infernix.Web.TestRunner (runSpec)
 import Test.Spec (Spec, describe, it)
 import Test.Spec.Assertions (shouldEqual)
+
+main :: Effect Unit
+main = runSpec spec
 
 spec :: Spec Unit
 spec = do

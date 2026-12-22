@@ -1,8 +1,6 @@
 # Phase 4: Inference Service and Durable Runtime
 
-**Status**: Blocked — Sprint 4.54; see [wave V4](cohort-validation-waves.md#wave-table).
-
-**Blocked by**: Sprint 3.19 code-side closure.
+**Status**: Done — [Phase 4 attestation](cohort-validation-waves.md#recorded-attestations).
 
 **Referenced by**: [README.md](README.md), [00-overview.md](00-overview.md), [system-components.md](system-components.md), [../documents/architecture/configuration_doctrine.md](../documents/architecture/configuration_doctrine.md), [../documents/engineering/cluster_config_manifest.md](../documents/engineering/cluster_config_manifest.md)
 
@@ -14,17 +12,12 @@
 
 ## Phase Status
 
-Sprints 4.1–4.50 are complete. Sprint 4.50 made the cache commands address the engine-consumed tree and report observed state, published readiness only after verification, applied one checkpoint-selection policy to the local and staged-object paths, and added the behavioral acceptance a claimed inference success must clear.
+Sprints 4.1–4.58 are complete. Apple Silicon and native arm64 Linux CPU verified worker placement,
+calibration context, family-specific output assertions, routed substitutions, and snapshot-cache
+rebuilds on the same source. The [Phase 4 attestations](cohort-validation-waves.md#recorded-attestations)
+retain the validation evidence.
 
-The newest Phase 4 row in [Recorded Attestations](cohort-validation-waves.md#recorded-attestations) closes Sprint 4.50; the earlier row remains scoped to the source and assertions it records.
-
-Sprint 4.52 owns CPU execution conformance, reference performance evidence, and calibration
-of the engine execution envelope. Sprint 4.53 uses that envelope to bound execution and
-settlement before broker redelivery is eligible. Wave R4 closed Sprints 4.51–4.53 on one frozen
-source, verified against this phase's closure bound.
-
-Sprint 4.50 validates the engine-consumed cache lifecycle and the explicit required-success
-inference cases.
+The governed Apple Silicon build passed. Lint `run-oHxrcf` and unit `run-Krnk3B` both verify through Phase 4 on source inventory SHA-256 `31bf4b88815df0ad8a8fcd97fa8812c6e428e7f8fd49eef0a9f2a10a88e5d074`.
 
 ## Current Repo Assessment
 
@@ -237,7 +230,7 @@ None.
 ## Sprint 4.6: Comprehensive Matrix Registry and Initial Generated Demo `.dhall` Baseline [Done]
 
 **Status**: Done
-**Implementation**: `src/Infernix/Models.hs`, `test/unit/Spec.hs`, `test/integration/Spec.hs`, `web/test/Main.purs`
+**Implementation**: `src/Infernix/Models.hs`, `test/unit/Spec.hs`, `test/integration/Spec.hs`, `web/test-packages/`
 **Docs to update**: `documents/architecture/model_catalog.md`, `documents/architecture/runtime_modes.md`, `documents/engineering/model_lifecycle.md`, `documents/development/testing_strategy.md`
 
 ### Objective
@@ -3387,7 +3380,6 @@ None.
 
 **Status**: Done
 **Implementation state**: The engine-consumed cache is observed rather than marked, readiness is published only after verification, and one artifact-selection policy governs the local and staged-object paths. The integration harness exercises the real cache lifecycle (evict, rebuild, and inference against an unchanged durable inventory), takes each success's engine-execution flag from the engine's own log, and distinguishes required inference successes from refusal controls.
-**Cohort gate**: Wave R4 — selected `apple-silicon` plus native `linux-cpu`.
 **Blocked by**: nothing — Sprint 3.18 code-side closure is validated.
 **Implementation targets**: `src/Infernix/Runtime/Cache.hs`, `src/Infernix/Runtime/Enforcer.hs`, `src/Infernix/Runtime/Worker.hs`, `src/Infernix/Objects/Upload.hs`, `src/Infernix/Demo/Api.hs`, `python/adapters/common.py`, `python/adapters/model_cache.py`, `test/unit/Spec.hs`, `test/integration/Spec.hs`
 **Docs to update**: `documents/architecture/realness_contract.md`, `documents/architecture/bounded_inference_memory.md`, `documents/architecture/model_catalog.md`, `documents/engineering/model_lifecycle.md`, `documents/engineering/object_storage.md`, `documents/development/testing_strategy.md`
@@ -3485,7 +3477,7 @@ establish a model-specific behavior.
 
 ### Remaining Work
 
-None. Closure evidence is the newest Phase 4 row in the [Recorded Attestations](cohort-validation-waves.md#recorded-attestations).
+None. Closure evidence is in the Phase 4 [Recorded Attestations](cohort-validation-waves.md#recorded-attestations).
 
 ## Sprint 4.51: Calibrated Toolchain Floors and Per-Context Accounts [Done]
 
@@ -3636,15 +3628,11 @@ measurement; Wave R4 does not certify the cost of those models.
 None.
 
 
-## Remaining Work
+## Sprint 4.54: Bind engine invocation to placement [Done]
 
-None. Closure evidence is the newest Phase 4 row in the [Recorded Attestations](cohort-validation-waves.md#recorded-attestations).
-
-## Sprint 4.54: Bind engine invocation to placement [Blocked]
-
-**Status**: Blocked
-**Blocked by**: Sprint 3.19 code-side closure
-**Implementation**: `src/Infernix/Runtime/Pulsar.hs`, `python/adapters`
+**Status**: Done — [Phase 4 attestation](cohort-validation-waves.md#recorded-attestations).
+**Code-side closure**: Complete. Live enforcement observes physical RAM and the Colima pledge through the active host manifest, including when an isolated engine runs from a fixture project.
+**Implementation**: `src/Infernix/DemoConfig/Internal.hs`, `src/Infernix/Runtime/Pulsar.hs`, `src/Infernix/Runtime/Worker.hs`, `python/adapters`, `test/integration/Spec.hs`
 **Docs to update**: [Contract](../documents/architecture/typed_execution_plan.md), [wave inventory](cohort-validation-waves.md)
 
 ### Objective
@@ -3663,17 +3651,17 @@ With verified staged weights, run through production ingress. Observe the device
 
 - Distinguish a terminated worker from an unobservable live process.
 
-- Publish a typed cgroup admission refusal before acknowledging the request.
+- Apply pressure from the engine's live cgroup headroom, then verify that the engine publishes a typed admission refusal before acknowledging the request.
 
 ### Remaining Work
 
-Implement and run the controls above. Record the owner-scoped outcome in wave V4.
+None.
 
-## Sprint 4.55: Validate output semantics for each family [Blocked]
+## Sprint 4.55: Validate output semantics for each family [Done]
 
-**Status**: Blocked
-**Blocked by**: Sprint 4.54 code-side closure
-**Implementation**: `src/Infernix/Runtime/Realness.hs`, `test/integration/Spec.hs`
+**Status**: Done — [Phase 4 attestation](cohort-validation-waves.md#recorded-attestations).
+**Code-side closure**: The versioned fixture asks native TinyLlama for Germany's capital and requires a direct answer or an accepted opening statement from four of seven independent requests. The statement oracle rejects passing mentions and conflicting alternatives. The fixture checks the full chat turn for echoes and requires observed execution and exact result association before scoring. The direct native diagnostics observed the requested relationship in all seven trials per lane.
+**Implementation**: `src/Infernix/Runtime/Realness.hs`, `src/Infernix/Validation.hs`, `test/integration/Spec.hs`
 **Docs to update**: [Contract](../documents/architecture/realness_contract.md), [wave inventory](cohort-validation-waves.md)
 
 ### Objective
@@ -3690,12 +3678,12 @@ Run designated successes and typed refusals separately. Record output properties
 
 ### Remaining Work
 
-Implement and run the controls above. Record the owner-scoped outcome in wave V4.
+None.
 
-## Sprint 4.56: Exercise substitutions at the production boundary [Blocked]
+## Sprint 4.56: Exercise substitutions at the production boundary [Done]
 
-**Status**: Blocked
-**Blocked by**: Sprint 4.55 code-side closure
+**Status**: Done — [Phase 4 attestation](cohort-validation-waves.md#recorded-attestations).
+**Code-side closure**: Verify exact substitution event counts. The masked-failure trace records the checkpoint diagnostic inside the failure event. Each isolated substitution daemon retains the same live host enforcement observation as the ordinary engine.
 **Implementation**: `python/adapters`, `test/integration/Spec.hs`
 **Docs to update**: [Contract](../documents/engineering/testing.md), [wave inventory](cohort-validation-waves.md)
 
@@ -3713,7 +3701,61 @@ Suppress invocation, remove weights, mask failure, echo text, substitute valid a
 
 ### Remaining Work
 
-Implement and run the controls above. Record the owner-scoped outcome in wave V4.
+None.
+
+## Sprint 4.57: Share the Indexed Snapshot Cache Layout [Done]
+
+**Status**: Done — [Phase 4 attestation](cohort-validation-waves.md#recorded-attestations).
+**Code-side closure**: The producer, cache observer, and rebuilder recognize the same snapshot sources. Both cache verifiers accept empty downloader lock files for the exact indexed paths and inventory sidecars.
+**Implementation**: `src/Infernix/Models.hs`, `src/Infernix/Runtime/Pulsar.hs`, `src/Infernix/Runtime/Worker.hs`, `src/Infernix/Runtime/ModelCacheIdentity.hs`, `python/adapters/model_cache.py`, `python/adapters/test_model_cache.py`, `test/unit/Spec.hs`, `test/integration/Spec.hs`
+**Docs to update**: [Model lifecycle](../documents/engineering/model_lifecycle.md), [wave inventory](cohort-validation-waves.md)
+
+### Objective
+
+Inspect, evict, and rebuild the engine-consumed cache for MinIO-backed Python model snapshots.
+
+### Deliverables
+
+- Use the staged file index and verify the producer inventory when observing or rebuilding Python and native snapshots.
+- Accept downloader lock metadata only at the exact allowed paths and only as empty regular files. Keep the existing fixed-file and package-backed cache layouts.
+
+### Validation
+
+- Observe a verified Python snapshot and reject unexpected or nonempty downloader lock metadata.
+- On Apple Silicon and native Linux CPU, run SmolLM2 through the routed service, evict and rebuild its cache from the retained inventory, then require real Python inference against the rebuilt generation. Verify untouched neighboring caches and the durable source identity.
+
+### Remaining Work
+
+None.
+
+## Sprint 4.58: Retain the Apple CPU Timing Context [Done]
+
+**Status**: Done — [Phase 4 attestation](cohort-validation-waves.md#recorded-attestations).
+**Code-side closure**: Verified. The CPU timing control requires both the reported model and a positive performance-core count. It verifies recovery from a missing first observation and reuses the successful observation for the next measurement.
+**Implementation**: `src/Infernix/Cluster/Command.hs`, `src/Infernix/Runtime/Enforcer/Internal.hs`, `src/Infernix/Runtime/Enforcer.hs`, `src/Infernix/Runtime/CappedEngine/Internal.hs`, `src/Infernix/Runtime/Worker.hs`, `src/Infernix/Runtime/Pulsar.hs`, `test/unit/Spec.hs`
+**Docs to update**: [Testing](../documents/engineering/testing.md), [wave inventory](cohort-validation-waves.md)
+
+### Objective
+
+Tie real engine timings to the measured CPU context of the executing daemon.
+
+### Deliverables
+
+- Observe the Apple CPU model, performance-core count, and feature bits in one bounded host probe. Bind the first valid observation to the live engine and preserve it across staged-model admission updates.
+- Retry an unavailable Apple observation when collecting a later timing record. Keep the failure visible and require measured context for calibration. Continue observing Linux cgroup quota and affinity for each timing record.
+
+### Validation
+
+- Reject a missing CPU model or invalid performance-core count. Exercise a startup observation failure followed by measured recovery and reuse.
+- Run the independent routed calibration requests on Apple and Linux. Require actual stage timings with valid CPU context for each calibration sample.
+
+### Remaining Work
+
+None.
+
+## Remaining Work
+
+None.
 
 ## Documentation Requirements
 

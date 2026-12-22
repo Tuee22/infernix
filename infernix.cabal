@@ -22,7 +22,15 @@ extra-source-files:
     test/compile-fail/pass/*.hs
     test/compile-fail/fail/*.hs
     test/execution-plan-internal/Spec.hs
+    test/fixtures/omr-score.png
+    test/fixtures/omr-v1-descending.musicxml
+    test/fixtures/omr-v1-descending.png
+    test/fixtures/omr-v1-held-out.musicxml
+    test/fixtures/omr-v1-held-out.png
     test/fixtures/speech-jfk.wav
+    test/integration/realness_mutations.py
+    test/integration/realness_oracle.py
+    test/integration/test_realness_oracle.py
 
 library
     exposed-modules:
@@ -122,6 +130,7 @@ library
         Infernix.Evidence.Lease.Internal
         Infernix.Validation
         Infernix.Validation.Deadline
+        Infernix.Validation.Schedule
         Infernix.Cluster.ClaimPermissions
         Infernix.Cluster.Command
         Infernix.Cluster.LifecycleLock
@@ -233,7 +242,7 @@ executable infernix
 test-suite infernix-unit
     type:             exitcode-stdio-1.0
     main-is:          Spec.hs
-    hs-source-dirs:   test/unit src
+    hs-source-dirs:   test/unit test/foundation test/subprocess src
     other-modules:
         Infernix.Auth.Jwt
         Infernix.Bootstrap.Models
@@ -370,6 +379,194 @@ test-suite infernix-unit
         Infernix.Webapp
         Infernix.Validation
         Infernix.Validation.Deadline
+        Infernix.Validation.Schedule
+        Infernix.Workflow
+        Proto.Infernix.Manifest.RuntimeManifest
+        Proto.Infernix.Manifest.RuntimeManifest_Fields
+        Proto.Infernix.Runtime.Inference
+        Proto.Infernix.Runtime.Inference_Fields
+        Infernix.Test.Foundation
+        Infernix.Test.Subprocess
+        ProcessIdentitySpec
+
+    default-language: GHC2021
+    ghc-options:      -Wall -Werror -threaded -rtsopts -with-rtsopts=-M1024M
+    build-depends:
+        aeson >=2.1 && <2.3,
+        base >=4.18 && <4.23,
+        base16-bytestring >=1.0 && <1.1,
+        base64-bytestring >=1.2 && <1.3,
+        bytestring >=0.11 && <0.13,
+        case-insensitive >=1.2 && <1.3,
+        containers >=0.6 && <0.9,
+        cryptohash-sha256 >=0.11 && <0.12,
+        cryptonite >=0.30 && <0.31,
+        directory >=1.3 && <1.4,
+        dhall >=1.42 && <1.43,
+        either >=5.0 && <5.1,
+        entropy >=0.4.1.11 && <0.5,
+        filelock >=0.1.1.9 && <0.2,
+        filepath >=1.4 && <1.6,
+        http-client >=0.7 && <0.8,
+        http-client-tls >=0.3 && <0.4,
+        http-types >=0.12 && <0.13,
+        lens-family >=1.2 && <2.2,
+        memory >=0.18 && <0.19,
+        network >=3.1 && <3.3,
+        process >=1.6 && <1.7,
+        proto-lens >=0.7 && <0.8,
+        proto-lens-runtime >=0.7 && <0.8,
+        purescript-bridge >=0.15 && <0.16,
+        QuickCheck >=2.14 && <2.20,
+        scientific >=0.3 && <0.4,
+        text >=2.0 && <2.2,
+        time >=1.12 && <1.16,
+        unix >=2.8 && <2.9,
+        vector >=0.13 && <0.14,
+        wai >=3.2 && <3.3,
+        wai-websockets >=3.0 && <3.1,
+        websockets >=0.13 && <0.14,
+        warp >=3.3 && <3.5,
+        yaml >=0.11 && <0.12,
+        infernix
+
+test-suite infernix-foundation-unit
+    type:             exitcode-stdio-1.0
+    main-is:          FoundationSpec.hs
+    hs-source-dirs:   test/foundation test/subprocess src
+    other-modules:
+        Infernix.Auth.Jwt
+        Infernix.Bootstrap.Models
+        Infernix.Bridge.Result
+        Infernix.BuildMemory
+        Infernix.CLI
+        Infernix.Cluster
+        Infernix.Cluster.ClaimPermissions
+        Infernix.Cluster.Command
+        Infernix.Cluster.Discover
+        Infernix.Cluster.ImageFingerprint
+        Infernix.Cluster.Internal
+        Infernix.Cluster.Invoke
+        Infernix.Cluster.LifecycleLock
+        Infernix.Cluster.LifecycleProgram.Internal
+        Infernix.Cluster.MutationRecovery
+        Infernix.Cluster.PublishImages
+        Infernix.Cluster.Subprocess
+        Infernix.Cluster.Subprocess.Activity
+        Infernix.Cluster.Subprocess.Pipe
+        Infernix.Cluster.Subprocess.Protocol
+        Infernix.ClusterConfig
+        Infernix.CommandRegistry
+        Infernix.Config
+        Infernix.Conversation.Event
+        Infernix.Conversation.Hash
+        Infernix.Conversation.Idempotency
+        Infernix.Conversation.Prefix
+        Infernix.Conversation.Reducer
+        Infernix.Conversation.Topic
+        Infernix.Demo.Api
+        Infernix.Demo.Auth
+        Infernix.Demo.Bootstrap
+        Infernix.Demo.WebSocket
+        Infernix.DemoConfig
+        Infernix.DemoConfig.Colima
+        Infernix.DemoConfig.Internal
+        Infernix.DemoConfig.Properties
+        Infernix.DescriptorSpace
+        Infernix.DhallSchema
+        Infernix.DhallSchema.Enums
+        Infernix.DhallSchema.Reflection
+        Infernix.Dispatch.ContextModelMap
+        Infernix.Dispatch.SingleFlight
+        Infernix.EngineBindings
+        Infernix.EngineRouting
+        Infernix.Engines.AppleSilicon
+        Infernix.Engines.AppleSilicon.Internal
+        Infernix.Engines.Artifact
+        Infernix.Engines.Artifact.Activation
+        Infernix.Engines.Artifact.Capability
+        Infernix.Engines.Artifact.Identity
+        Infernix.Engines.Artifact.Internal
+        Infernix.Engines.Artifact.Loader
+        Infernix.Engines.Artifact.Recipe
+        Infernix.Engines.Artifact.Snapshot
+        Infernix.Engines.Artifact.Target
+        Infernix.Engines.DownloadCacheLock.Internal
+        Infernix.Engines.LinuxNative
+        Infernix.Engines.MaterializationLock
+        Infernix.Engines.MaterializationLock.Internal
+        Infernix.Engines.Provisioning
+        Infernix.Engines.Provisioning.Internal
+        Infernix.Error
+        Infernix.Evidence.Lease.Internal
+        Infernix.Evidence.Readiness
+        Infernix.ExecutionPlan
+        Infernix.ExecutionPlan.Internal
+        Infernix.ExecutionPlan.Window
+        Infernix.HostClaimants
+        Infernix.HostConfig
+        Infernix.HostMemory
+        Infernix.HostPrereqs
+        Infernix.HostTools
+        Infernix.Internal.Util
+        Infernix.Lint.Chart
+        Infernix.Lint.Docs
+        Infernix.Lint.Files
+        Infernix.Lint.HaskellStyle
+        Infernix.Lint.Plan
+        Infernix.Lint.Proto
+        Infernix.MachineContract
+        Infernix.Models
+        Infernix.Models.Artifact
+        Infernix.Models.Requirement
+        Infernix.Models.TorchPickle
+        Infernix.Models.TorchZip
+        Infernix.Objects.BoundedHttp
+        Infernix.Objects.Layout
+        Infernix.Objects.Presigned
+        Infernix.Objects.Sts
+        Infernix.Objects.Upload
+        Infernix.ProcessIdentity
+        Infernix.ProcessIdentity.Internal
+        Infernix.ProjectInit
+        Infernix.Python
+        Infernix.Python.MutationLock.Internal
+        Infernix.Routes
+        Infernix.Runtime
+        Infernix.Runtime.Cache
+        Infernix.Runtime.CacheClient
+        Infernix.Runtime.CacheControl
+        Infernix.Runtime.Cancellation
+        Infernix.Runtime.CappedEngine
+        Infernix.Runtime.CappedEngine.Ceiling
+        Infernix.Runtime.CappedEngine.Cleanup
+        Infernix.Runtime.CappedEngine.FixedObserver
+        Infernix.Runtime.CappedEngine.Internal
+        Infernix.Runtime.CappedEngine.OutputCapture
+        Infernix.Runtime.CappedEngine.Projection
+        Infernix.Runtime.Daemon
+        Infernix.Runtime.Enforcer
+        Infernix.Runtime.Enforcer.Internal
+        Infernix.Runtime.Enforcer.Properties
+        Infernix.Runtime.KVCache
+        Infernix.Runtime.ModelCacheIdentity
+        Infernix.Runtime.ModelCacheLease
+        Infernix.Runtime.ModelCacheReplacement
+        Infernix.Runtime.Pulsar
+        Infernix.Runtime.Pulsar.Failover
+        Infernix.Runtime.Worker
+        Infernix.SecretsConfig
+        Infernix.Service
+        Infernix.Storage
+        Infernix.Substrate
+        Infernix.Substrate.Internal
+        Infernix.Test.Foundation
+        Infernix.Test.Subprocess
+        Infernix.Types
+        Infernix.Validation
+        Infernix.Validation.Schedule
+        Infernix.Web.Contracts
+        Infernix.Webapp
         Infernix.Workflow
         Proto.Infernix.Manifest.RuntimeManifest
         Proto.Infernix.Manifest.RuntimeManifest_Fields
@@ -415,8 +612,75 @@ test-suite infernix-unit
         wai-websockets >=3.0 && <3.1,
         websockets >=0.13 && <0.14,
         warp >=3.3 && <3.5,
-        yaml >=0.11 && <0.12,
-        infernix
+        yaml >=0.11 && <0.12
+
+test-suite infernix-subprocess-unit
+    type:             exitcode-stdio-1.0
+    main-is:          SubprocessSpec.hs
+    hs-source-dirs:   test/subprocess src
+    other-modules:
+        Infernix.Bootstrap.Models
+        Infernix.Cluster.Command
+        Infernix.Cluster.ImageFingerprint
+        Infernix.Cluster.LifecycleLock
+        Infernix.Cluster.Subprocess
+        Infernix.Cluster.Subprocess.Activity
+        Infernix.Cluster.Subprocess.Pipe
+        Infernix.Cluster.Subprocess.Protocol
+        Infernix.Config
+        Infernix.DescriptorSpace
+        Infernix.DhallSchema.Enums
+        Infernix.DhallSchema.Reflection
+        Infernix.EngineBindings
+        Infernix.EngineRouting
+        Infernix.Engines.Artifact
+        Infernix.Engines.Artifact.Capability
+        Infernix.Engines.Artifact.Identity
+        Infernix.Engines.Artifact.Internal
+        Infernix.Engines.Artifact.Loader
+        Infernix.Engines.Artifact.Recipe
+        Infernix.Engines.Artifact.Snapshot
+        Infernix.Engines.Artifact.Target
+        Infernix.Engines.MaterializationLock
+        Infernix.Engines.MaterializationLock.Internal
+        Infernix.Engines.Provisioning.Internal
+        Infernix.Error
+        Infernix.Evidence.Lease.Internal
+        Infernix.Evidence.Readiness
+        Infernix.ExecutionPlan
+        Infernix.ExecutionPlan.Internal
+        Infernix.ExecutionPlan.Window
+        Infernix.HostConfig
+        Infernix.HostTools
+        Infernix.ProcessIdentity
+        Infernix.ProcessIdentity.Internal
+        Infernix.Substrate
+        Infernix.Substrate.Internal
+        Infernix.Test.Subprocess
+        Infernix.Types
+
+    default-language: GHC2021
+    ghc-options:
+        -Wall -Werror -threaded -rtsopts=ignoreAll -with-rtsopts=-M1024M
+
+    build-depends:
+        aeson >=2.1 && <2.3,
+        base >=4.18 && <4.23,
+        base16-bytestring >=1.0 && <1.1,
+        base64-bytestring >=1.2 && <1.3,
+        bytestring >=0.11 && <0.13,
+        containers >=0.6 && <0.9,
+        cryptohash-sha256 >=0.11 && <0.12,
+        directory >=1.3 && <1.4,
+        dhall >=1.42 && <1.43,
+        either >=5.0 && <5.1,
+        entropy >=0.4.1.11 && <0.5,
+        filelock >=0.1.1.9 && <0.2,
+        filepath >=1.4 && <1.6,
+        process >=1.6 && <1.7,
+        text >=2.0 && <2.2,
+        time >=1.12 && <1.16,
+        unix >=2.8 && <2.9
 
 test-suite infernix-artifact-transaction
     type:             exitcode-stdio-1.0
@@ -585,6 +849,18 @@ test-suite infernix-compile-fail
         process >=1.6 && <1.7,
         unix >=2.8 && <2.9
 
+test-suite infernix-validation-schedule
+    type:             exitcode-stdio-1.0
+    main-is:          Spec.hs
+    hs-source-dirs:   test/validation-schedule src
+    other-modules:    Infernix.Validation.Schedule
+    default-language: GHC2021
+    ghc-options:      -Wall -Werror -rtsopts=ignoreAll -with-rtsopts=-M1024M
+    build-depends:
+        aeson >=2.1 && <2.3,
+        base >=4.18 && <4.23,
+        containers >=0.6 && <0.9
+
 test-suite infernix-execution-plan-internal
     type:             exitcode-stdio-1.0
     main-is:          Spec.hs
@@ -735,6 +1011,7 @@ test-suite infernix-integration
         Infernix.Webapp
         Infernix.Validation
         Infernix.Validation.Deadline
+        Infernix.Validation.Schedule
         Infernix.Workflow
         Proto.Infernix.Manifest.RuntimeManifest
         Proto.Infernix.Manifest.RuntimeManifest_Fields
