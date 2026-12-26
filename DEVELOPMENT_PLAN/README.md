@@ -14,7 +14,10 @@ govern this plan.
 ## Current execution gate
 
 Apple Silicon and native arm64 Linux CPU verified through Phase 9 on the same frozen source.
-[Wave V10](cohort-validation-waves.md#wave-table) requires native amd64 CUDA and native amd64 Linux CPU.
+Native amd64 CUDA and native amd64 Linux CPU verified Phases 2, 4, 7, and 10 on one frozen source.
+[Wave V11](cohort-validation-waves.md#wave-table) requires compatible Apple and CUDA candidate evidence.
+The CUDA and native amd64 CPU lanes of the current candidate are recorded in
+[attestations](attestations/); the Apple Silicon and native arm64 CPU lanes need an Apple Silicon host.
 
 ## Document Index
 
@@ -36,6 +39,7 @@ Apple Silicon and native arm64 Linux CPU verified through Phase 9 on the same fr
 | [phase-9-access-control-and-monitoring.md](phase-9-access-control-and-monitoring.md) | Role-based access control and monitoring: the admin (cluster-wide operator consoles + monitoring) vs. user (own chat/artifacts/files + personal dashboard) split, Keycloak admin role + JWT role claim, edge admin authorization with ungated-route closure, admin/personal dashboards, per-user MinIO STS defense-in-depth, and the Apple host-worker loopback data-plane invariant |
 | [phase-10-cuda-conformance.md](phase-10-cuda-conformance.md) | Verify CUDA on the release candidate |
 | [phase-11-release-evidence.md](phase-11-release-evidence.md) | Verify compatible native-lane release evidence |
+| [attestations](attestations/) | Exported per-lane release attestations consumed by wave V11 |
 | [legacy-tracking-for-deletion.md](legacy-tracking-for-deletion.md) | Explicit cleanup and removal ledger |
 
 ## Status Vocabulary
@@ -162,16 +166,16 @@ trust the phase document.
 |-------|----------------|------------------------------------------------|
 | 0 | Done | Frozen at Sprint 0.36; no new Phase 0 work. |
 | 1 | Done | 1.63 isolates composite checks by earliest owner. [Phase 1](phase-1-repository-and-control-plane-foundation.md) |
-| 2 | Done | 2.20 isolates retained-storage evidence. [Phase 2](phase-2-kind-cluster-storage-and-lifecycle.md) |
+| 2 | Done | 2.21 reuses the launcher image on a classic image store. [Phase 2](phase-2-kind-cluster-storage-and-lifecycle.md) |
 | 3 | Done | 3.19 verifies platform service checks under their own owner. [Phase 3](phase-3-platform-services-and-edge-routing.md) |
-| 4 | Done | Verified placement, calibration context, result semantics, substitutions, and cache rebuild. [Phase 4](phase-4-inference-service-and-durable-runtime.md) |
+| 4 | Done | Verified working-set admission and pinned text decoding and framing. [Phase 4](phase-4-inference-service-and-durable-runtime.md) |
 | 5 | Done | Verified generated previews, downloads, and published model choices. [Phase 5](phase-5-web-ui-and-shared-types.md) |
 | 6 | Done | Verified required model outcomes and complete routed result inventories. [Phase 6](phase-6-validation-and-e2e-hardening.md) |
-| 7 | Done | Verified durable recovery, redelivery, and authenticated conversation results. [Phase 7](phase-7-demo-app-durable-context.md) |
+| 7 | Done | Verified history replay to native text engines. [Phase 7](phase-7-demo-app-durable-context.md) |
 | 8 | Done | Verified staging-failure isolation and admission of late-staged weights. [Phase 8](phase-8-zero-tracked-dhall-config-and-eager-model-cache.md) |
 | 9 | Done | Verified admin-only failure attribution and cross-tenant generated-object denial. [Phase 9](phase-9-access-control-and-monitoring.md) |
-| 10 | Blocked | 10.1 requires native amd64 CUDA and native amd64 Linux CPU. [Phase 10](phase-10-cuda-conformance.md) |
-| 11 | Blocked | 11.1 verify compatible native-lane release evidence. [Phase 11](phase-11-release-evidence.md) |
+| 10 | Done | Verified CUDA release device evidence and controls. [Phase 10](phase-10-cuda-conformance.md) |
+| 11 | Active | 11.1 aggregation is implemented; Apple Silicon and arm64 CPU evidence pending. [Phase 11](phase-11-release-evidence.md) |
 
 ## Canonical Outcome
 

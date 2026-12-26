@@ -19,7 +19,7 @@ import Infernix.Runtime.Enforcer.Internal
     renderCgroupObservationFailure,
     withCgroupMemoryHeadroom,
   )
-import System.Directory (createDirectoryIfMissing)
+import System.Directory (createDirectoryIfMissing, removeFile)
 import System.FilePath ((</>))
 import System.IO.Error (mkIOError, permissionErrorType)
 
@@ -119,6 +119,31 @@ runCgroupAvailabilityProperties root = do
         actual <- readCgroupMemoryAvailableMibWith ByteString.readFile membershipPath hierarchyRoot
         assertRefusal name (membershipFailure membership) actual
     )
+  forM_
+    [ ("missing-statistics", Nothing, isReadFailure CgroupStatistics),
+      ("absent-inactive-file", Just "anon 0\n", isInvalid CgroupStatistics),
+      ("malformed-inactive-file", Just "inactive_file 23MiB\n", isInvalid CgroupStatistics),
+      ("overflowing-inactive-file", Just ("inactive_file " <> overflow <> "\n"), isInvalid CgroupStatistics),
+      ("duplicate-inactive-file", Just "inactive_file 0\ninactive_file 0\n", isInvalid CgroupStatistics)
+    ]
+    ( \(name, statisticsValue, expectedFailure) -> do
+        (membershipPath, hierarchyRoot, _) <- createCgroupFixture root name (Just "0::/leaf\n") (Just "1073741824") (Just "0")
+        let statisticsPath = hierarchyRoot </> "leaf" </> "memory.stat"
+        maybe (removeFile statisticsPath) (ByteString.writeFile statisticsPath . ByteString.pack) statisticsValue
+        actual <- readCgroupMemoryAvailableMibWith ByteString.readFile membershipPath hierarchyRoot
+        assertRefusal name expectedFailure actual
+        assertNamedOperand name "memory.stat" actual
+    )
+  forM_
+    [ ("reclaimable-file-cache", "805306368", "536870912", 768),
+      ("statistics-exceeding-usage", "268435456", "536870912", 1024)
+    ]
+    ( \(name, usageValue, inactiveValue, expectedMib) -> do
+        (membershipPath, hierarchyRoot, _) <- createCgroupFixture root name (Just "0::/leaf\n") (Just "1073741824") (Just usageValue)
+        ByteString.writeFile (hierarchyRoot </> "leaf" </> "memory.stat") (ByteString.pack ("inactive_file " <> inactiveValue <> "\n"))
+        actual <- readCgroupMemoryAvailableMibWith ByteString.readFile membershipPath hierarchyRoot
+        assertEqual name (Right (Just expectedMib)) actual
+    )
   (deniedMembership, deniedHierarchy, deniedUsage) <- createCgroupFixture root "denied-usage" (Just "0::/leaf\n") (Just "1073741824") (Just "0")
   let deniedReader path
         | path == deniedUsage = ioError (mkIOError permissionErrorType "cgroup usage control" Nothing (Just path))
@@ -169,6 +194,7 @@ createCgroupFixture root name membership maximumValue usageValue = do
   writeOptional membershipPath membership
   writeOptional (leaf </> "memory.max") maximumValue
   writeOptional usagePath usageValue
+  writeOptional (leaf </> "memory.stat") (Just "anon 0\ninactive_file 0\n")
   pure (membershipPath, hierarchyRoot, usagePath)
   where
     writeOptional path = maybe (pure ()) (ByteString.writeFile path . ByteString.pack)

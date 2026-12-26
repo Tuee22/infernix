@@ -1,18 +1,17 @@
 # Phase 11: Native CPU Release Evidence Aggregation
 
-**Status**: Blocked — Sprint 11.1; see [wave V11](cohort-validation-waves.md#wave-table).
-
-**Blocked by**: Sprint 10.1 code-side closure.
+**Status**: Active — Sprint 11.1; see [wave V11](cohort-validation-waves.md#wave-table).
 
 **Referenced by**: [README.md](README.md), [cohort-validation-waves.md](cohort-validation-waves.md)
 
 > **Purpose**: Native CPU Release Evidence Aggregation for one identified release candidate.
 
-## Sprint 11.1: Verify compatible native-lane release evidence [Blocked]
+## Sprint 11.1: Verify compatible native-lane release evidence [Active]
 
-**Status**: Blocked
-**Blocked by**: Sprint 10.1 code-side closure
-**Implementation**: `src/Infernix/Validation.hs`, `DEVELOPMENT_PLAN/cohort-validation-waves.md`
+**Status**: Active
+**Code-side closure**: Implemented. The aggregation controls run in the mandatory `attestation` unit group.
+**Cohort gate**: `linux-cpu` aggregation over all four lanes, owned by [Wave V11](cohort-validation-waves.md#wave-table).
+**Implementation**: `src/Infernix/Validation/Attestation.hs`, `src/Infernix/CommandRegistry.hs`, `test/unit/Spec.hs`
 **Docs to update**: [Contract](../documents/engineering/testing.md), [wave inventory](cohort-validation-waves.md)
 
 ### Objective
@@ -29,7 +28,14 @@ Merge committed per-lane attestations. Reject a missing lane, mismatched candida
 
 ### Remaining Work
 
-Implement and run the controls above. Record the owner-scoped outcome in wave V11.
+The CUDA and native amd64 CPU attestations are recorded in [attestations](attestations/) for candidate
+`cd3b3b3f4db644d2606cbdcb43a60469c5a7edce4e6603e4407460355bbfa894`. The aggregation check on
+native Linux CPU refuses that directory, naming only the two missing lanes.
+
+- Export the Apple Silicon and native arm64 CPU attestations from the same candidate into
+  [attestations](attestations/). This needs an Apple Silicon host.
+- Run `infernix internal verify-release-attestations` on native Linux CPU over the four attestations
+  and record the outcome in wave V11.
 
 ## Documentation Requirements
 

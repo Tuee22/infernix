@@ -129,6 +129,7 @@ library
         Infernix.Cluster.LifecycleProgram.Internal
         Infernix.Evidence.Lease.Internal
         Infernix.Validation
+        Infernix.Validation.Attestation
         Infernix.Validation.Deadline
         Infernix.Validation.Schedule
         Infernix.Cluster.ClaimPermissions
@@ -378,6 +379,7 @@ test-suite infernix-unit
         Infernix.Web.Contracts
         Infernix.Webapp
         Infernix.Validation
+        Infernix.Validation.Attestation
         Infernix.Validation.Deadline
         Infernix.Validation.Schedule
         Infernix.Workflow
@@ -564,6 +566,7 @@ test-suite infernix-foundation-unit
         Infernix.Test.Subprocess
         Infernix.Types
         Infernix.Validation
+        Infernix.Validation.Attestation
         Infernix.Validation.Schedule
         Infernix.Web.Contracts
         Infernix.Webapp
@@ -1010,6 +1013,7 @@ test-suite infernix-integration
         Infernix.Web.Contracts
         Infernix.Webapp
         Infernix.Validation
+        Infernix.Validation.Attestation
         Infernix.Validation.Deadline
         Infernix.Validation.Schedule
         Infernix.Workflow

@@ -382,6 +382,7 @@ prefix identify any reusable engine state:
   tab activity): reconstruct real engine state from the verified prior conversation and execute
   the request with that context. An engine with a one-request subprocess and no supported native
   state-reuse protocol always takes this path; it does not report a metadata match as KV reuse.
+  A one-shot native text engine receives every verified turn, in order, in its prompt.
 
 Publish a reusable-state entry only after the engine confirms successful state construction. A
 failed load, cancelled execution, process restart, model/artifact change, or incompatible execution

@@ -429,6 +429,7 @@ import Infernix.Topic.Drafts qualified as TopicDrafts
 import Infernix.Topic.Metadata qualified as TopicMetadata
 import Infernix.Types
 import Infernix.Validation qualified as Validation
+import Infernix.Validation.Attestation qualified as Attestation
 import Infernix.Validation.Deadline qualified as Deadline
 import Infernix.Web.Contracts qualified as Contracts
 import Lens.Family2 qualified as Lens
@@ -4051,6 +4052,10 @@ runUnitGroup unitTestRoot group =
       runKindLoopbackAssertions
       assertJwtValidation
       assertDemoAuthRealm
+    UnitRelease -> do
+      runReleaseEvidenceAssertions
+    UnitAttestation -> do
+      runReleaseAggregateAssertions
     UnitSubprocess -> runSubprocessAssertions
     UnitSharedAssertions ->
       runSharedUnitAssertions unitTestRoot
@@ -4158,6 +4163,172 @@ runBrowserCommandAssertions = do
         && isLeft (parseCommand ["internal", "playwright", "replace-demo-pods"])
     )
     "the structured command registry parses only the closed Playwright harness actions"
+
+-- | Mutations of the release candidate's device and control evidence. Each
+-- starts from one accepted report so a refusal names only its own change.
+runReleaseEvidenceAssertions :: IO ()
+runReleaseEvidenceAssertions = do
+  forM_ [LinuxCpu, LinuxGpu, AppleSilicon] $ \lane -> do
+    let source = "expected-source"
+        laneModels = catalogForMode lane
+        completed = map modelId laneModels
+        row model =
+          let backend = Validation.releaseDeviceBackend model
+           in Validation.ReleaseRow
+                (modelId model)
+                ("request-" <> modelId model)
+                "adapter"
+                backend
+                (Text.replicate 64 "a")
+                42
+                (if backend == "WORKER_BACKEND_CUDA" then Just 512 else Nothing)
+        control identifier = Validation.ReleaseControl identifier "boundary" "expected" "observed" "unaffected"
+        rows = map row laneModels
+        controls = map control (Validation.releaseControlIds lane)
+        evidenceFor candidateRows candidateControls =
+          Validation.ReleaseEvidence source (Validation.ReleaseReport lane candidateRows candidateControls)
+        check = Validation.validateReleaseEvidence source lane completed
+        accept = check (evidenceFor rows controls)
+        refuse candidateRows candidateControls =
+          assert (isLeft (check (evidenceFor candidateRows candidateControls)))
+        onFirst change = case rows of
+          first : rest -> change first : rest
+          [] -> []
+    assert (accept == Right ()) ("the complete release report is accepted: " <> show accept)
+    assert
+      (("accelerator-loss" `elem` Validation.releaseControlIds lane) == (lane /= LinuxCpu))
+      "only an accelerator lane requires a device-loss control"
+    refuse (drop 1 rows) controls "a completed row without a device binding refuses"
+    refuse (rows <> take 1 rows) controls "a duplicated device binding refuses"
+    refuse (onFirst (\first -> first {Validation.releaseBackend = "WORKER_BACKEND_UNSPECIFIED"})) controls "a different device refuses"
+    refuse (onFirst (\first -> first {Validation.releaseWeightsSha256 = ""})) controls "a missing weight identity refuses"
+    refuse (onFirst (\first -> first {Validation.releaseWorkerPid = 0})) controls "an uncorrelated invocation refuses"
+    refuse rows (drop 1 controls) "a missing control refuses"
+    refuse rows (controls <> take 1 controls) "a duplicated control refuses"
+    refuse rows (control "unlisted" : drop 1 controls) "a substituted control refuses"
+    refuse rows (map (\entry -> entry {Validation.controlUnaffected = ""}) controls) "a control without an unaffected request refuses"
+    assert
+      (isLeft (Validation.validateReleaseEvidence "stale-source" lane completed (evidenceFor rows controls)))
+      "release evidence cannot be moved to another source"
+    assert
+      (isLeft (Validation.validateReleaseEvidence source (if lane == LinuxCpu then LinuxGpu else LinuxCpu) completed (evidenceFor rows controls)))
+      "release evidence cannot be moved to another lane"
+  let gpuRows = [model | model <- catalogForMode LinuxGpu, Validation.releaseDeviceBackend model == "WORKER_BACKEND_CUDA"]
+  assert (not (null gpuRows)) "the linux-gpu catalog places work on the device"
+  forM_ (take 1 gpuRows) $ \model -> do
+    let unobserved = Validation.ReleaseRow (modelId model) "request" "adapter" "WORKER_BACKEND_CUDA" (Text.replicate 64 "a") 42 Nothing
+        report = Validation.ReleaseReport LinuxGpu [unobserved] (map (\identifier -> Validation.ReleaseControl identifier "b" "e" "o" "u") (Validation.releaseControlIds LinuxGpu))
+    assert
+      (isLeft (Validation.validateReleaseEvidence "source" LinuxGpu [modelId model] (Validation.ReleaseEvidence "source" report)))
+      "a CUDA completion without an external device observation refuses"
+  let conversation = Validation.BrowserConversationCatalog
+      conversationRows =
+        [ entry {Validation.catalogOutcome = maybe Validation.RowUnsupported (const Validation.RowCompleted) (Validation.catalogModel entry)}
+        | entry <- Validation.catalogRowsForLane conversation LinuxCpu
+        ]
+      retarget entry
+        | Validation.catalogModel entry == Just "llm-smollm2-safetensors" = entry {Validation.catalogModel = Just "llm-tinyllama-gguf"}
+        | otherwise = entry
+      verdict candidate =
+        Validation.validateCatalogEvidence "source" LinuxCpu conversation $
+          Validation.CatalogEvidence "source" conversation $
+            Validation.CatalogReport LinuxCpu (Validation.catalogFixtureVersion conversation) candidate
+  assert (verdict conversationRows == Right ()) "the complete conversation report is accepted"
+  assert (isLeft (verdict (map retarget conversationRows))) "a chat turn answered by another model's target refuses"
+  assert
+    (Validation.parseOwnerPhase "10" == Just Validation.Phase10)
+    "the release phase is an addressable owner"
+  assert
+    ( all
+        (\scope -> Validation.IntegrationReleaseEvidence `elem` Validation.requiredChecks scope)
+        [Validation.AllScope, Validation.GpuAllScope]
+        && Validation.checkOwner Validation.IntegrationReleaseEvidence == Validation.Phase10
+    )
+    "the release phase owns a mandatory inventory on every aggregate lane"
+
+runReleaseAggregateAssertions :: IO ()
+runReleaseAggregateAssertions = do
+  let candidate = "candidate"
+      attestation (lane, architecture) =
+        let source = "source-" <> intercalate "-" [show lane, architecture]
+            catalog check =
+              Validation.CatalogEvidence source check $
+                Validation.CatalogReport lane (Validation.catalogFixtureVersion check) $
+                  [ case Validation.catalogModel row of
+                      Nothing -> row
+                      Just _ -> row {Validation.catalogOutcome = Validation.RowCompleted}
+                  | row <- Validation.catalogRowsForLane check lane
+                  ]
+            releaseRow model =
+              let backend = Validation.releaseDeviceBackend model
+               in Validation.ReleaseRow
+                    (modelId model)
+                    "request"
+                    "adapter"
+                    backend
+                    (Text.replicate 64 "a")
+                    42
+                    (if backend == "WORKER_BACKEND_CUDA" then Just 512 else Nothing)
+            control identifier = Validation.ReleaseControl identifier "boundary" "expected" "observed" "unaffected"
+            scope = if lane == LinuxGpu then Validation.GpuAllScope else Validation.AllScope
+         in Attestation.LaneAttestation
+              lane
+              architecture
+              candidate
+              source
+              "run"
+              "binary"
+              Nothing
+              [(check, Validation.ExecutedPass) | check <- Validation.requiredChecks scope]
+              (map catalog [Validation.IntegrationCatalog, Validation.BrowserCatalog, Validation.BrowserConversationCatalog])
+              ( Validation.ReleaseEvidence source $
+                  Validation.ReleaseReport lane (map releaseRow (catalogForMode lane)) (map control (Validation.releaseControlIds lane))
+              )
+      complete = map attestation Attestation.releaseLaneKeys
+      verdict = Attestation.validateReleaseAggregate candidate
+      onCuda change = [if Attestation.attestationLane entry == LinuxGpu then change entry else entry | entry <- complete]
+      onRelease change entry =
+        let evidence = Attestation.attestationRelease entry
+         in entry {Attestation.attestationRelease = evidence {Validation.releaseEvidenceReport = change (Validation.releaseEvidenceReport evidence)}}
+      onCatalogRows change entry =
+        let onReport evidence =
+              let report = Validation.catalogEvidenceReport evidence
+               in evidence {Validation.catalogEvidenceReport = report {Validation.catalogReportRows = change (Validation.catalogReportRows report)}}
+         in entry {Attestation.attestationCatalogs = map onReport (Attestation.attestationCatalogs entry)}
+      skipFirst outcomes = case outcomes of
+        (check, _) : rest -> (check, Validation.Skipped "not run") : rest
+        [] -> []
+      skipRow row = case Validation.catalogModel row of
+        Just "llm-smollm2-safetensors" -> row {Validation.catalogOutcome = Validation.RowUnexecuted}
+        _ -> row
+      otherWeights row = row {Validation.releaseWeightsSha256 = Text.replicate 64 "b"}
+      refuse entries = assert (isLeft (verdict entries))
+  assert (verdict complete == Right ()) ("the four compatible lanes are accepted: " <> show (verdict complete))
+  refuse (drop 1 complete) "a missing lane refuses"
+  refuse (complete <> take 1 complete) "a repeated lane refuses"
+  refuse (onCuda (\entry -> entry {Attestation.attestationArchitecture = "aarch64"})) "an unexpected lane refuses"
+  refuse (onCuda (\entry -> entry {Attestation.attestationCandidate = "other"})) "a mismatched candidate refuses"
+  assert (isLeft (Attestation.validateReleaseAggregate "newer-source" complete)) "stale evidence refuses"
+  refuse (onCuda (\entry -> entry {Attestation.attestationOutcomes = skipFirst (Attestation.attestationOutcomes entry)})) "a skipped required check refuses"
+  refuse (onCuda (\entry -> entry {Attestation.attestationOutcomes = drop 1 (Attestation.attestationOutcomes entry)})) "an absent required check refuses"
+  refuse (onCuda (onCatalogRows (map skipRow))) "a skipped required row refuses"
+  refuse (onCuda (onCatalogRows (drop 1))) "a different row inventory refuses"
+  refuse (onCuda (\entry -> entry {Attestation.attestationCatalogs = drop 1 (Attestation.attestationCatalogs entry)})) "a missing catalog refuses"
+  refuse (onCuda (onRelease (\report -> report {Validation.releaseControls = drop 1 (Validation.releaseControls report)}))) "a surviving control refuses"
+  refuse (onCuda (onRelease (\report -> report {Validation.releaseRows = map otherWeights (Validation.releaseRows report)}))) "different weights for one artifact refuse"
+  let planPath = ("DEVELOPMENT_PLAN/README.md", "file", 420, "a")
+      codePath = ("src/Infernix/Validation.hs", "file", 420, "a")
+  assert
+    (Attestation.candidateDigest [planPath, codePath] == Attestation.candidateDigest [codePath])
+    "recording an attestation does not change the candidate"
+  assert
+    (Attestation.candidateDigest [codePath] /= Attestation.candidateDigest [])
+    "a source change is a different candidate"
+  assert
+    ( Validation.parseOwnerPhase "11" == Just Validation.Phase11
+        && Validation.checkOwner (Validation.HaskellUnitCheck UnitAttestation) == Validation.Phase11
+    )
+    "the aggregation phase owns a mandatory inventory"
 
 runCatalogEvidenceAssertions :: IO ()
 runCatalogEvidenceAssertions =

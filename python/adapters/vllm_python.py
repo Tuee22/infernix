@@ -2,12 +2,16 @@ from __future__ import annotations
 
 import gc
 from contextlib import suppress
+from pathlib import Path
+from typing import Any
 
 from adapters.common import (
     AdapterContext,
+    ConversationTurn,
     TextExecutionStages,
     TextResult,
     WorkerPlacement,
+    require_torch_backend,
     run_context_adapter,
     run_setup_from_argv,
 )
@@ -103,10 +107,36 @@ def _device_arena_fraction(context: AdapterContext) -> float:
     return arena_mib / envelope_mib
 
 
+def _generate(engine: Any, turns: list[ConversationTurn], sampling: Any) -> Any:
+    """Replay the whole verified prefix, newest turn last.
+
+    A model with a chat template is given every turn with its own role; an
+    instruct model handed an unframed transcript may end its turn without
+    answering. A model without one receives the turns flattened in order.
+    """
+    if getattr(engine.get_tokenizer(), "chat_template", None):
+        messages = [{"role": turn.role, "content": turn.text} for turn in turns]
+        return engine.chat(messages, sampling)
+    flattened = "\n".join(f"{turn.role}: {turn.text}" for turn in turns)
+    return engine.generate([flattened], sampling)
+
+
+def _require_model_weights(weights_dir: Path) -> None:
+    """Name the missing checkpoint; the engine core reports only that it failed."""
+    patterns = ("*.safetensors", "*.bin", "*.pt")
+    if not any(any(weights_dir.glob(pattern)) for pattern in patterns):
+        raise FileNotFoundError(
+            f"no model weights (model.safetensors, *.bin or *.pt) in {weights_dir}"
+        )
+
+
 def transform(context: AdapterContext) -> TextResult:
     # Phase 4 Sprint 4.7: real vLLM generation over a prebuilt host wheel.
     # vLLM is lazy-imported (it is CUDA-Linux-centric and absent on other
     # hosts) so the quality gate stays machine-independent.
+    import torch
+
+    require_torch_backend(torch, context)
     try:
         from vllm import LLM, SamplingParams
     except ImportError as exc:
@@ -115,6 +145,7 @@ def transform(context: AdapterContext) -> TextResult:
             "prebuilt host wheel for the vLLM engine (CUDA Linux)."
         ) from exc
     weights_dir = get_model_path(context.model_id)
+    _require_model_weights(weights_dir)
     # enforce_eager skips vLLM's torch.compile / CUDA-graph capture path, which
     # JIT-compiles kernels through torch inductor + triton and therefore needs a
     # host C compiler at runtime. The framework-free engine image ships no
@@ -129,6 +160,9 @@ def transform(context: AdapterContext) -> TextResult:
         "enforce_eager": True,
         "max_model_len": context.context_length,
         "disable_log_stats": False,
+        # Every row runs in half precision; a checkpoint's own bfloat16 default
+        # carries too few mantissa bits to agree with the CPU reference.
+        "dtype": "half",
         # Size the arena from the admitted device quantity after reserving room
         # for allocations outside it, over the observed device envelope.
         # A larger card now yields a *smaller* fraction for the same model, and
@@ -137,20 +171,19 @@ def transform(context: AdapterContext) -> TextResult:
         "gpu_memory_utilization": _device_arena_fraction(context),
     }
     if context.model_id.endswith("-awq"):
-        llm_options.update({"quantization": "awq", "dtype": "half"})
+        llm_options.update({"quantization": "awq"})
     elif context.model_id.endswith("-gptq"):
-        llm_options.update({"quantization": "gptq", "dtype": "half"})
+        llm_options.update({"quantization": "gptq"})
     engine = None
     try:
         engine = LLM(**llm_options)
-        sampling = SamplingParams(max_tokens=context.generation_bound)
+        # Decoding is greedy, so a replicate of one conversation reproduces its
+        # result and an answer depends only on the verified prefix and weights.
+        sampling = SamplingParams(max_tokens=context.generation_bound, temperature=0.0)
         # Phase 7 Sprint 7.31: the engine is constructed per request, so the
         # verified prefix is replayed in full. A reuse is never claimed for a
         # backend whose state does not outlive the process that built it.
-        replayed = "\n".join(
-            f"{turn.role}: {turn.text}" for turn in context.prompt_turns()
-        )
-        outputs = engine.generate([replayed], sampling)
+        outputs = _generate(engine, context.prompt_turns(), sampling)
         prompt_tokens = outputs[0].prompt_token_ids
         if prompt_tokens is None:
             raise RuntimeError("vLLM omitted the engine's prompt token count")

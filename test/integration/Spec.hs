@@ -25,7 +25,7 @@ import Data.IORef (IORef, modifyIORef', newIORef, readIORef, writeIORef)
 import Data.List (dropWhileEnd, find, findIndex, intercalate, isInfixOf, isPrefixOf, isSuffixOf, nub, partition, sort, sortOn, tails)
 import Data.List.NonEmpty qualified as NonEmpty
 import Data.Map.Strict qualified as Map
-import Data.Maybe (catMaybes, isJust, isNothing, listToMaybe, mapMaybe)
+import Data.Maybe (catMaybes, fromMaybe, isJust, isNothing, listToMaybe, mapMaybe)
 import Data.Set qualified as Set
 import Data.Text qualified as Text
 import Data.Text.Encoding qualified as TextEncoding
@@ -187,19 +187,35 @@ runIntegrationSuite report = do
     calibrationRecord <- newIORef []
     budgetEntries <- newIORef []
     catalogEntries <- newIORef []
-    exerciseRuntimeMode paths runtimeMode calibrationRecord budgetEntries recordBudget (\row -> modifyIORef' catalogEntries (row :)) $ \entries -> do
+    releaseRows <- newIORef []
+    releaseControls <- newIORef []
+    let recorders =
+          ReleaseRecorders
+            { recordReleaseRow = \row -> modifyIORef' releaseRows (row :),
+              recordReleaseControl = \control -> modifyIORef' releaseControls (control :)
+            }
+    exerciseRuntimeMode paths runtimeMode calibrationRecord budgetEntries recordBudget (\row -> modifyIORef' catalogEntries (row :)) recorders $ \entries -> do
       observedRows <- readIORef catalogEntries
       let observedIds = Set.fromList (map Validation.catalogMatrixRow observedRows)
           missingRows = filter ((`Set.notMember` observedIds) . Validation.catalogMatrixRow) (Validation.catalogRowsForLane Validation.IntegrationCatalog runtimeMode)
           rowReport = Validation.CatalogReport runtimeMode (Validation.catalogFixtureVersion Validation.IntegrationCatalog) (observedRows <> missingRows)
+      releaseReport <- (Validation.ReleaseReport runtimeMode . reverse <$> readIORef releaseRows) <*> (reverse <$> readIORef releaseControls)
       case report of
         Just destination -> do
+          Aeson.encodeFile (takeDirectory destination </> "release-report.json") releaseReport
           Aeson.encodeFile (takeDirectory destination </> "catalog-rows.json") rowReport
           Aeson.encodeFile destination entries
         Nothing -> do
           assert (all ((== ExecutedPass) . executionOutcome) entries) "one or more integration groups failed"
           either fail pure (Validation.validateCatalogEvidence "standalone" runtimeMode Validation.IntegrationCatalog (Validation.CatalogEvidence "standalone" Validation.IntegrationCatalog rowReport))
       putStrLn "integration group execution complete"
+
+-- | Where the suite records the release candidate's device bindings and the
+-- controls that were rejected for their intended reason.
+data ReleaseRecorders = ReleaseRecorders
+  { recordReleaseRow :: Validation.ReleaseRow -> IO (),
+    recordReleaseControl :: Validation.ReleaseControl -> IO ()
+  }
 
 -- The integration image already contains the exact CLI modules under test.
 -- A fixed self-exec marker re-enters that CLI without starting a nested Cabal
@@ -215,8 +231,8 @@ withClusterLifecycle runtimeMode action =
   )
     `finallyPreservingPrimary` harnessClusterDown runtimeMode
 
-exerciseRuntimeMode :: Paths -> RuntimeMode -> IORef [(Text.Text, Validation.EngineCalibration)] -> IORef [Deadline.LaneBudgetEntry] -> (Deadline.LaneBudgetReport -> IO ()) -> (Validation.CatalogRow -> IO ()) -> ([CheckExecution] -> IO ()) -> IO ()
-exerciseRuntimeMode paths runtimeMode calibrationRecord budgetEntries recordBudget recordRow recordGroups =
+exerciseRuntimeMode :: Paths -> RuntimeMode -> IORef [(Text.Text, Validation.EngineCalibration)] -> IORef [Deadline.LaneBudgetEntry] -> (Deadline.LaneBudgetReport -> IO ()) -> (Validation.CatalogRow -> IO ()) -> ReleaseRecorders -> ([CheckExecution] -> IO ()) -> IO ()
+exerciseRuntimeMode paths runtimeMode calibrationRecord budgetEntries recordBudget recordRow recorders recordGroups =
   groupsRun
     `finallyPreservingPrimary` (readIORef budgetEntries >>= recordBudget . Deadline.laneBudgetReport runtimeMode)
   where
@@ -234,7 +250,8 @@ exerciseRuntimeMode paths runtimeMode calibrationRecord budgetEntries recordBudg
               (IntegrationWeb, [IntegrationDemoFixture], web),
               (IntegrationConversation, [IntegrationEngineCalibration], conversation),
               (IntegrationConfiguration, [IntegrationDemoFixture], configuration),
-              (IntegrationAccess, [IntegrationDemoFixture], access)
+              (IntegrationAccess, [IntegrationDemoFixture], access),
+              (IntegrationConformance, [IntegrationDemoFixture], conformance)
             ]
       entries <- runIntegrationGroups (map measured groups) (measuredGroup budgetEntries "teardown" validateTeardown)
       recordGroups entries
@@ -310,7 +327,7 @@ exerciseRuntimeMode paths runtimeMode calibrationRecord budgetEntries recordBudg
       when (requiresHostServiceHarness paths runtimeMode) $ do
         state <- currentState
         compiledPlan <- planFor state
-        assertRoutedMpsLoss paths state compiledPlan
+        assertRoutedMpsLoss paths state compiledPlan >>= recordReleaseControl recorders
 
     runtime = do
       outcomes <- mapM tryExecution [baselineRuntime, mutationRuntime]
@@ -322,7 +339,20 @@ exerciseRuntimeMode paths runtimeMode calibrationRecord budgetEntries recordBudg
       when (requiresHostServiceHarness paths runtimeMode) $ do
         state <- currentState
         compiledPlan <- planFor state
-        assertRoutedCatalogSubstitutions paths state compiledPlan
+        assertRoutedCatalogSubstitutions paths state runtimeMode compiledPlan establishedCatalogMutations (recordReleaseControl recorders)
+
+    -- The Apple lane proves the established substitutions and its MPS loss in
+    -- the groups above. A cluster lane proves every control here, on the
+    -- deployments that served its catalog rows.
+    conformance = do
+      state <- currentState
+      compiledPlan <- planFor state
+      if requiresHostServiceHarness paths runtimeMode
+        then assertRoutedCatalogSubstitutions paths state runtimeMode compiledPlan releaseCatalogMutations (recordReleaseControl recorders)
+        else do
+          assertRoutedCatalogSubstitutions paths state runtimeMode compiledPlan (establishedCatalogMutations <> releaseCatalogMutations) (recordReleaseControl recorders)
+          when (runtimeMode == LinuxGpu) $
+            assertRoutedCudaLoss paths state compiledPlan >>= recordReleaseControl recorders
 
     baselineRuntime = withRuntimeServiceDaemonIfNeeded paths runtimeMode . accountingExecutions $ do
       state <- currentState
@@ -345,7 +375,7 @@ exerciseRuntimeMode paths runtimeMode calibrationRecord budgetEntries recordBudg
       assertHostBatchStatus runtimeMode statusOutput
       verifyArtifactOracleFixtures paths
       reportStep ("per-model inference: " <> mode)
-      validateCatalogModelInferenceForRuntime paths state runtimeMode compiledPlan recordRow
+      validateCatalogModelInferenceForRuntime paths state runtimeMode compiledPlan recordRow (recordReleaseRow recorders)
       reportStep ("cache lifecycle: " <> mode)
       validateEngineCacheLifecycle paths state runtimeMode compiledPlan
       reportStep ("service runtime loop: " <> mode)
@@ -941,8 +971,8 @@ allowedCatalogOutcome identifier outcome =
   outcome == Validation.RowCompleted
     || (identifier `notElem` Validation.catalogMandatoryModelIds && outcome == Validation.RowRefused)
 
-probeCatalogModel :: Paths -> ClusterState -> RuntimeMode -> ExecutionPlan.CompiledRuntimePlan -> String -> IO Validation.CatalogRowStatus
-probeCatalogModel paths state runtimeMode compiledPlan modelIdValue = do
+probeCatalogModel :: Paths -> ClusterState -> RuntimeMode -> ExecutionPlan.CompiledRuntimePlan -> String -> (Validation.ReleaseRow -> IO ()) -> IO Validation.CatalogRowStatus
+probeCatalogModel paths state runtimeMode compiledPlan modelIdValue recordDevice = do
   model <- maybe (fail ("catalog model missing: " <> modelIdValue)) pure (findModel runtimeMode identifier)
   case catalogCasesForFamily (resultFamilyForDescriptor model) of
     first NonEmpty.:| remaining -> do
@@ -959,6 +989,7 @@ probeCatalogModel paths state runtimeMode compiledPlan modelIdValue = do
               mapM_ (mapM_ (assertDistinctCatalogArtifacts identifier firstEvidence)) completedGroups
               verifyCatalogSemantics paths state compiledPlan model firstEvidence
               mapM_ (verifyTrials model) completedGroups
+              observeReleaseRow paths state model (catalogEvidenceRequest firstEvidence) >>= recordDevice
               pure Validation.RowCompleted
   where
     identifier = Text.pack modelIdValue
@@ -1234,6 +1265,34 @@ observeEngineExecution paths state model request =
             && workerPid /= daemonPid
         )
 
+-- | Join the engine's placement record with the watchdog's external sample of
+-- the same worker process group.
+observeReleaseRow :: Paths -> ClusterState -> ModelDescriptor -> Text.Text -> IO Validation.ReleaseRow
+observeReleaseRow paths state model request = do
+  placement <- observeEngineExecution paths state model request >>= maybe (fail "a completed row has no placement record") pure
+  logLines <- Text.lines <$> readEngineLogText paths state (runtimeMode model)
+  let decodeRecord prefix line =
+        Text.stripPrefix prefix line
+          >>= either (const Nothing) Just . Aeson.eitherDecodeStrict' . TextEncoding.encodeUtf8
+      parsePlacement = Aeson.withObject "placement" $ \fields -> do
+        adapter <- fields .: "adapter"
+        backend <- fields .: "backend"
+        weights <- fields .: "weightsSha256"
+        workerPid <- fields .: "workerPid"
+        pure (Validation.ReleaseRow (modelId model) request adapter backend weights workerPid Nothing)
+  row <- maybe (fail ("unreadable placement record: " <> show placement)) pure (AesonTypes.parseMaybe parsePlacement placement)
+  let samples =
+        [ observed
+        | value <- mapMaybe (decodeRecord "engineDevicePeak: ") logLines,
+          Just (pid, observed) <-
+            [ AesonTypes.parseMaybe
+                (Aeson.withObject "device peak" $ \fields -> (,) <$> fields .: "workerPid" <*> fields .: "observedDeviceMib")
+                value
+            ],
+          pid == Validation.releaseWorkerPid row
+        ]
+  pure row {Validation.releaseObservedDeviceMib = if null samples then Nothing else Just (maximum samples)}
+
 -- | The engine's own log: the host daemon's log file on the Apple lane, the
 -- engine pods' logs on the cluster lanes.
 readEngineLogText :: Paths -> ClusterState -> RuntimeMode -> IO Text.Text
@@ -1366,7 +1425,7 @@ calibrateIntegrationEngines paths state runtimeMode compiledPlan daemonPid =
               executeWithAttempts (attempts - 1) model prompt
         _ -> fail ("calibration did not receive real output for " <> Text.unpack model <> ": " <> show result)
 
-assertRoutedMpsLoss :: Paths -> ClusterState -> ExecutionPlan.CompiledRuntimePlan -> IO ()
+assertRoutedMpsLoss :: Paths -> ClusterState -> ExecutionPlan.CompiledRuntimePlan -> IO Validation.ReleaseControl
 assertRoutedMpsLoss paths state compiledPlan = withMpsLossProject paths $ \root -> do
   binary <- getExecutablePath
   let logPath = buildRoot paths </> "integration-mps-loss.log"
@@ -1392,6 +1451,14 @@ assertRoutedMpsLoss paths state compiledPlan = withMpsLossProject paths $ \root 
     descriptor <- maybe (fail "the native Metal control is absent from the catalog") pure (findModel AppleSilicon "llm-tinyllama-gguf")
     assertWorkerPlacement paths state readFixtureLog descriptor (Just daemonPid) (requestId unaffected)
     reportStep ("isolated MPS loss: refused " <> Text.unpack (requestId rejected) <> ", unaffected Metal request " <> Text.unpack (requestId unaffected))
+    pure
+      ( Validation.ReleaseControl
+          "accelerator-loss"
+          "the MPS framework's device availability"
+          "a routed placement refusal"
+          (fromMaybe Text.empty (inlineOutput (payload rejected)))
+          (requestId unaffected)
+      )
   where
     requestResult model = do
       request <-
@@ -1420,6 +1487,15 @@ data CatalogMutation
   | EchoPrompt
   | SubstituteArtifact
   | MisassociateArtifact
+  | UnrelatedText
+  | DuplicateStems
+  | WrongDevice
+
+establishedCatalogMutations :: [CatalogMutation]
+establishedCatalogMutations = [SuppressInvocation, WithholdWeights, MaskFailure, EchoPrompt, SubstituteArtifact, MisassociateArtifact]
+
+releaseCatalogMutations :: [CatalogMutation]
+releaseCatalogMutations = [UnrelatedText, DuplicateStems, WrongDevice]
 
 catalogMutationId :: CatalogMutation -> Text.Text
 catalogMutationId mutation =
@@ -1430,16 +1506,40 @@ catalogMutationId mutation =
     EchoPrompt -> "prompt-echo"
     SubstituteArtifact -> "constant-artifact"
     MisassociateArtifact -> "wrong-association"
+    UnrelatedText -> "unrelated-text"
+    DuplicateStems -> "duplicate-stems"
+    WrongDevice -> "wrong-device"
+
+catalogMutationBoundary :: CatalogMutation -> Text.Text
+catalogMutationBoundary mutation =
+  case mutation of
+    SuppressInvocation -> "the adapter's model invocation"
+    WithholdWeights -> "the staged checkpoint read by the adapter"
+    MaskFailure -> "the adapter's engine failure path"
+    EchoPrompt -> "the adapter's returned text"
+    SubstituteArtifact -> "the adapter's artifact upload"
+    MisassociateArtifact -> "the adapter's returned object reference"
+    UnrelatedText -> "the adapter's returned text"
+    DuplicateStems -> "the adapter's separated stems"
+    WrongDevice -> "the adapter's placement observation"
 
 catalogMutationProject :: CatalogMutation -> FilePath
 catalogMutationProject mutation =
   case mutation of
     SubstituteArtifact -> "pytorch"
     MisassociateArtifact -> "pytorch"
+    DuplicateStems -> "pytorch"
     _ -> "transformers"
 
-assertRoutedCatalogSubstitutions :: Paths -> ClusterState -> ExecutionPlan.CompiledRuntimePlan -> IO ()
-assertRoutedCatalogSubstitutions paths state compiledPlan = do
+assertRoutedCatalogSubstitutions ::
+  Paths ->
+  ClusterState ->
+  RuntimeMode ->
+  ExecutionPlan.CompiledRuntimePlan ->
+  [CatalogMutation] ->
+  (Validation.ReleaseControl -> IO ()) ->
+  IO ()
+assertRoutedCatalogSubstitutions paths state mode compiledPlan mutations recordControl = do
   textModel <- requireModel "llm-smollm2-safetensors"
   artifactModel <- requireModel "audio-demucs-htdemucs"
   unaffectedModel <- requireModel "llm-tinyllama-gguf"
@@ -1449,47 +1549,77 @@ assertRoutedCatalogSubstitutions paths state compiledPlan = do
       _ -> fail "the artifact substitution requires two independent realness fixtures"
   let textFirst = NonEmpty.head (catalogCasesForFamily LlmText)
       prefix label fixture = fixture {catalogCaseId = label <> "-" <> catalogCaseId fixture}
-  artifactBaseline <- withRuntimeServiceDaemonIfNeeded paths AppleSilicon $ do
+      onDeployment model = ensureLinuxGpuRepresentativeEngineDeployment mode activeModels (Text.unpack (modelId model))
+  artifactBaseline <- withRuntimeServiceDaemonIfNeeded paths mode $ do
+    onDeployment textModel
     _ <- acceptCase textModel (prefix "baseline" textFirst)
+    onDeployment artifactModel
     baseline <- acceptCase artifactModel (prefix "baseline" artifactFirst)
     maybe (fail "the genuine separation result did not produce an artifact") pure (catalogEvidenceArtifact baseline)
-  let runMutation mutation =
-        withCatalogMutationProject paths mutation artifactBaseline $ \root -> do
-          let label = catalogMutationId mutation
-              tracePath = root </> "mutation.trace"
-              textCase = prefix label textFirst
-              artifactCase = prefix label artifactFirst
-          withCatalogMutationDaemon paths root $ do
-            case mutation of
-              SuppressInvocation -> do
-                requireRoutedFailure textModel textCase ["worker omitted its placement observation"]
-                requireWitness tracePath [("invocation-suppressed", [])]
-              WithholdWeights -> do
-                requireRoutedFailure textModel textCase ["weights-withheld", "model.safetensors"]
-                requireWitness tracePath [("checkpoint-withheld", [])]
-              MaskFailure -> do
-                requireRoutedFailure textModel textCase ["worker omitted its placement observation"]
-                requireWitness tracePath [("checkpoint-withheld", []), ("failure-masked:", ["model.safetensors"])]
-              EchoPrompt -> do
-                expectRejection (Realness.RealnessPromptEcho (catalogCaseId textCase)) $
-                  void (acceptCase textModel textCase)
-                requireWitness tracePath [("output-replaced-with-prompt", [])]
-              SubstituteArtifact -> do
-                -- The same valid artifact satisfies the first oracle. Its identical
-                -- bytes must be rejected across different requests before scoring
-                -- the second, where those bytes describe the wrong mixture.
-                first <- acceptCase artifactModel artifactCase
-                second <- collectCase artifactModel (prefix label artifactSecond)
-                expectRejection (Realness.RealnessConstantOutput (modelId artifactModel)) $
-                  assertDistinctCatalogArtifacts (modelId artifactModel) first second
-                requireWitness tracePath [("valid-artifact-substituted", []), ("valid-artifact-substituted", [])]
-              MisassociateArtifact -> do
-                expectRejection (Realness.RealnessArtifactOwnershipMismatch (fst artifactBaseline)) $
-                  void (collectCase artifactModel artifactCase)
-                requireWitness tracePath [("different-context-reference-substituted", [])]
-            unaffected <- acceptCase unaffectedModel (prefix (label <> "-unaffected") textFirst)
-            putStrLn ("realness mutation rejected " <> Text.unpack label <> ", unaffected request " <> Text.unpack (catalogEvidenceRequest unaffected))
-      mutations = [SuppressInvocation, WithholdWeights, MaskFailure, EchoPrompt, SubstituteArtifact, MisassociateArtifact]
+  let runMutation mutation = do
+        let label = catalogMutationId mutation
+            textCase = prefix label textFirst
+            artifactCase = prefix label artifactFirst
+            target = if catalogMutationProject mutation == "pytorch" then artifactModel else textModel
+        verdict <- newIORef Nothing
+        withMutatedEngine paths state mode activeModels target mutation artifactBaseline $ \readWitness -> do
+          let witness = requireWitness readWitness
+              reject expected observed = writeIORef verdict (Just (expected, observed))
+          case mutation of
+            SuppressInvocation -> do
+              requireRoutedFailure textModel textCase ["worker omitted its placement observation"]
+                >>= reject "a routed failure naming the missing placement observation"
+              witness [("invocation-suppressed", [])]
+            WithholdWeights -> do
+              requireRoutedFailure textModel textCase ["weights-withheld", "model.safetensors"]
+                >>= reject "a routed failure naming the withheld checkpoint"
+              witness [("checkpoint-withheld", [])]
+            MaskFailure -> do
+              requireRoutedFailure textModel textCase ["worker omitted its placement observation"]
+                >>= reject "a routed failure naming the missing placement observation"
+              witness [("checkpoint-withheld", []), ("failure-masked:", ["model.safetensors"])]
+            EchoPrompt -> do
+              expectRejection (Realness.RealnessPromptEcho (catalogCaseId textCase)) $
+                void (acceptCase textModel textCase)
+              reject "a prompt-echo rejection" (Realness.realnessRefusalText (Realness.RealnessPromptEcho (catalogCaseId textCase)))
+              witness [("output-replaced-with-prompt", [])]
+            SubstituteArtifact -> do
+              -- The same valid artifact satisfies the first oracle. Its identical
+              -- bytes must be rejected across different requests before scoring
+              -- the second, where those bytes describe the wrong mixture.
+              first <- acceptCase artifactModel artifactCase
+              second <- collectCase artifactModel (prefix label artifactSecond)
+              expectRejection (Realness.RealnessConstantOutput (modelId artifactModel)) $
+                assertDistinctCatalogArtifacts (modelId artifactModel) first second
+              reject "a constant-artifact rejection" (Realness.realnessRefusalText (Realness.RealnessConstantOutput (modelId artifactModel)))
+              witness [("valid-artifact-substituted", []), ("valid-artifact-substituted", [])]
+            MisassociateArtifact -> do
+              expectRejection (Realness.RealnessArtifactOwnershipMismatch (fst artifactBaseline)) $
+                void (collectCase artifactModel artifactCase)
+              reject "an artifact-ownership rejection" (Realness.realnessRefusalText (Realness.RealnessArtifactOwnershipMismatch (fst artifactBaseline)))
+              witness [("different-context-reference-substituted", [])]
+            UnrelatedText -> do
+              expectRejection (Realness.RealnessIncorrectAnswer (catalogCaseId textCase)) $
+                void (acceptCase textModel textCase)
+              reject "an incorrect-answer rejection" (Realness.realnessRefusalText (Realness.RealnessIncorrectAnswer (catalogCaseId textCase)))
+              witness [("output-replaced-with-unrelated-text", [])]
+            DuplicateStems -> do
+              observed <- tryExecution (void (acceptCase artifactModel artifactCase))
+              case observed of
+                Left failure
+                  | "oracle rejected" `isInfixOf` displayException failure ->
+                      reject "a source-separation oracle rejection" (Text.pack (displayException failure))
+                _ -> fail ("duplicate stems must be rejected by the separation oracle: " <> show observed)
+              witness [("stems-duplicated", [])]
+            WrongDevice -> do
+              requireRoutedFailure textModel textCase ["backend produced"]
+                >>= reject "a routed placement refusal naming the other device"
+              witness [("placement-relabelled", [])]
+        onDeployment unaffectedModel
+        unaffected <- acceptCase unaffectedModel (prefix (label <> "-unaffected") textFirst)
+        (expected, observed) <- readIORef verdict >>= maybe (fail "the substitution recorded no verdict") pure
+        recordControl (Validation.ReleaseControl label (catalogMutationBoundary mutation) expected observed (catalogEvidenceRequest unaffected))
+        putStrLn ("realness mutation rejected " <> Text.unpack label <> ", unaffected request " <> Text.unpack (catalogEvidenceRequest unaffected))
   failed <- fmap catMaybes $ forM mutations $ \mutation -> do
     outcome <- tryExecution (runMutation mutation)
     case outcome of
@@ -1498,14 +1628,18 @@ assertRoutedCatalogSubstitutions paths state compiledPlan = do
         putStrLn ("realness mutation check failed " <> label <> ": " <> displayException failure)
         pure (Just label)
       Right () -> pure Nothing
-  withRuntimeServiceDaemonIfNeeded paths AppleSilicon $ do
+  withRuntimeServiceDaemonIfNeeded paths mode $ do
+    onDeployment textModel
     restoredText <- acceptCase textModel (prefix "restored" textFirst)
+    onDeployment artifactModel
     restoredArtifact <- acceptCase artifactModel (prefix "restored" artifactFirst)
     putStrLn ("realness baseline restored " <> show (map catalogEvidenceRequest [restoredText, restoredArtifact]))
+  when (mode == LinuxGpu) (prepareLinuxGpuEngineDeployment Nothing)
   assert (null failed) ("unverified routed substitutions: " <> intercalate ", " failed)
   where
+    activeModels = ExecutionPlan.compiledPlanConfiguredModels compiledPlan
     requireModel identifier =
-      maybe (fail ("missing routed realness model: " <> Text.unpack identifier)) pure (findModel AppleSilicon identifier)
+      maybe (fail ("missing routed realness model: " <> Text.unpack identifier)) pure (findModel mode identifier)
     collectCase model fixture =
       submitCatalogCase paths state compiledPlan model fixture >>= collectCatalogEvidence paths state model
     acceptCase model fixture = do
@@ -1519,13 +1653,14 @@ assertRoutedCatalogSubstitutions paths state compiledPlan = do
           expected = maybe False (\diagnostic -> all (`Text.isInfixOf` diagnostic) symptoms) (inlineOutput contents)
       assert (status result == "failed" && isNothing (objectRef contents) && expected) $
         "the mutant must publish the intended routed failure: " <> show result
+      pure (fromMaybe Text.empty (inlineOutput contents))
     expectRejection expected action = do
       observed <- try @CatalogRejection action
       case observed of
         Left (CatalogRejection reason) | reason == expected -> pure ()
         _ -> fail ("expected semantic rejection " <> show expected <> ", observed " <> show observed)
-    requireWitness tracePath expectedRecords = do
-      witness <- TextEncoding.decodeUtf8 <$> ByteString.readFile tracePath
+    requireWitness readWitness expectedRecords = do
+      witness <- readWitness
       let records = Text.lines witness
           matches (marker, []) record = marker == record
           matches (marker, details) record =
@@ -1534,6 +1669,210 @@ assertRoutedCatalogSubstitutions paths state compiledPlan = do
         (length records == length expectedRecords && and (zipWith matches expectedRecords records))
         $ "isolated worker did not reach the intended substitution: " <> Text.unpack witness
       putStrLn ("realness mutation witness: " <> Text.unpack witness)
+
+-- | Run one assertion against an engine carrying exactly one substitution. The
+-- Apple lane runs an isolated host daemon over a cloned framework project. A
+-- cluster lane mounts the changed adapter files over the image's copies in the
+-- deployment that serves the target model, then restores that deployment.
+withMutatedEngine ::
+  Paths ->
+  ClusterState ->
+  RuntimeMode ->
+  [ModelDescriptor] ->
+  ModelDescriptor ->
+  CatalogMutation ->
+  (Text.Text, ByteString.ByteString) ->
+  (IO Text.Text -> IO a) ->
+  IO a
+withMutatedEngine paths state mode activeModels target mutation baseline action
+  | requiresHostServiceHarness paths mode =
+      withCatalogMutationProject paths mutation baseline $ \root ->
+        withCatalogMutationDaemon paths root $
+          action (TextEncoding.decodeUtf8 <$> ByteString.readFile (root </> "mutation.trace"))
+  | otherwise = do
+      nonce <- getMonotonicTimeNSec
+      let root = runtimeRoot paths </> "release-mutation-" <> show nonce
+      -- The Linux GPU lane serves a transformers-family text model with vLLM.
+      overlayProject <-
+        if mode == LinuxGpu && catalogMutationProject mutation == "transformers"
+          then Text.unpack <$> requireLinuxGpuPerEngineDeploymentName target
+          else pure (catalogMutationProject mutation)
+      bracketPreservingPrimary (createDirectory root) (const (removePathForcibly root)) $ \() -> do
+        let report = root </> "builder.log"
+            tool =
+              hostToolProcessForPaths
+                paths
+                HostTools.HostPython3
+                [ "-B",
+                  repoRoot paths </> "test" </> "integration" </> "realness_mutations.py",
+                  repoRoot paths </> "python" </> "adapters",
+                  root </> "mutant",
+                  overlayProject,
+                  Text.unpack (catalogMutationId mutation),
+                  "",
+                  Text.unpack (fst baseline),
+                  "--overlay",
+                  engineScratchRoot
+                ]
+        prepared <- withLoggedProcess report tool (timeout 60000000 . waitForProcess)
+        buildLog <- readDaemonLogSnapshot report
+        assert (prepared == Just ExitSuccess) ("isolated adapter build failed: " <> buildLog)
+        putStrLn ("realness mutation fixture: " <> buildLog)
+        changed <- requireChangedFiles buildLog
+        deployment <- engineDeploymentFor mode target
+        ensureLinuxGpuRepresentativeEngineDeployment mode activeModels (Text.unpack (modelId target))
+        withEngineFileOverlay
+          state
+          mode
+          deployment
+          [("/workspace/python/adapters/" <> name, root </> "mutant" </> "python" </> "adapters" </> name) | name <- changed]
+          (ensureLinuxGpuRepresentativeEngineDeployment mode activeModels (Text.unpack (modelId target)))
+          (action (Text.pack <$> kubectlOutputForState state ["-n", "platform", "exec", "deployment/" <> deployment, "--", "cat", engineScratchRoot </> "mutation.trace"]))
+  where
+    requireChangedFiles buildLog =
+      maybe (fail ("the adapter build reported no changed files: " <> buildLog)) pure $ do
+        value <- either (const Nothing) Just (Aeson.eitherDecodeStrict' (TextEncoding.encodeUtf8 (Text.strip (Text.pack buildLog))))
+        AesonTypes.parseMaybe
+          (Aeson.withObject "adapter build" (\fields -> fields .: "packages" >>= \packages -> pure (map AesonKey.toString (AesonKeyMap.keys (packages :: Aeson.Object)))))
+          value
+
+-- | A directory every engine container can write and that a new pod starts empty.
+engineScratchRoot :: FilePath
+engineScratchRoot = "/workspace/.data"
+
+engineDeploymentFor :: RuntimeMode -> ModelDescriptor -> IO String
+engineDeploymentFor mode model
+  | mode == LinuxGpu && linuxGpuModelUsesPythonNativeEngine model =
+      ("infernix-engine-" <>) . Text.unpack <$> requireLinuxGpuPerEngineDeploymentName model
+  | otherwise = pure "infernix-engine"
+
+-- | Mount replacement files into one engine deployment for the duration of an
+-- action. The engine is stopped before its template changes, so a machine never
+-- holds two engines. @restart@ brings the deployment back after each change.
+withEngineFileOverlay :: ClusterState -> RuntimeMode -> String -> [(FilePath, FilePath)] -> IO () -> IO a -> IO a
+withEngineFileOverlay state mode deployment files restart action = do
+  original <-
+    kubectlOutputForState state ["-n", "platform", "get", "deployment", deployment, "-o", "json"]
+  template <-
+    maybe (fail ("the engine deployment has no pod template: " <> deployment)) pure $ do
+      value <- either (const Nothing) Just (Aeson.eitherDecodeStrict' (TextEncoding.encodeUtf8 (Text.pack original)))
+      AesonTypes.parseMaybe (Aeson.withObject "deployment" (\fields -> fields .: "spec" >>= (.: "template"))) (value :: Aeson.Value)
+  let configMap = "infernix-release-overlay" :: String
+      volume = "release-overlay" :: String
+      keyed = zip ["file-" <> show (index :: Int) | index <- [0 ..]] files
+      overlay =
+        Aeson.object
+          [ "spec"
+              .= Aeson.object
+                [ "template"
+                    .= Aeson.object
+                      [ "spec"
+                          .= Aeson.object
+                            [ "volumes" .= [Aeson.object ["name" .= volume, "configMap" .= Aeson.object ["name" .= configMap]]],
+                              "containers"
+                                .= [ Aeson.object
+                                       [ "name" .= ("infernix-engine" :: String),
+                                         "volumeMounts"
+                                           .= [ Aeson.object ["name" .= volume, "mountPath" .= mountPath, "subPath" .= key, "readOnly" .= True]
+                                              | (key, (mountPath, _)) <- keyed
+                                              ]
+                                       ]
+                                   ]
+                            ]
+                      ]
+                ]
+          ]
+      encodeText :: Aeson.Value -> String
+      encodeText = Text.unpack . TextEncoding.decodeUtf8 . LazyByteString.toStrict . Aeson.encode
+      stop = do
+        runKubectl state ["-n", "platform", "scale", "deployment/" <> deployment, "--replicas=0"]
+        runKubectl state ["-n", "platform", "wait", "--for=delete", "pod", "-l", "app.kubernetes.io/name=" <> deployment, "--timeout=300s"]
+      start = do
+        unless (mode == LinuxGpu) $
+          runKubectl state ["-n", "platform", "scale", "deployment/" <> deployment, "--replicas=1"]
+        restart
+        runKubectl state ["-n", "platform", "rollout", "status", "deployment/" <> deployment, "--timeout=900s"]
+      apply = do
+        stop
+        runKubectl state (["-n", "platform", "create", "configmap", configMap] <> ["--from-file=" <> key <> "=" <> source | (key, (_, source)) <- keyed])
+        runKubectl state ["-n", "platform", "patch", "deployment", deployment, "--type=strategic", "-p", encodeText overlay]
+        start
+      restore = do
+        stop
+        runKubectl state ["-n", "platform", "patch", "deployment", deployment, "--type=json", "-p", encodeText (Aeson.toJSON [Aeson.object ["op" .= ("replace" :: String), "path" .= ("/spec/template" :: String), "value" .= (template :: Aeson.Value)]])]
+        runKubectl state ["-n", "platform", "delete", "configmap", configMap, "--ignore-not-found"]
+        start
+  -- A GPU engine is one replica of a rotated set, so the rotation that scaled
+  -- it down is undone before it is rotated back up.
+  when (mode == LinuxGpu) (prepareLinuxGpuEngineDeployment Nothing)
+  (apply >> action) `finallyPreservingPrimary` (when (mode == LinuxGpu) (prepareLinuxGpuEngineDeployment Nothing) >> restore)
+
+-- | Make the prepared CUDA framework report no device inside one engine, and
+-- require the routed request to refuse at placement rather than run elsewhere.
+assertRoutedCudaLoss :: Paths -> ClusterState -> ExecutionPlan.CompiledRuntimePlan -> IO Validation.ReleaseControl
+assertRoutedCudaLoss paths state compiledPlan = do
+  lost <- requireModel "llm-smollm2-safetensors"
+  unaffected <- requireModel "llm-tinyllama-gguf"
+  deployment <- engineDeploymentFor LinuxGpu lost
+  let activeModels = ExecutionPlan.compiledPlanConfiguredModels compiledPlan
+      onDeployment model = ensureLinuxGpuRepresentativeEngineDeployment LinuxGpu activeModels (Text.unpack (modelId model))
+      backend = "/workspace/python/engines/vllm/.venv/lib/python3.12/site-packages/torch/cuda/__init__.py"
+      marker = "infernix-isolated-cuda-loss"
+      declaration = "def is_available() -> bool:\n"
+  onDeployment lost
+  production <- Text.pack <$> kubectlOutputForState state ["-n", "platform", "exec", "deployment/" <> deployment, "--", "cat", backend]
+  assert (Text.count declaration production == 1) "the prepared CUDA build has one availability boundary"
+  let changed =
+        Text.replace
+          declaration
+          (declaration <> "    import sys\n    print('" <> marker <> "', file=sys.stderr)\n    return False\n")
+          production
+  nonce <- getMonotonicTimeNSec
+  let root = runtimeRoot paths </> "integration-cuda-loss-" <> show nonce
+  refusal <- bracketPreservingPrimary (createDirectory root) (const (removePathForcibly root)) $ \() -> do
+    let replacement = root </> "cuda_init.py"
+    ByteString.writeFile replacement (TextEncoding.encodeUtf8 changed)
+    withEngineFileOverlay state LinuxGpu deployment [(backend, replacement)] (onDeployment lost) $ do
+      rejected <- requestResult lost
+      let diagnostic = fromMaybe Text.empty (inlineOutput (payload rejected))
+      assert
+        ( status rejected == "failed"
+            && resultModelId rejected == modelId lost
+            && "the admitted cuda backend is unavailable" `Text.isInfixOf` diagnostic
+            && marker `Text.isInfixOf` diagnostic
+        )
+        ("the isolated device loss must refuse at CUDA placement: " <> show rejected)
+      pure diagnostic
+  onDeployment unaffected
+  completed <- requestResult unaffected
+  assert
+    ( status completed == "completed"
+        && resultModelId completed == modelId unaffected
+        && maybe False (not . Text.null . Text.strip) (inlineOutput (payload completed))
+    )
+    ("the isolated PyTorch fault must leave native inference available: " <> show completed)
+  placed <- observeReleaseRow paths state unaffected (requestId completed)
+  assert
+    (Validation.releaseBackend placed == Validation.releaseDeviceBackend unaffected)
+    ("the unaffected native request ran on its lane backend: " <> show (Validation.releaseBackend placed))
+  prepareLinuxGpuEngineDeployment Nothing
+  pure (Validation.ReleaseControl "accelerator-loss" "the CUDA framework's device availability" "a routed placement refusal" refusal (requestId completed))
+  where
+    requireModel identifier =
+      maybe (fail ("missing routed realness model: " <> Text.unpack identifier)) pure (findModel LinuxGpu identifier)
+    requestResult model = do
+      request <-
+        publishInferenceRequest
+          paths
+          compiledPlan
+          InferenceRequest
+            { requestModelId = modelId model,
+              inputText = "What is a common color of a ripe lemon? Answer with one word.",
+              inputObjectRef = Nothing,
+              requestUserId = Just "integration-conformance",
+              requestContextId = Just ("isolated-cuda-loss-" <> modelId model)
+            }
+      waitForPublishedResult paths compiledPlan request >>= maybe (fail "the isolated CUDA loss request did not settle") pure
 
 withCatalogMutationDaemon :: Paths -> FilePath -> IO a -> IO a
 withCatalogMutationDaemon paths root action = do
@@ -2445,8 +2784,9 @@ validateCatalogModelInferenceForRuntime ::
   RuntimeMode ->
   ExecutionPlan.CompiledRuntimePlan ->
   (Validation.CatalogRow -> IO ()) ->
+  (Validation.ReleaseRow -> IO ()) ->
   IO ()
-validateCatalogModelInferenceForRuntime paths state runtimeMode compiledPlan recordRow = do
+validateCatalogModelInferenceForRuntime paths state runtimeMode compiledPlan recordRow recordDevice = do
   let configuredFamilies = Set.fromList (map resultFamilyForDescriptor activeModels)
   forM_ [minBound .. maxBound] $ \family ->
     unless (Set.member family configuredFamilies) $
@@ -2461,7 +2801,7 @@ validateCatalogModelInferenceForRuntime paths state runtimeMode compiledPlan rec
       _ -> mapM runRow activeModels
     runRow model = do
       let identifier = Text.unpack (modelId model)
-      observed <- tryExecution (probeCatalogModel paths state runtimeMode compiledPlan identifier)
+      observed <- tryExecution (probeCatalogModel paths state runtimeMode compiledPlan identifier recordDevice)
       let outcome = fromRight Validation.RowFailed observed
       recordRow (Validation.catalogRowForModel Validation.IntegrationCatalog outcome model)
       if allowedCatalogOutcome (modelId model) outcome

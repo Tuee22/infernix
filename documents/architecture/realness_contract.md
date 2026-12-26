@@ -157,6 +157,8 @@ Version fixtures, oracle configuration, thresholds and accepted variance indepen
 
 ### Routed catalog fixtures
 
+Text engines decode greedily, so an identical verified prefix on the same weights reproduces its result. A model with a chat template receives each turn with its role. The vLLM adapter runs in half precision.
+
 The catalog harness publishes the two controlled inputs and a held-out variant through the ordinary inference topics. A successful case records the request, model, worker placement trace, and measured output properties. For artifacts it verifies the generated object’s user and context, fetches the bytes from MinIO, and records the object reference and SHA-256. The decoder reads those bytes independently of the producing adapter. Typed admission refusals use their own result assertion and report.
 
 - The `realness-v5` LLM cases ask about the French capital and the held-out color of grass. The second case is an ice-temperature completion, except for native TinyLlama. Its fixture submits a complete chat turn asking for Germany's capital. The harness sends seven independent requests and retains every response. At least four must name Berlin directly or open with an accepted statement of the capital relationship. The oracle rejects a mere mention, conflicting alternatives, and prompt echoes. Each trial requires observed engine invocation and a successful result associated with that exact request.

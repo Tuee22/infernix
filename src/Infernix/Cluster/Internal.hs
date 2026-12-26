@@ -4832,10 +4832,17 @@ dockerImageReusableForHostBuild =
   dockerImageReusableWithSourceFingerprint
 
 dockerImageReusableWithSourceFingerprint :: String -> String -> String -> String -> IO Bool
-dockerImageReusableWithSourceFingerprint imageRef _runtimeModeName targetArchitecture _sourceFingerprint = do
+dockerImageReusableWithSourceFingerprint imageRef runtimeModeName targetArchitecture sourceFingerprint = do
   pushReusable <- dockerImageReusableForRegistryPush imageRef
-  architectureMatches <- dockerImageInspectFieldEquals imageRef Command.ImageArchitecture targetArchitecture
-  pure (pushReusable && architectureMatches)
+  matches <-
+    mapM
+      (uncurry (dockerImageInspectFieldEquals imageRef))
+      [ (Command.ImageArchitecture, targetArchitecture),
+        (Command.ClusterSourceFingerprint, sourceFingerprint),
+        (Command.ClusterFingerprintVersion, clusterImageFingerprintVersion),
+        (Command.ClusterRuntimeMode, runtimeModeName)
+      ]
+  pure (pushReusable && and matches)
 
 -- Docker 29 + BuildKit may leave local repo-owned images as OCI indexes
 -- with provenance attestations. Registry publication is still Docker-push
@@ -4852,7 +4859,16 @@ dockerImageReusableForRegistryPush imageRef = do
         (Command.ImageRef imageRef)
         Command.DescriptorMediaType
   case inspectResult of
-    Left _ -> pure False
+    -- The classic image store has no Descriptor at all, so the field probe
+    -- fails for an image that is present. Ask for a field every store has.
+    Left _ ->
+      isRight
+        <$> tryDiscoveredClusterCommand
+          ( \_ ->
+              Command.dockerInspectImageField
+                (Command.ImageRef imageRef)
+                Command.ImageArchitecture
+          )
     Right descriptor
       | "image.index" `List.isInfixOf` descriptor -> pure False
       | "manifest.list" `List.isInfixOf` descriptor -> pure False

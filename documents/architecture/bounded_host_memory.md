@@ -94,10 +94,11 @@ descendant is foreign. Either observation failing is a refusal naming
 what it found. This clause exists because arithmetic over installed capacity cannot see a claimant
 it never started, and an unseen claimant is exactly what exhausts a host.
 
-Inside a finite cgroup, available memory additionally requires a successful observation of both
-`memory.max` and `memory.current` for the applicable hierarchy. Compute nonnegative remaining
-bytes before conservatively converting to MiB and intersect that headroom with host availability.
-Missing, unreadable, malformed, overflowing, or contradictory usage is a typed refusal before
+Inside a finite cgroup, available memory additionally requires a successful observation of
+`memory.max`, `memory.current`, and the `inactive_file` counter of `memory.stat` for the applicable
+hierarchy. Occupied memory is the working set, usage less inactive file cache. Compute nonnegative
+remaining bytes before conservatively converting to MiB and intersect that headroom with host
+availability. Missing, unreadable, malformed, overflowing, or contradictory usage is a typed refusal before
 claimant admission; the maximum is capacity, never a fallback measurement of free memory. A
 positively observed unlimited envelope is distinct from an unobservable envelope. These
 observations remain snapshots and do not reserve memory against unrelated processes.
@@ -423,8 +424,9 @@ toolchain — not otherwise.
   a named claimant while leaving it running, and admits an exactly funded account with an empty
   census.
 - cgroup observation controls independently remove, deny, corrupt, and overflow `memory.current`
-  while retaining a readable finite maximum. Each refuses before any protected spawn. A valid
-  occupied cgroup proves subtraction and conservative rounding; a valid unlimited observation is
+  and the `memory.stat` reclaimable counter while retaining a readable finite maximum. Each refuses
+  before any protected spawn. A valid occupied cgroup proves subtraction, reclaimable-cache credit
+  and conservative rounding; a valid unlimited observation is
   a separate positive case. A missing probe result cannot count as successful admission.
 - the Darwin unit adversary observes an active 64 MiB RTS heap cap, requests approximately twice that
   amount on the GHC heap, and requires an ordinary positive nonzero exit without multi-GiB host

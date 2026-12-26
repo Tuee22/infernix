@@ -30,6 +30,13 @@ module Infernix.Validation
     browserCatalogReportPath,
     browserConversationReportPath,
     validateCatalogEvidence,
+    ReleaseRow (..),
+    ReleaseControl (..),
+    ReleaseReport (..),
+    ReleaseEvidence (..),
+    releaseControlIds,
+    releaseDeviceBackend,
+    validateReleaseEvidence,
     EngineCostSample (..),
     EngineCalibration (..),
     deriveEngineCalibration,
@@ -50,6 +57,7 @@ module Infernix.Validation
     requiredChecks,
     validateCheckOutcomes,
     sourceInventoryDigest,
+    sourceSnapshot,
     verifyValidationReceipt,
     verifyStoredReceipt,
     parseValidationScope,
@@ -73,7 +81,7 @@ import Data.Char (isHexDigit)
 import Data.Either (fromRight)
 import Data.Foldable (traverse_)
 import Data.IORef (modifyIORef', newIORef, readIORef, writeIORef)
-import Data.List (isInfixOf, isPrefixOf, partition, sort, sortOn)
+import Data.List (find, isInfixOf, isPrefixOf, partition, sort, sortOn)
 import Data.Map.Strict qualified as Map
 import Data.Maybe (isJust)
 import Data.Ratio ((%))
@@ -88,8 +96,8 @@ import Infernix.Cluster.Invoke qualified as Invoke
 import Infernix.Config (ControlPlaneContext (..), Paths (..), controlPlaneContext, discoverPaths, runtimeConfigPath, targetRuntimeModeForExecutionContext, testConfigPath)
 import Infernix.DemoConfig.Internal (decodeDemoConfigFile)
 import Infernix.Error (finallyPreservingPrimary, onExceptionPreservingPrimary)
-import Infernix.Models (allMatrixRowIds, catalogForMode, resultFamilyForDescriptor)
-import Infernix.Types (DemoConfig (configRuntimeMode), ModelDescriptor (matrixRowId, modelId), RuntimeMode (..), parseRuntimeMode, resultFamilyId, runtimeModeId)
+import Infernix.Models (allMatrixRowIds, catalogForMode, resultFamilyForDescriptor, usesCpuWorkerExecution)
+import Infernix.Types (DemoConfig (configRuntimeMode), ModelDescriptor (matrixRowId, modelId, runtimeLane), RuntimeLane (..), RuntimeMode (..), parseRuntimeMode, resultFamilyId, runtimeModeId)
 import Infernix.Validation.Schedule (CheckOutcome (..), measureCheck, prerequisiteRefusal, runScheduledChecks, tryExecution)
 import System.Directory (copyFile, createDirectoryIfMissing, doesDirectoryExist, doesFileExist, doesPathExist, removeFile)
 import System.Environment (getExecutablePath)
@@ -158,6 +166,7 @@ data RequiredCheck
   | Integration
   | IntegrationCheck IntegrationGroup
   | IntegrationCatalogRows
+  | IntegrationReleaseEvidence
   | Browser
   | BrowserCluster
   | BrowserFixture
@@ -177,7 +186,7 @@ instance ToJSON RequiredCheck
 
 instance FromJSON RequiredCheck
 
-data OwnerPhase = Phase0 | Phase1 | Phase2 | Phase3 | Phase4 | Phase5 | Phase6 | Phase7 | Phase8 | Phase9
+data OwnerPhase = Phase0 | Phase1 | Phase2 | Phase3 | Phase4 | Phase5 | Phase6 | Phase7 | Phase8 | Phase9 | Phase10 | Phase11
   deriving (Bounded, Enum, Eq, Ord, Show, Generic)
 
 instance ToJSON OwnerPhase
@@ -202,6 +211,7 @@ data IntegrationGroup
   | IntegrationConversation
   | IntegrationConfiguration
   | IntegrationAccess
+  | IntegrationConformance
   | IntegrationTeardown
   deriving (Bounded, Enum, Eq, Ord, Show, Generic)
 
@@ -316,6 +326,122 @@ validateCatalogEvidence source lane check evidence = do
 
 browserGroups :: [BrowserGroup]
 browserGroups = [minBound .. maxBound]
+
+-- | One completed catalog row's device binding, taken from the engine's own
+-- placement record and the watchdog's external device sample.
+data ReleaseRow = ReleaseRow
+  { releaseModel :: Text.Text,
+    releaseRequest :: Text.Text,
+    releaseAdapter :: Text.Text,
+    releaseBackend :: Text.Text,
+    releaseWeightsSha256 :: Text.Text,
+    releaseWorkerPid :: Int,
+    releaseObservedDeviceMib :: Maybe Int
+  }
+  deriving (Eq, Show, Generic)
+
+instance ToJSON ReleaseRow
+
+instance FromJSON ReleaseRow
+
+-- | A fault that was injected at a named boundary and rejected for its intended
+-- reason, with the unaffected request that completed beside it.
+data ReleaseControl = ReleaseControl
+  { controlId :: Text.Text,
+    controlBoundary :: Text.Text,
+    controlExpected :: Text.Text,
+    controlObserved :: Text.Text,
+    controlUnaffected :: Text.Text
+  }
+  deriving (Eq, Show, Generic)
+
+instance ToJSON ReleaseControl
+
+instance FromJSON ReleaseControl
+
+data ReleaseReport = ReleaseReport
+  { releaseLane :: RuntimeMode,
+    releaseRows :: [ReleaseRow],
+    releaseControls :: [ReleaseControl]
+  }
+  deriving (Eq, Show, Generic)
+
+instance ToJSON ReleaseReport
+
+instance FromJSON ReleaseReport
+
+data ReleaseEvidence = ReleaseEvidence
+  { releaseEvidenceSource :: String,
+    releaseEvidenceReport :: ReleaseReport
+  }
+  deriving (Eq, Show, Generic)
+
+instance ToJSON ReleaseEvidence
+
+instance FromJSON ReleaseEvidence
+
+-- | The mandatory routed controls of one lane. Only a lane with an accelerator
+-- can lose one.
+releaseControlIds :: RuntimeMode -> [Text.Text]
+releaseControlIds lane =
+  [ "missing-invocation",
+    "withheld-weights",
+    "masked-failure",
+    "prompt-echo",
+    "constant-artifact",
+    "wrong-association",
+    "unrelated-text",
+    "duplicate-stems",
+    "wrong-device"
+  ]
+    <> ["accelerator-loss" | lane /= LinuxCpu]
+
+-- | The backend a model's completion must name on its lane.
+releaseDeviceBackend :: ModelDescriptor -> Text.Text
+releaseDeviceBackend model =
+  case runtimeLane model of
+    AppleSiliconHost
+      | usesCpuWorkerExecution model -> "WORKER_BACKEND_CPU"
+      | otherwise -> "WORKER_BACKEND_MPS"
+    KindLinuxCpu -> "WORKER_BACKEND_CPU"
+    KindLinuxGpuGpu -> "WORKER_BACKEND_CUDA"
+    KindLinuxGpuShared -> "WORKER_BACKEND_CPU"
+
+-- | The expected rows are the catalog rows the same run completed, supplied by
+-- the caller from the independently verified catalog evidence.
+validateReleaseEvidence :: String -> RuntimeMode -> [Text.Text] -> ReleaseEvidence -> Either String ()
+validateReleaseEvidence source lane completed evidence = do
+  let report = releaseEvidenceReport evidence
+      rows = releaseRows report
+      controls = releaseControls report
+  unless (releaseEvidenceSource evidence == source && releaseLane report == lane) $
+    Left "release evidence differs from the required source or lane"
+  unless (not (null completed) && sort (map releaseModel rows) == sort completed) $
+    Left "release evidence does not bind exactly the completed catalog rows"
+  traverse_ requireRow rows
+  unless (sort (map controlId controls) == sort (releaseControlIds lane)) $
+    Left ("release evidence is missing, duplicating or adding a mandatory control: " <> show (map controlId controls))
+  traverse_ requireControl controls
+  where
+    requireRow row = do
+      model <-
+        maybe (Left ("release row names a model outside the lane: " <> Text.unpack (releaseModel row))) Right $
+          find ((== releaseModel row) . modelId) (catalogForMode lane)
+      let expected = releaseDeviceBackend model
+          refuse reason = Left ("release row " <> Text.unpack (releaseModel row) <> " " <> reason)
+      unless (releaseBackend row == expected) $
+        refuse ("completed on " <> Text.unpack (releaseBackend row) <> " instead of " <> Text.unpack expected)
+      unless (not (Text.null (releaseRequest row)) && not (Text.null (releaseAdapter row)) && releaseWorkerPid row > 0) $
+        refuse "has no correlated invocation"
+      unless (Text.length (releaseWeightsSha256 row) == 64 && Text.all isHexDigit (releaseWeightsSha256 row)) $
+        refuse "has no weight identity"
+      case releaseObservedDeviceMib row of
+        Just observed | expected == "WORKER_BACKEND_CUDA" && observed > 0 -> Right ()
+        Nothing | expected /= "WORKER_BACKEND_CUDA" -> Right ()
+        observed -> refuse ("has an impossible device observation: " <> show observed)
+    requireControl control =
+      when (any Text.null [controlBoundary control, controlExpected control, controlObserved control, controlUnaffected control]) $
+        Left ("release control " <> Text.unpack (controlId control) <> " omits its boundary, reason or unaffected request")
 
 -- | These tags are the required-case manifest. Playwright discovery alone
 -- cannot distinguish a complete group from a group with a missing test.
@@ -443,6 +569,8 @@ checkOwner check =
         UnitConversation -> Phase7
         UnitConfiguration -> Phase8
         UnitAccess -> Phase9
+        UnitRelease -> Phase10
+        UnitAttestation -> Phase11
         UnitSubprocess -> Phase1
         UnitSharedAssertions -> Phase1
     PythonUnitSetup -> Phase4
@@ -458,6 +586,7 @@ checkOwner check =
     RoutedHarness -> Phase2
     Integration -> Phase2
     IntegrationCatalogRows -> Phase6
+    IntegrationReleaseEvidence -> Phase10
     IntegrationCheck group ->
       case group of
         IntegrationControlPlane -> Phase1
@@ -474,6 +603,7 @@ checkOwner check =
         IntegrationConversation -> Phase7
         IntegrationConfiguration -> Phase8
         IntegrationAccess -> Phase9
+        IntegrationConformance -> Phase10
         IntegrationTeardown -> Phase2
     Browser -> Phase5
     BrowserCluster -> Phase5
@@ -501,7 +631,7 @@ integrationGroupOrder :: IntegrationGroup -> (OwnerPhase, IntegrationGroup)
 integrationGroupOrder group = (checkOwner (IntegrationCheck group), group)
 
 integrationChecks :: [RequiredCheck]
-integrationChecks = IntegrationCheck IntegrationControlPlane : Integration : map IntegrationCheck integrationGroups <> [IntegrationCatalogRows]
+integrationChecks = IntegrationCheck IntegrationControlPlane : Integration : map IntegrationCheck integrationGroups <> [IntegrationCatalogRows, IntegrationReleaseEvidence]
 
 checkLabel :: RequiredCheck -> String
 checkLabel (IntegrationCheck group) = show group
@@ -906,6 +1036,17 @@ withValidationDestination destination requestedScope action = do
               evidence = CatalogEvidence source check report
           Lazy.putStr (encode evidence)
           either (ioError . userError) pure (validateCatalogEvidence source runtimeMode check evidence)
+      recordReleaseEvidence raw =
+        runStandardCheck IntegrationReleaseEvidence $ do
+          runtimeMode <- maybe (ioError (userError "release validation requires a selected lane")) pure lane
+          present <- doesFileExist raw
+          unless present $ ioError (userError "the integration suite produced no release report")
+          report <- either (ioError . userError) pure . eitherDecode =<< Lazy.readFile raw
+          let source = sourceInventoryDigest expected
+              evidence = ReleaseEvidence source report
+          Lazy.putStr (encode evidence)
+          completed <- completedCatalogModels receiptRoot
+          either (ioError . userError) pure (validateReleaseEvidence source runtimeMode completed evidence)
       runCheck check operation =
         case check of
           BrowserCheck BrowserMatrix -> do
@@ -938,6 +1079,7 @@ withValidationDestination destination requestedScope action = do
           either throwIO pure result
           unless present $ ioError (userError "integration suite did not produce its group report")
         recordCatalogRows IntegrationCatalogRows IntegrationCatalog (takeDirectory report </> "catalog-rows.json")
+        recordReleaseEvidence (takeDirectory report </> "release-report.json")
       finish actionOutcome = do
         executed <- readIORef outcomesRef
         let outcomes =
@@ -1239,6 +1381,11 @@ verifyReceiptCandidate requireFinal bound scope verification expected receiptRoo
       unless (sort (map fst logs) == expectedLogs) $
         ioError (userError "validation check log inventory is incomplete")
       mapM_ (verifyArtifact root) logs
+      when (check == IntegrationReleaseEvidence) $ do
+        lane <- maybe (ioError (userError "release receipt has an invalid lane")) pure (parseRuntimeMode (Text.pack (verificationLane verification)))
+        evidence <- either (ioError . userError) pure . eitherDecode =<< Lazy.readFile (root </> "stdout.log")
+        completed <- completedCatalogModels receiptRoot
+        either (ioError . userError) pure (validateReleaseEvidence (sourceInventoryDigest expected) lane completed evidence)
       forM_ (catalogCheckFor check) $ \catalogCheck -> do
         lane <- maybe (ioError (userError "catalog receipt has an invalid lane")) pure (parseRuntimeMode (Text.pack (verificationLane verification)))
         evidence <- either (ioError . userError) pure . eitherDecode =<< Lazy.readFile (root </> "stdout.log")
@@ -1257,6 +1404,17 @@ verifyReceiptCandidate requireFinal bound scope verification expected receiptRoo
       actual <- fileDigest (root </> name)
       unless (actual == digest) $
         ioError (userError ("validation artifact is missing or altered: " <> name))
+
+completedCatalogModels :: FilePath -> IO [Text.Text]
+completedCatalogModels receiptRoot = do
+  payload <- Lazy.readFile (receiptRoot </> checkLabel IntegrationCatalogRows </> "stdout.log")
+  evidence <- either (ioError . userError) pure (eitherDecode payload)
+  pure
+    [ model
+    | row <- catalogReportRows (catalogEvidenceReport evidence),
+      catalogOutcome row == RowCompleted,
+      Just model <- [catalogModel row]
+    ]
 
 catalogCheckFor :: RequiredCheck -> Maybe CatalogCheck
 catalogCheckFor IntegrationCatalogRows = Just IntegrationCatalog

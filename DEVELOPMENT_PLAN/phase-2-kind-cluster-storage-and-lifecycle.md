@@ -1,6 +1,6 @@
 # Phase 2: Kind Cluster Storage and Lifecycle
 
-**Status**: Done — [Phase 2 attestation](cohort-validation-waves.md#recorded-attestations).
+**Status**: Done
 
 **Referenced by**: [README.md](README.md),
 [00-overview.md](00-overview.md), [system-components.md](system-components.md),
@@ -13,7 +13,7 @@
 
 ## Phase Status
 
-Sprints 2.1–2.20 are complete. Apple Silicon and native arm64 Linux CPU verified the retained MinIO owner, object bytes across reconciliation, and interrupted detached replay on the same source. See the [Phase 2 attestation](cohort-validation-waves.md#recorded-attestations).
+Sprints 2.1–2.21 are complete. Native amd64 CUDA and Linux CPU verified launcher and engine image reuse on a classic image store. Apple Silicon and native arm64 Linux CPU verified the retained MinIO owner, object bytes across reconciliation, and interrupted detached replay on the same source. See the [Phase 2 attestation](cohort-validation-waves.md#recorded-attestations).
 
 ## Storage Doctrine
 
@@ -1134,6 +1134,35 @@ Exercise a retained volume across reconciliation. Fail a later service fixture a
 - Retain verified MinIO ownership through reconciliation.
 
 - Choose detached storage when host mounts cannot preserve ownership.
+
+### Remaining Work
+
+None.
+
+## Sprint 2.21: Reuse the launcher image on a classic image store [Done]
+
+**Status**: Done
+**Code-side closure**: Implemented and verified.
+**Cohort gate**: Passed; see [Recorded Attestations](cohort-validation-waves.md#recorded-attestations).
+**Implementation**: `src/Infernix/Cluster/Internal.hs`
+**Docs to update**: [wave inventory](cohort-validation-waves.md)
+
+### Objective
+
+Keep containerized cluster-up from rebuilding a workload image that the daemon already holds.
+
+### Deliverables
+
+- Docker's classic image store reports no image descriptor. Treat a present image without one as a plain,
+  pushable image; keep refusing absent images and indexed manifests.
+- Reuse a per-engine image only when its source fingerprint, fingerprint version, runtime mode, and
+  architecture match the build about to run.
+
+### Validation
+
+In the native amd64 full suite on a classic-store daemon, require each repeated cluster-up to report
+image reuse rather than a second build. After a build-context change, require the `linux-gpu` suite to
+rebuild every per-engine image.
 
 ### Remaining Work
 

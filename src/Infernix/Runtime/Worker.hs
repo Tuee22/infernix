@@ -12,6 +12,7 @@ module Infernix.Runtime.Worker
     ensureNativeRunnerContractCacheReady,
     llamaCompletionText,
     llamaExecutionCost,
+    nativeReplayedPrompt,
     loadWorkerModelCacheConfig,
     nativeModelCacheRelativeKeys,
     modelCeilingBreachError,
@@ -735,7 +736,7 @@ runNativeWorker ::
   Maybe KVCache.KVCacheObservation ->
   Maybe Prefix.VerifiedConversationPrefix ->
   IO (Either WorkerFailure Text)
-runNativeWorker requestIdentity reportCost paths maybeModelCacheConfig executableModel request _cacheObservation _maybeVerifiedPrefix = do
+runNativeWorker requestIdentity reportCost paths maybeModelCacheConfig executableModel submitted _cacheObservation maybeVerifiedPrefix = do
   started <- getMonotonicTimeNSec
   preparation <- prepareNativeArtifactInvocation
   case preparation of
@@ -876,6 +877,16 @@ runNativeWorker requestIdentity reportCost paths maybeModelCacheConfig executabl
           let weights = sequenceA digest
           forM_ weights (reportWorkerPlacement requestIdentity executableModel (fromIntegral pid) backend)
           pure (void weights)
+    -- A native runner holds no state between requests, so a conversation is
+    -- replayed into its one prompt. Artifact inputs carry no conversation.
+    request
+      | engineBindingAdapterId engineBinding == "llama-cpp-cli",
+        Just prefix <- maybeVerifiedPrefix =
+          submitted
+            { inputText =
+                nativeReplayedPrompt (Prefix.verifiedPrefixTurns prefix) (inputText submitted)
+            }
+      | otherwise = submitted
     prepareNativeArtifactInvocation = do
       cacheReady <- ensureNativeRunnerContractCacheReady model maybeModelCacheConfig
       inputFileResult <-
@@ -910,6 +921,17 @@ runNativeWorker requestIdentity reportCost paths maybeModelCacheConfig executabl
                     invocation,
                     processEnvironment
                   )
+
+-- | The prompt a one-shot native text runner receives. A single turn is the
+-- submitted prompt itself; a longer verified prefix is rendered in order.
+nativeReplayedPrompt :: [Prefix.ConversationTurn] -> Text -> Text
+nativeReplayedPrompt turns submittedPrompt =
+  case turns of
+    _ : _ : _ -> Text.intercalate "\n" (map render turns)
+    _ -> submittedPrompt
+  where
+    render turn =
+      Prefix.conversationTurnRole turn <> ": " <> Prefix.conversationTurnText turn
 
 -- | Native runners participate in the model-bootstrap protocol: the first
 -- invocation reports a cache miss, the coordinator populates MinIO, and the

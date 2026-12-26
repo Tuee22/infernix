@@ -75,7 +75,7 @@ readCgroupMemoryLimitMib = do
         ["/sys/fs/cgroup" </> relativePath </> "memory.max"]
 
 -- | The operand whose observation must succeed before availability is known.
-data CgroupObservationOperand = CgroupMembership | CgroupMaximum | CgroupUsage
+data CgroupObservationOperand = CgroupMembership | CgroupMaximum | CgroupUsage | CgroupStatistics
   deriving (Eq, Show)
 
 data CgroupObservationFailure
@@ -96,12 +96,13 @@ renderCgroupObservationFailure failure =
       CgroupReadFailure operand path reason -> operandName operand <> " at " <> path <> " is unreadable: " <> reason
       CgroupInvalidObservation operand path reason -> operandName operand <> " at " <> path <> " is invalid: " <> reason
       CgroupUsageExceedsMaximum path usage maximumBytes -> "memory.current at " <> path <> " exceeds memory.max: usage=" <> show usage <> ", maximum=" <> show maximumBytes
-      CgroupInsufficientHeadroom required available -> "memory.max minus memory.current provides " <> show available <> " MiB, below the required " <> show required <> " MiB engine admission requirement"
+      CgroupInsufficientHeadroom required available -> "memory.max minus the memory.current working set provides " <> show available <> " MiB, below the required " <> show required <> " MiB engine admission requirement"
     operandName operand =
       case operand of
         CgroupMembership -> "/proc/self/cgroup"
         CgroupMaximum -> "memory.max"
         CgroupUsage -> "memory.current"
+        CgroupStatistics -> "memory.stat"
 
 -- | Intersect an already decoded host observation with cgroup headroom.
 -- Only a positively observed unlimited maximum leaves host availability alone.
@@ -162,12 +163,27 @@ readCgroupMemoryAvailableMibWith readBytes membershipPath hierarchyRoot =
     observeUsage root maximumBytes = do
       let path = root </> "memory.current"
       result <- readOperand CgroupUsage path
+      case result >>= parseCounter CgroupUsage path of
+        Left failure -> pure (Left failure)
+        Right usageBytes
+          | usageBytes > maximumBytes -> pure (Left (CgroupUsageExceedsMaximum path usageBytes maximumBytes))
+          | otherwise -> observeReclaimable root maximumBytes usageBytes
+    -- Inactive file cache is charged to the cgroup, but the kernel reclaims it
+    -- before the limit can fail an allocation, so it is not occupied memory.
+    observeReclaimable root maximumBytes usageBytes = do
+      let path = root </> "memory.stat"
+      result <- readOperand CgroupStatistics path
       pure $ do
         contents <- result
-        usageBytes <- parseCounter CgroupUsage path contents
-        if usageBytes > maximumBytes
-          then Left (CgroupUsageExceedsMaximum path usageBytes maximumBytes)
-          else Right (Just (fromInteger ((maximumBytes - usageBytes) `div` 1048576)))
+        reclaimableBytes <- parseInactiveFileBytes path contents
+        let workingSetBytes = max 0 (usageBytes - reclaimableBytes)
+        Right (Just (fromInteger ((maximumBytes - workingSetBytes) `div` 1048576)))
+
+parseInactiveFileBytes :: FilePath -> String -> Either CgroupObservationFailure Integer
+parseInactiveFileBytes path contents =
+  case [value | line <- lines contents, Just value <- [stripPrefix "inactive_file " line]] of
+    [value] -> parseCounter CgroupStatistics path value
+    _ -> Left (CgroupInvalidObservation CgroupStatistics path "expected exactly one inactive_file counter")
 
 parseCounter :: CgroupObservationOperand -> FilePath -> String -> Either CgroupObservationFailure Integer
 parseCounter operand path contents =

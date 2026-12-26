@@ -1,6 +1,6 @@
 # Phase 4: Inference Service and Durable Runtime
 
-**Status**: Done — [Phase 4 attestation](cohort-validation-waves.md#recorded-attestations).
+**Status**: Done
 
 **Referenced by**: [README.md](README.md), [00-overview.md](00-overview.md), [system-components.md](system-components.md), [../documents/architecture/configuration_doctrine.md](../documents/architecture/configuration_doctrine.md), [../documents/engineering/cluster_config_manifest.md](../documents/engineering/cluster_config_manifest.md)
 
@@ -12,7 +12,7 @@
 
 ## Phase Status
 
-Sprints 4.1–4.58 are complete. Apple Silicon and native arm64 Linux CPU verified worker placement,
+Sprints 4.1–4.60 are complete. Native amd64 CUDA and Linux CPU verified working-set admission, greedy decoding and turn framing. Apple Silicon and native arm64 Linux CPU verified worker placement,
 calibration context, family-specific output assertions, routed substitutions, and snapshot-cache
 rebuilds on the same source. The [Phase 4 attestations](cohort-validation-waves.md#recorded-attestations)
 retain the validation evidence.
@@ -3748,6 +3748,61 @@ Tie real engine timings to the measured CPU context of the executing daemon.
 
 - Reject a missing CPU model or invalid performance-core count. Exercise a startup observation failure followed by measured recovery and reuse.
 - Run the independent routed calibration requests on Apple and Linux. Require actual stage timings with valid CPU context for each calibration sample.
+
+### Remaining Work
+
+None.
+
+## Sprint 4.59: Admit against the cgroup working set [Done]
+
+**Status**: Done
+**Code-side closure**: Implemented and verified.
+**Cohort gate**: Passed; see [Recorded Attestations](cohort-validation-waves.md#recorded-attestations).
+**Implementation**: `src/Infernix/Runtime/Enforcer/Internal.hs`, `src/Infernix/Runtime/Enforcer/Properties.hs`
+**Docs to update**: [bounded inference memory](../documents/architecture/bounded_inference_memory.md), [bounded host memory](../documents/architecture/bounded_host_memory.md), [wave inventory](cohort-validation-waves.md)
+
+### Objective
+
+Keep reclaimable file cache in a long-lived engine pod from refusing a model the pod can run.
+
+### Deliverables
+
+- Measure occupied memory as `memory.current` less the `inactive_file` counter of `memory.stat`.
+- Keep a missing, unreadable, malformed, or duplicated counter a typed refusal.
+
+### Validation
+
+Exercise each counter failure and the reclaimable-cache credit in the unit suite. In the native amd64
+full suite, require the routed cache-lifecycle inference to complete on an engine pod that has already
+served the per-model matrix, and the cgroup-pressure refusal to remain terminal.
+
+### Remaining Work
+
+None.
+
+## Sprint 4.60: Pin decoding and prompt framing in the text engines [Done]
+
+**Status**: Done
+**Code-side closure**: Implemented and verified.
+**Cohort gate**: Passed; see [Recorded Attestations](cohort-validation-waves.md#recorded-attestations).
+**Implementation**: `python/adapters/vllm_python.py`, `python/adapters/test_vllm_device_arena.py`, `src/Infernix/Runtime/CappedEngine/Internal.hs`
+**Docs to update**: [realness contract](../documents/architecture/realness_contract.md), [wave inventory](cohort-validation-waves.md)
+
+### Objective
+
+Make a text result follow from the verified prefix and the weights alone.
+
+### Deliverables
+
+- Decode greedily in the vLLM and llama.cpp engines.
+- Give a chat-template model each turn with its role in the vLLM engine.
+- Run the vLLM engine in half precision.
+- Refuse a lost CUDA backend and a checkpoint with no weights by name before the vLLM engine starts.
+
+### Validation
+
+Exercise both framing branches in the adapter unit suite. In the full suites, require the routed text
+rows, the conversation replicate, and the conformance baseline to pass.
 
 ### Remaining Work
 

@@ -841,6 +841,8 @@ data UnitGroup
   | UnitConversation
   | UnitConfiguration
   | UnitAccess
+  | UnitRelease
+  | UnitAttestation
   | UnitSubprocess
   | UnitSharedAssertions
   deriving (Bounded, Enum, Eq, Ord, Show)
@@ -857,6 +859,8 @@ unitGroupId group =
     UnitConversation -> "conversation"
     UnitConfiguration -> "configuration"
     UnitAccess -> "access"
+    UnitRelease -> "release"
+    UnitAttestation -> "attestation"
     UnitSubprocess -> "bounded-subprocess"
     UnitSharedAssertions -> "shared-assertions"
 

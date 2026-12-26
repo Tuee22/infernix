@@ -58,6 +58,8 @@ data Command
   | InternalLinuxHostSeedCommand
   | InternalValidateNvidiaCommand FilePath
   | InternalVerifyValidationReceiptCommand Validation.ValidationScope (Maybe Validation.OwnerPhase) FilePath
+  | InternalExportReleaseAttestationCommand FilePath FilePath
+  | InternalVerifyReleaseAttestationsCommand FilePath
   | InternalGeneratePursContractsCommand FilePath
   | InternalValidateDarwinBuildMemoryCommand
   | InternalValidateDarwinAudiverisCancellationCommand
@@ -475,6 +477,16 @@ internalCommandFamily =
                   InternalVerifyValidationReceiptCommand <$> Validation.parseValidationScope scope <*> (Just <$> Validation.parseOwnerPhase phase) <*> pure path
                 _ -> Nothing
             },
+          twoPathCommand
+            "internal export-release-attestation RECEIPT DIRECTORY"
+            "records one lane's release attestation from a receipt that verifies in full"
+            InternalExportReleaseAttestationCommand
+            ["internal", "export-release-attestation"],
+          singlePathCommand
+            "internal verify-release-attestations DIRECTORY"
+            "merges the committed lane attestations and rejects missing or incompatible release evidence"
+            InternalVerifyReleaseAttestationsCommand
+            ["internal", "verify-release-attestations"],
           pulsarRoundTripCommand,
           CommandSpec
             { commandUsageSuffix = "internal playwright prepare-engine MODEL_ID",

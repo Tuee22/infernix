@@ -10,6 +10,7 @@ import {
   browserCookieValue,
   decodeJwtPayload,
   runInfernixInternal,
+  prepareEngineDeploymentForModelId,
 } from "./routed-helpers.js";
 
 // Phase 9 Sprint 9.8: RBAC + dashboard + lifecycle coverage. The hardcoded demo
@@ -89,6 +90,11 @@ test("admin can evict and rebuild a verified model cache", { tag: "@infernix-adm
   const token = await browserAccessToken(page);
   expect(token).toBeTruthy();
   const headers = { Authorization: `Bearer ${token}` };
+
+  // The engine that owns this model's cache must be running to answer.
+  const demoConfigResponse = await request.get(`${baseUrl}/api/demo-config`);
+  expect(demoConfigResponse.status()).toBe(200);
+  prepareEngineDeploymentForModelId(infernixFixture, await demoConfigResponse.json(), modelId);
 
   async function mutate(action) {
     const response = await request.post(`${baseUrl}/api/cache/${action}`, {

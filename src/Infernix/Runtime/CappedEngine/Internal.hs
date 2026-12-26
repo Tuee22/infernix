@@ -71,7 +71,7 @@ import Control.Exception
     throwIO,
     try,
   )
-import Control.Monad (foldM, unless, void, when)
+import Control.Monad (foldM, forM_, unless, void, when)
 import Data.ByteString (ByteString)
 import Data.ByteString qualified as ByteString
 import Data.ByteString.Char8 qualified as ByteString8
@@ -585,6 +585,7 @@ data EngineHandle s = EngineHandle
     engineProcess :: ProcessHandle,
     engineProcessGroup :: CPid,
     engineTermination :: IORef (Maybe EnforcementTermination),
+    enginePeaks :: EnginePeakObservations,
     engineWatchdogs :: [ThreadId]
   }
 
@@ -1351,7 +1352,10 @@ renderNativeArtifactArguments installRoot invocation =
                  Text.unpack prompt,
                  "--no-display-prompt",
                  "--single-turn",
-                 "--simple-io"
+                 "--simple-io",
+                 -- Decoding is greedy, so a replicate reproduces its result.
+                 "--temp",
+                 "0"
                ]
             <> llamaLaneSpecificArguments (nativeInvocationRuntimeMode invocation)
         )
@@ -1938,12 +1942,14 @@ withCappedEngine watchdogs (BoundedEngineLaunch command _) action =
             engineProcess = processHandle,
             engineProcessGroup = processGroup,
             engineTermination = terminationRef,
+            enginePeaks = peakRef,
             engineWatchdogs = watchdogThreads
           }
     release handle = do
       CappedCleanup.runCappedEngineCleanup
         [ mapM_ killThread (engineWatchdogs handle),
           killEngineProcessGroup (engineProcessGroup handle),
+          reportDevicePeak handle,
           mapM_
             closeEnginePipe
             [engineStdin handle, engineStdout handle, engineStderr handle]
@@ -1956,6 +1962,23 @@ withCappedEngine watchdogs (BoundedEngineLaunch command _) action =
             hClose pipeHandle
               `catch` \(_ :: SomeException) -> pure ()
         )
+
+-- | Report the largest device residency the watchdog sampled for the engine's
+-- own process group. It is an observation made from outside the engine, keyed by
+-- the process identity the placement record carries. An engine that never
+-- appeared on the device reports nothing.
+reportDevicePeak :: EngineHandle s -> IO ()
+reportDevicePeak handle = do
+  peak <- Map.lookup NvidiaVram <$> readIORef (enginePeaks handle)
+  forM_ peak $ \observedMib -> do
+    putStrLn
+      ( "engineDevicePeak: {\"workerPid\":"
+          <> show (toInteger (engineProcessGroup handle))
+          <> ",\"observedDeviceMib\":"
+          <> show observedMib
+          <> "}"
+      )
+    hFlush stdout
 
 awaitEngineOutcome :: EngineHandle s -> IO EngineOutcome
 awaitEngineOutcome handle = do

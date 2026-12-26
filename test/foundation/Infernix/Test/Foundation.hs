@@ -94,6 +94,7 @@ import Data.Maybe
   ( isJust,
     isNothing,
     listToMaybe,
+    mapMaybe,
   )
 import Data.Text qualified as Text
 import Data.Text.Encoding qualified as TextEncoding
@@ -212,6 +213,7 @@ import Infernix.CommandRegistry
   )
 import Infernix.Config hiding (generatedDemoConfigPath, publishedConfigMapManifestPath)
 import Infernix.Config qualified as Config
+import Infernix.Conversation.Prefix (ConversationTurn (ConversationTurn))
 import Infernix.Conversation.Topic qualified as ConversationTopic
 import Infernix.DemoConfig
   ( renderGeneratedDemoConfigPayload,
@@ -331,6 +333,7 @@ import Infernix.Runtime.Pulsar
   )
 import Infernix.Runtime.Worker
   ( nativeArtifactMarkerPathsForTest,
+    nativeReplayedPrompt,
   )
 import Infernix.Service
   ( serviceDemoConfigPath,
@@ -1944,6 +1947,14 @@ runValidationEvidenceAssertions unitRoot = do
             let rows = map completedRow (Validation.catalogRowsForLane kind LinuxCpu)
                 report = Validation.CatalogReport LinuxCpu (Validation.catalogFixtureVersion kind) rows
              in Aeson.encode (Validation.CatalogEvidence (Validation.sourceInventoryDigest expected) kind report)
+          fixtureRelease =
+            let completedModels = mapMaybe Validation.catalogModel (Validation.catalogRowsForLane Validation.IntegrationCatalog LinuxCpu)
+                rows = [releaseRow model | model <- catalogForMode LinuxCpu, modelId model `elem` completedModels]
+                releaseRow model =
+                  Validation.ReleaseRow (modelId model) "request" "adapter" (Validation.releaseDeviceBackend model) (Text.replicate 64 "a") 42 Nothing
+                control identifier = Validation.ReleaseControl identifier "boundary" "expected" "observed" "unaffected"
+                report = Validation.ReleaseReport LinuxCpu rows (map control (Validation.releaseControlIds LinuxCpu))
+             in Aeson.encode (Validation.ReleaseEvidence (Validation.sourceInventoryDigest expected) report)
           completedRow row =
             case Validation.catalogModel row of
               Nothing -> row
@@ -1952,6 +1963,7 @@ runValidationEvidenceAssertions unitRoot = do
             (Validation.IntegrationCatalogRows, "stdout.log") -> fixtureCatalog Validation.IntegrationCatalog
             (Validation.BrowserCatalogRows, "stdout.log") -> fixtureCatalog Validation.BrowserCatalog
             (Validation.BrowserConversationRows, "stdout.log") -> fixtureCatalog Validation.BrowserConversationCatalog
+            (Validation.IntegrationReleaseEvidence, "stdout.log") -> fixtureRelease
             _ -> "fixture output"
       LazyChar8.writeFile (receipt </> artifactLabel check </> name) output
       pure (name, Text.unpack (TextEncoding.decodeUtf8 (Base16.encode (SHA256.hashlazy output))))
@@ -8614,7 +8626,9 @@ runNativeArtifactArgumentAssertions = do
             "test prompt",
             "--no-display-prompt",
             "--single-turn",
-            "--simple-io"
+            "--simple-io",
+            "--temp",
+            "0"
           ]
     )
     "Sprint 1.20: llama.cpp receives its real bounded CLI grammar and cached payload path"
@@ -8631,6 +8645,14 @@ runNativeArtifactArgumentAssertions = do
         && notElem "--no-conversation" llamaArgumentList
     )
     "llama.cpp argv carries neither --log-disable (silences the only failure channel) nor --no-conversation (leaks chat-template markers into published output)"
+  assert
+    ( nativeReplayedPrompt [ConversationTurn "user" "newest"] "newest" == "newest"
+        && nativeReplayedPrompt
+          [ConversationTurn "user" "first", ConversationTurn "assistant" "second", ConversationTurn "user" "third"]
+          "third"
+          == "user: first\nassistant: second\nuser: third"
+    )
+    "a native text runner replays every verified turn and leaves a single prompt unframed"
   assert
     ( map CappedEngineInternal.llamaLaneSpecificArguments [AppleSilicon, LinuxCpu, LinuxGpu]
         == [["--log-verbosity", "4"], [], []]

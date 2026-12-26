@@ -193,7 +193,10 @@ derived rather than authored, so the related unmanaged states are also unbuildab
   dual budget whose halves name the wrong resources is rejected by `InvalidMemoryEnforcer`.
 - **Linux launch rechecks live cgroup headroom without turning capacity into a retry loop.** Immediately
   before the ceiling installation region can enter its launch action, the fixed observer reads the
-  process's cgroup membership, `memory.max`, and `memory.current`. A finite remainder below the
+  process's cgroup membership, `memory.max`, `memory.current`, and the `inactive_file` counter of
+  `memory.stat`. Occupied memory is the working set, `memory.current` less `inactive_file`: the
+  kernel reclaims inactive file cache before the limit can fail an allocation, so weights read by an
+  earlier request do not refuse a later one. A finite remainder below the
   required installed ceiling is measured capacity evidence: the worker returns a terminal typed
   `ModelMemoryLimitExceeded` for pod RAM with the exact required and available MiB and source
   `cgroup-memory-headroom`; no engine starts. Unreadable, invalid, or contradictory operands carry no

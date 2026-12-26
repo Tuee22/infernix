@@ -65,7 +65,7 @@ the run. A zero aggregate exit remains a claim about the whole inventory; a scop
 about the inventory subset it names.
 
 Verify a completed run with `infernix internal verify-validation-receipt all PATH --through-phase N`,
-where `N` is a phase number from 0 to 9. The receipt retains each check's typed owner, outcome,
+where `N` is a phase number from 0 to 10. The receipt retains each check's typed owner, outcome,
 and elapsed nanoseconds. Verification checks owner tags against the inventory and compares each
 in-scope check with its retained artifact. It reports later-owned outcomes without requiring those
 checks to pass. The same option verifies the owner prefix of a `lint` or `unit` receipt.
@@ -304,6 +304,37 @@ Time is evidence about the engine and never a substitute for a property.
 5. **State the assurance boundary.** “Passed” means that the named real baseline passed and the enumerated controls failed for their intended reasons under a trusted runner. Mutation testing cannot prove absence of every possible fabrication or protect against an actor controlling execution and evidence together. Keep source-level fabrication checks, compile-fail tests and runtime mutation tests as distinct layers. Never report a mutation run as a genuine model success.
 
 For a release claim retain the candidate source inventory, build and weights, fixture and oracle versions, lane, architecture, observed device, expected owner inventory, run IDs, per-row outcomes, mutant outcomes and verifier scope. Verify compatible evidence for native arm64 and amd64 Linux CPU, Apple Silicon and native amd64 CUDA. Rebuild and rerun affected lanes when a relevant input changes. A phase attestation remains scoped to its own evidence.
+
+### Release candidate evidence
+
+Every aggregate suite ends with a mandatory release evidence check. It binds each completed catalog
+row to the request, adapter, weight identity, worker process and backend of its engine placement
+record. A CUDA row also requires a device residency that the watchdog sampled for that worker's
+process group; a row on any other backend carries none. The check requires each control below to
+have been rejected for its intended reason beside an unaffected request: missing invocation,
+withheld weights, masked failure, prompt echo, constant artifact, wrong association, unrelated text,
+duplicate stems, wrong device and, on an accelerator lane, loss of that accelerator. The verifier
+derives the expected rows from the same run's catalog evidence.
+
+A cluster lane delivers a control by mounting one changed adapter file over the image's copy in the
+engine deployment that serves the target model, with that engine stopped across the change, and
+restores the deployment afterwards. Production images and ordinary runs have no selectable
+substitute.
+
+### Release evidence aggregation
+
+A release claim covers four lanes: Apple Silicon with native arm64 Linux CPU, and native amd64 CUDA
+with native amd64 Linux CPU. `infernix internal export-release-attestation` writes one lane's record
+only from a receipt that verifies in full. The record carries the candidate identity, the complete
+check inventory, the three catalog reports and the release evidence. The candidate identity is the
+source inventory without `DEVELOPMENT_PLAN/`, so recording an attestation does not change what it
+attests.
+
+`infernix internal verify-release-attestations`, run on native Linux CPU, rejects a missing,
+repeated or unexpected lane, a candidate that differs from the source it runs from, a check that did
+not execute successfully, a catalog report with a different fixture version, row inventory or
+outcome, a surviving control, and two lanes that ran different weights for one downloaded artifact.
+Build artifacts may differ between lanes. An attestation is not independent proof of execution.
 
 ## Cross-References
 

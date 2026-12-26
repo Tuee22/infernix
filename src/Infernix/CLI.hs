@@ -154,6 +154,7 @@ import Infernix.Types
     runtimeModeId,
   )
 import Infernix.Validation qualified as Validation
+import Infernix.Validation.Attestation qualified as Attestation
 import Infernix.Validation.Schedule (tryExecution)
 import Infernix.Web.Contracts qualified as Contracts
 import Infernix.Workflow
@@ -372,6 +373,8 @@ dispatch command =
         then LazyChar8.putStr (HostConfig.encodeHostConfig (HostConfig.defaultLinuxOuterContainerHostConfig "/root"))
         else ioError (userError "Linux image host seed requires native Linux execution")
     InternalVerifyValidationReceiptCommand scope bound path -> Validation.verifyStoredReceipt scope bound path
+    InternalExportReleaseAttestationCommand receipt directory -> Attestation.exportLaneAttestation receipt directory
+    InternalVerifyReleaseAttestationsCommand directory -> Attestation.verifyReleaseAttestations directory
     InternalValidateNvidiaCommand receiptPath ->
       Validation.withNvidiaValidation receiptPath $ \check ->
         withToolchainAuthority $ \authority ->

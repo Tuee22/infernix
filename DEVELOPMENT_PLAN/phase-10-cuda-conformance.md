@@ -1,18 +1,17 @@
 # Phase 10: CUDA Release Candidate Conformance
 
-**Status**: Blocked — Sprint 10.1; see [wave V10](cohort-validation-waves.md#wave-table).
-
-**Blocked by**: Access to native amd64 CUDA and native amd64 Linux CPU for [Wave V10](cohort-validation-waves.md#wave-table).
+**Status**: Done
 
 **Referenced by**: [README.md](README.md), [cohort-validation-waves.md](cohort-validation-waves.md)
 
 > **Purpose**: CUDA Release Candidate Conformance for one identified release candidate.
 
-## Sprint 10.1: Verify CUDA on the release candidate [Blocked]
+## Sprint 10.1: Verify CUDA on the release candidate [Done]
 
-**Status**: Blocked
-**Blocked by**: Access to the native CUDA and paired CPU lanes named in [Wave V10](cohort-validation-waves.md#wave-table).
-**Implementation**: `src/Infernix/Validation.hs`, `test/integration/Spec.hs`, `web/playwright`
+**Status**: Done
+**Code-side closure**: Implemented and verified.
+**Cohort gate**: Passed; see [Recorded Attestations](cohort-validation-waves.md#recorded-attestations).
+**Implementation**: `src/Infernix/Validation.hs`, `test/integration/Spec.hs`, `test/integration/realness_mutations.py`, `src/Infernix/Runtime/CappedEngine/Internal.hs`
 **Docs to update**: [Contract](../documents/engineering/testing.md), [wave inventory](cohort-validation-waves.md)
 
 ### Objective
@@ -29,7 +28,7 @@ Run the supported full suites and mandatory mutant controls. Verify every requir
 
 ### Remaining Work
 
-Implement and run the controls above. Record the owner-scoped outcome in wave V10.
+None.
 
 ## Documentation Requirements
 

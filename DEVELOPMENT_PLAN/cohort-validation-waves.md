@@ -26,15 +26,14 @@
 
 | Wave | Phase | Chosen accelerator | Paired lane | Gate | State |
 |------|-------|--------------------|-------------|------|-------|
-| V10 | 10 | linux-gpu | native amd64 linux-cpu | 10.1 | Native CUDA and amd64 CPU lanes required |
-| V11 | 11 | CPU aggregation | native linux-cpu | 11.1 | Requires compatible Apple and CUDA candidate evidence and their native CPU receipts |
+| V11 | 11 | CPU aggregation | native linux-cpu | 11.1 | CUDA and native amd64 CPU attestations recorded in [attestations](attestations/); Apple Silicon and native arm64 CPU attestations pending |
 
 ### Shared closure runs
 
 One pair of full-suite runs on one frozen source can discharge the ready waves assigned to that accelerator and CPU architecture. Run the machine-independent gates in numerical order. For ready Apple waves V1–V9, run `infernix test all` on `apple-silicon` and native `linux-cpu` and verify each receipt
 through the phase seeking closure. Append an attestation row for each phase whose bounded inventory
 passes on both lanes. A failed later-owned group keeps its own wave open according to Section Q's
-owner scope. V10 uses the native CUDA launcher and its amd64 CPU pair. V11 runs on CPU and consumes compatible committed per-lane attestations. A new candidate invalidates evidence for affected inputs.
+owner scope. A CUDA wave uses the native CUDA launcher and its amd64 CPU pair. V11 runs on CPU and consumes compatible committed per-lane attestations. A new candidate invalidates evidence for affected inputs.
 
 On a 16 GiB Apple host the Apple lane needs Sprint 4.51's calibrated budget floors in the frozen
 source: the unmodified floor needs a VM of at most 4 GiB for the host build and about 12 GiB or more
@@ -83,6 +82,10 @@ commit, or an outcome — the account of how a run went belongs to nothing in th
 | 7 | `apple-silicon` | `infernix test all` + native-arm64 `linux-cpu`, verified through Phase 7 | `359a384025aa56fee2760826296dbd654494a74d` + uncommitted changes, source inventory SHA-256 `4d40877b661e600882ee0a19ae235c20b5246a4e46aaea59e0282431655f0bef` | PASS through Phase 7. Apple M1 `run-XjRVkr`. ARM64 CPU `run-XxWduu`. |
 | 8 | `apple-silicon` | `infernix test all` + native-arm64 `linux-cpu`, verified through Phase 8 | `359a384025aa56fee2760826296dbd654494a74d` + uncommitted changes, source inventory SHA-256 `4d40877b661e600882ee0a19ae235c20b5246a4e46aaea59e0282431655f0bef` | PASS through Phase 8. Apple M1 `run-XjRVkr`. ARM64 CPU `run-XxWduu`. |
 | 9 | `apple-silicon` | `infernix test all` + native-arm64 `linux-cpu`, verified through Phase 9 | `359a384025aa56fee2760826296dbd654494a74d` + uncommitted changes, source inventory SHA-256 `4d40877b661e600882ee0a19ae235c20b5246a4e46aaea59e0282431655f0bef` | PASS through Phase 9. Apple M1 `run-XjRVkr`. ARM64 CPU `run-XxWduu`. |
+| 2 | `linux-gpu` | `infernix test all` + native-amd64 `linux-cpu` full suite | `eccbf5cf9e8030990cd4621b430f7b40a14b5936` + uncommitted changes; source inventory SHA-256 `a7c63a7a3e64903cada5725ff9c48bf550f129d159106010a00e646fd41b532f` | PASS; GPU `run-WTUai9` 72/72 checks, CPU `run-SObURQ` 71/71 checks |
+| 4 | `linux-gpu` | `infernix test all` + native-amd64 `linux-cpu` full suite | `eccbf5cf9e8030990cd4621b430f7b40a14b5936` + uncommitted changes; source inventory SHA-256 `a7c63a7a3e64903cada5725ff9c48bf550f129d159106010a00e646fd41b532f` | PASS; GPU `run-WTUai9` 72/72 checks, CPU `run-SObURQ` 71/71 checks |
+| 7 | `linux-gpu` | `infernix test all` + native-amd64 `linux-cpu` full suite | `eccbf5cf9e8030990cd4621b430f7b40a14b5936` + uncommitted changes; source inventory SHA-256 `a7c63a7a3e64903cada5725ff9c48bf550f129d159106010a00e646fd41b532f` | PASS; GPU `run-WTUai9` 72/72 checks, CPU `run-SObURQ` 71/71 checks |
+| 10 | `linux-gpu` | `infernix test all` + native-amd64 `linux-cpu` full suite | `eccbf5cf9e8030990cd4621b430f7b40a14b5936` + uncommitted changes; source inventory SHA-256 `a7c63a7a3e64903cada5725ff9c48bf550f129d159106010a00e646fd41b532f` | PASS; GPU `run-WTUai9` 72/72 checks, CPU `run-SObURQ` 71/71 checks |
 
 ## Cadence Rule
 
