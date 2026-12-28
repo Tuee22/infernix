@@ -1615,8 +1615,9 @@ assertRoutedCatalogSubstitutions paths state mode compiledPlan mutations recordC
               requireRoutedFailure textModel textCase ["backend produced"]
                 >>= reject "a routed placement refusal naming the other device"
               witness [("placement-relabelled", [])]
-        onDeployment unaffectedModel
-        unaffected <- acceptCase unaffectedModel (prefix (label <> "-unaffected") textFirst)
+        unaffected <- withRuntimeServiceDaemonIfNeeded paths mode $ do
+          onDeployment unaffectedModel
+          acceptCase unaffectedModel (prefix (label <> "-unaffected") textFirst)
         (expected, observed) <- readIORef verdict >>= maybe (fail "the substitution recorded no verdict") pure
         recordControl (Validation.ReleaseControl label (catalogMutationBoundary mutation) expected observed (catalogEvidenceRequest unaffected))
         putStrLn ("realness mutation rejected " <> Text.unpack label <> ", unaffected request " <> Text.unpack (catalogEvidenceRequest unaffected))

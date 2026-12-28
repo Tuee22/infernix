@@ -9,9 +9,11 @@
 ## Sprint 11.1: Verify compatible native-lane release evidence [Active]
 
 **Status**: Active
-**Code-side closure**: Implemented. The aggregation controls run in the mandatory `attestation` unit group.
+**Code-side closure**: Apple rebuild passed. Lint `run-298qaI` passed 10/10 and unit `run-lYlZpX`
+passed 31/31, including the mandatory `attestation` group. The Apple release-control harness starts
+the standard host daemon for the unaffected request after the isolated daemon exits.
 **Cohort gate**: `linux-cpu` aggregation over all four lanes, owned by [Wave V11](cohort-validation-waves.md#wave-table).
-**Implementation**: `src/Infernix/Validation/Attestation.hs`, `src/Infernix/CommandRegistry.hs`, `test/unit/Spec.hs`
+**Implementation**: `src/Infernix/Validation/Attestation.hs`, `src/Infernix/CommandRegistry.hs`, `test/unit/Spec.hs`, `test/integration/Spec.hs`
 **Docs to update**: [Contract](../documents/engineering/testing.md), [wave inventory](cohort-validation-waves.md)
 
 ### Objective
@@ -28,12 +30,12 @@ Merge committed per-lane attestations. Reject a missing lane, mismatched candida
 
 ### Remaining Work
 
-The CUDA and native amd64 CPU attestations are recorded in [attestations](attestations/) for candidate
-`cd3b3b3f4db644d2606cbdcb43a60469c5a7edce4e6603e4407460355bbfa894`. The aggregation check on
-native Linux CPU refuses that directory, naming only the two missing lanes.
+The current candidate is `1731713711b26443b47acdc914021bf744f09b53589fc274fbad3b9cbd2e1ed3`.
+The retained CUDA, native amd64 CPU, and native arm64 CPU attestations cover candidate
+`cd3b3b3f4db644d2606cbdcb43a60469c5a7edce4e6603e4407460355bbfa894`. [Attestations](attestations/)
 
-- Export the Apple Silicon and native arm64 CPU attestations from the same candidate into
-  [attestations](attestations/). This needs an Apple Silicon host.
+- Run the Apple Silicon and native arm64 Linux CPU full suites for the current candidate and export both attestations.
+- Run the native amd64 CUDA and native amd64 Linux CPU full suites for the current candidate and export both attestations. This pair requires a CUDA-capable amd64 host.
 - Run `infernix internal verify-release-attestations` on native Linux CPU over the four attestations
   and record the outcome in wave V11.
 

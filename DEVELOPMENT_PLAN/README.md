@@ -15,9 +15,8 @@ govern this plan.
 
 Apple Silicon and native arm64 Linux CPU verified through Phase 9 on the same frozen source.
 Native amd64 CUDA and native amd64 Linux CPU verified Phases 2, 4, 7, and 10 on one frozen source.
-[Wave V11](cohort-validation-waves.md#wave-table) requires compatible Apple and CUDA candidate evidence.
-The CUDA and native amd64 CPU lanes of the current candidate are recorded in
-[attestations](attestations/); the Apple Silicon and native arm64 CPU lanes need an Apple Silicon host.
+Phase 11 requires fresh attestations from all four native lanes for the current candidate. The
+amd64 CUDA and CPU pair requires a CUDA-capable amd64 host. [Wave V11](cohort-validation-waves.md#wave-table)
 
 ## Document Index
 
@@ -175,7 +174,7 @@ trust the phase document.
 | 8 | Done | Verified staging-failure isolation and admission of late-staged weights. [Phase 8](phase-8-zero-tracked-dhall-config-and-eager-model-cache.md) |
 | 9 | Done | Verified admin-only failure attribution and cross-tenant generated-object denial. [Phase 9](phase-9-access-control-and-monitoring.md) |
 | 10 | Done | Verified CUDA release device evidence and controls. [Phase 10](phase-10-cuda-conformance.md) |
-| 11 | Active | 11.1 aggregation is implemented; Apple Silicon and arm64 CPU evidence pending. [Phase 11](phase-11-release-evidence.md) |
+| 11 | Active | 11.1 aggregation is implemented. All four attestations are pending for the current candidate. [Phase 11](phase-11-release-evidence.md) |
 
 ## Canonical Outcome
 

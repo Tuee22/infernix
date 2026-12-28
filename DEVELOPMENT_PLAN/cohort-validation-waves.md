@@ -26,7 +26,7 @@
 
 | Wave | Phase | Chosen accelerator | Paired lane | Gate | State |
 |------|-------|--------------------|-------------|------|-------|
-| V11 | 11 | CPU aggregation | native linux-cpu | 11.1 | CUDA and native amd64 CPU attestations recorded in [attestations](attestations/); Apple Silicon and native arm64 CPU attestations pending |
+| V11 | 11 | CPU aggregation | native linux-cpu | 11.1 | Fresh evidence pending on all four lanes. The native amd64 CUDA and CPU pair requires a CUDA-capable amd64 host. [Prior candidate attestations](attestations/) |
 
 ### Shared closure runs
 
