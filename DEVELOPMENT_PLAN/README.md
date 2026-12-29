@@ -174,7 +174,7 @@ trust the phase document.
 | 8 | Done | Verified staging-failure isolation and admission of late-staged weights. [Phase 8](phase-8-zero-tracked-dhall-config-and-eager-model-cache.md) |
 | 9 | Done | Verified admin-only failure attribution and cross-tenant generated-object denial. [Phase 9](phase-9-access-control-and-monitoring.md) |
 | 10 | Done | Verified CUDA release device evidence and controls. [Phase 10](phase-10-cuda-conformance.md) |
-| 11 | Active | 11.1 aggregation is implemented. Native amd64 CPU passed. Apple Silicon, native arm64 CPU and CUDA evidence remain pending. [Phase 11](phase-11-release-evidence.md) |
+| 11 | Active | 11.1 aggregation is implemented. Native amd64 CPU passed, and the native arm64 verifier rejected the missing Apple lane. Apple Silicon, native arm64 CPU and CUDA full-suite evidence remain pending. [Phase 11](phase-11-release-evidence.md) |
 
 ## Canonical Outcome
 

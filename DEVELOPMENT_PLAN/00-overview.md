@@ -53,8 +53,8 @@ The architecture below is the target contract. [README.md](README.md#current-pha
 phase status and the current finding-to-sprint map. Apple Silicon and native arm64 Linux CPU have
 verified the owner prefix through Phase 9. Native amd64 CUDA and native amd64 Linux CPU have
 verified Phases 2, 4, 7, and 10. Phase 11 has a verified native amd64 CPU attestation for the current
-candidate. Apple Silicon, native arm64 CPU and CUDA evidence remain open.
-[Wave V11](cohort-validation-waves.md#wave-table)
+candidate. Its verifier ran on native arm64 CPU and rejected the missing Apple lane. Apple Silicon,
+native arm64 CPU and CUDA full-suite evidence remain open. [Wave V11](cohort-validation-waves.md#wave-table)
 The phase index assigns the engine, browser, eager
 staging and authorization cases to their earliest owners. Release evidence is collected on the CUDA
 wave and aggregated on native CPU.

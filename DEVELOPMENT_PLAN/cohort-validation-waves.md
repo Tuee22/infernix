@@ -26,7 +26,20 @@
 
 | Wave | Phase | Chosen accelerator | Paired lane | Gate | State |
 |------|-------|--------------------|-------------|------|-------|
-| V11 | 11 | CPU aggregation | native linux-cpu | 11.1 | Native amd64 CPU verified for the current candidate. Apple Silicon is missing. Native arm64 CPU and CUDA cover the prior candidate. CUDA run `run-3eKXK7` on the RTX 3090 exhausted Docker storage during integration. ZooKeeper reported `No space left on device` and engine calibration timed out. A fresh CUDA full suite needs more Docker headroom. CPU aggregation requires all four current attestations. [Lane evidence](attestations/) |
+| V11 | 11 | CPU aggregation | native linux-cpu | 11.1 | Native amd64 CPU verified for the current candidate. Apple Silicon evidence is missing, and native arm64 CPU and CUDA cover the prior candidate. A current CUDA attestation requires a native amd64 NVIDIA host with Docker headroom. CUDA run `run-3eKXK7` on the RTX 3090 exhausted Docker storage during integration. ZooKeeper reported `No space left on device` and engine calibration timed out. CPU aggregation requires all four current attestations. [Current candidate checks](#v11-current-candidate-checks), [lane evidence](attestations/) |
+
+### V11 current candidate checks
+
+Apple Silicon run `run-WuPBPd` passed all 10 lint and 31 unit checks. The Apple integration
+coordinator image and native arm64 Linux launcher builds both reported a 1,952 MiB toolchain
+account on a 4 GiB Colima VM, below the 3,072 MiB minimum. The Apple run was stopped after the
+integration build failed.
+
+The native arm64 launcher build passed with a 15 GiB VM. On image
+`sha256:609d9a1ab83a03aaa3d28da7e5770f6ddee22b1080ebcfdb8a0fe50ae12afbd6`,
+`infernix internal verify-release-attestations` rejected the retained set because the Apple
+lane is missing. Native arm64 CPU run `run-heK6JK` passed files, docs, and plan lint before it
+was stopped. Both local full-suite attestations remain pending.
 
 ### Shared closure runs
 

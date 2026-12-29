@@ -9,9 +9,9 @@
 ## Sprint 11.1: Verify compatible native-lane release evidence [Active]
 
 **Status**: Active
-**Code-side closure**: Apple rebuild passed. Lint `run-298qaI` passed 10/10 and unit `run-lYlZpX`
-passed 31/31, including the mandatory `attestation` group. The Apple release-control harness starts
-the standard host daemon for the unaffected request after the isolated daemon exits.
+**Code-side closure**: The Apple rebuild and all 10 lint and 31 unit checks in `run-WuPBPd` passed,
+including the mandatory `attestation` group. The Apple release-control harness starts the standard
+host daemon for the unaffected request after the isolated daemon exits.
 **Cohort gate**: `linux-cpu` aggregation over all four lanes, owned by [Wave V11](cohort-validation-waves.md#wave-table).
 **Implementation**: `src/Infernix/Validation/Attestation.hs`, `src/Infernix/CommandRegistry.hs`, `test/unit/Spec.hs`, `test/integration/Spec.hs`
 **Docs to update**: [Contract](../documents/engineering/testing.md), [wave inventory](cohort-validation-waves.md)
@@ -35,10 +35,12 @@ The [native amd64 CPU attestation](attestations/linux-cpu-x86_64.json) covers th
 The retained CUDA and native arm64 CPU attestations cover candidate
 `cd3b3b3f4db644d2606cbdcb43a60469c5a7edce4e6603e4407460355bbfa894`. [Attestations](attestations/)
 
-- Run the Apple Silicon and native arm64 Linux CPU full suites for the current candidate and export both attestations.
-- Rerun the native amd64 CUDA full suite with Docker space for registry verification, engine images,
-  staged weights and inference, then export the attestation. See the validation-only storage
-  blocker in [Wave V11](cohort-validation-waves.md#wave-table).
+- Complete the Apple Silicon and native arm64 Linux CPU full suites for the current candidate and
+  export both attestations. [Wave V11](cohort-validation-waves.md#wave-table) records the local checks.
+- Run the native amd64 CUDA full suite on an NVIDIA-equipped Linux host with Docker space for
+  registry verification, engine images, staged weights and inference, then export the attestation.
+  [Wave V11](cohort-validation-waves.md#wave-table) records the validation-only hardware and storage
+  requirements.
 - Run `infernix internal verify-release-attestations` on native Linux CPU over the four attestations
   and record the outcome in wave V11.
 
