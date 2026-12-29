@@ -26,7 +26,7 @@
 
 | Wave | Phase | Chosen accelerator | Paired lane | Gate | State |
 |------|-------|--------------------|-------------|------|-------|
-| V11 | 11 | CPU aggregation | native linux-cpu | 11.1 | Apple Silicon is missing. Native arm64 CPU, native amd64 CPU, and CUDA attestations cover the prior candidate. On the native amd64 i7-4790K host, the launcher build was stopped during CPU framework installation with about 7 GiB of Docker disk space free, before `infernix test all` started. CUDA requires an amd64 host with a supported NVIDIA device. [Retained attestations](attestations/) |
+| V11 | 11 | CPU aggregation | native linux-cpu | 11.1 | Native amd64 CPU verified for the current candidate. Apple Silicon is missing. Native arm64 CPU and CUDA cover the prior candidate. CUDA run `run-3eKXK7` on the RTX 3090 exhausted Docker storage during integration. ZooKeeper reported `No space left on device` and engine calibration timed out. A fresh CUDA full suite needs more Docker headroom. CPU aggregation requires all four current attestations. [Lane evidence](attestations/) |
 
 ### Shared closure runs
 
@@ -86,6 +86,7 @@ commit, or an outcome — the account of how a run went belongs to nothing in th
 | 4 | `linux-gpu` | `infernix test all` + native-amd64 `linux-cpu` full suite | `eccbf5cf9e8030990cd4621b430f7b40a14b5936` + uncommitted changes; source inventory SHA-256 `a7c63a7a3e64903cada5725ff9c48bf550f129d159106010a00e646fd41b532f` | PASS; GPU `run-WTUai9` 72/72 checks, CPU `run-SObURQ` 71/71 checks |
 | 7 | `linux-gpu` | `infernix test all` + native-amd64 `linux-cpu` full suite | `eccbf5cf9e8030990cd4621b430f7b40a14b5936` + uncommitted changes; source inventory SHA-256 `a7c63a7a3e64903cada5725ff9c48bf550f129d159106010a00e646fd41b532f` | PASS; GPU `run-WTUai9` 72/72 checks, CPU `run-SObURQ` 71/71 checks |
 | 10 | `linux-gpu` | `infernix test all` + native-amd64 `linux-cpu` full suite | `eccbf5cf9e8030990cd4621b430f7b40a14b5936` + uncommitted changes; source inventory SHA-256 `a7c63a7a3e64903cada5725ff9c48bf550f129d159106010a00e646fd41b532f` | PASS; GPU `run-WTUai9` 72/72 checks, CPU `run-SObURQ` 71/71 checks |
+| 11 | `linux-cpu` (native amd64) | `infernix test all` + `internal export-release-attestation` | candidate SHA-256 `1731713711b26443b47acdc914021bf744f09b53589fc274fbad3b9cbd2e1ed3` | PASS; CPU `run-KlaI7b` 72/72 checks, receipt verified |
 
 ## Cadence Rule
 

@@ -31,14 +31,14 @@ Merge committed per-lane attestations. Reject a missing lane, mismatched candida
 ### Remaining Work
 
 The current candidate is `1731713711b26443b47acdc914021bf744f09b53589fc274fbad3b9cbd2e1ed3`.
-The retained CUDA, native amd64 CPU, and native arm64 CPU attestations cover candidate
+The [native amd64 CPU attestation](attestations/linux-cpu-x86_64.json) covers this candidate.
+The retained CUDA and native arm64 CPU attestations cover candidate
 `cd3b3b3f4db644d2606cbdcb43a60469c5a7edce4e6603e4407460355bbfa894`. [Attestations](attestations/)
 
 - Run the Apple Silicon and native arm64 Linux CPU full suites for the current candidate and export both attestations.
-- Run the native amd64 Linux CPU full suite on a host with enough Docker storage to build the
-  launcher and run the Kind harness, then export the attestation. See the validation-only storage
+- Rerun the native amd64 CUDA full suite with Docker space for registry verification, engine images,
+  staged weights and inference, then export the attestation. See the validation-only storage
   blocker in [Wave V11](cohort-validation-waves.md#wave-table).
-- Run the native amd64 CUDA full suite on a supported NVIDIA device and export the attestation.
 - Run `infernix internal verify-release-attestations` on native Linux CPU over the four attestations
   and record the outcome in wave V11.
 
