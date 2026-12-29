@@ -35,7 +35,10 @@ The retained CUDA, native amd64 CPU, and native arm64 CPU attestations cover can
 `cd3b3b3f4db644d2606cbdcb43a60469c5a7edce4e6603e4407460355bbfa894`. [Attestations](attestations/)
 
 - Run the Apple Silicon and native arm64 Linux CPU full suites for the current candidate and export both attestations.
-- Run the native amd64 CUDA and native amd64 Linux CPU full suites for the current candidate and export both attestations. This pair requires a CUDA-capable amd64 host.
+- Run the native amd64 Linux CPU full suite on a host with enough Docker storage to build the
+  launcher and run the Kind harness, then export the attestation. See the validation-only storage
+  blocker in [Wave V11](cohort-validation-waves.md#wave-table).
+- Run the native amd64 CUDA full suite on a supported NVIDIA device and export the attestation.
 - Run `infernix internal verify-release-attestations` on native Linux CPU over the four attestations
   and record the outcome in wave V11.
 

@@ -26,7 +26,7 @@
 
 | Wave | Phase | Chosen accelerator | Paired lane | Gate | State |
 |------|-------|--------------------|-------------|------|-------|
-| V11 | 11 | CPU aggregation | native linux-cpu | 11.1 | Fresh evidence pending on all four lanes. The native amd64 CUDA and CPU pair requires a CUDA-capable amd64 host. [Prior candidate attestations](attestations/) |
+| V11 | 11 | CPU aggregation | native linux-cpu | 11.1 | Apple Silicon is missing. Native arm64 CPU, native amd64 CPU, and CUDA attestations cover the prior candidate. On the native amd64 i7-4790K host, the launcher build was stopped during CPU framework installation with about 7 GiB of Docker disk space free, before `infernix test all` started. CUDA requires an amd64 host with a supported NVIDIA device. [Retained attestations](attestations/) |
 
 ### Shared closure runs
 
