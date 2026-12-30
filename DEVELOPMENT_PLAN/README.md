@@ -15,8 +15,9 @@ govern this plan.
 
 Apple Silicon and native arm64 Linux CPU verified through Phase 9 on the same frozen source.
 Native amd64 CUDA and native amd64 Linux CPU verified Phases 2, 4, 7, and 10 on one frozen source.
-Phase 11 has verified native amd64 Linux CPU evidence for the current candidate. Apple Silicon,
-native arm64 Linux CPU and native amd64 CUDA remain open. [Wave V11](cohort-validation-waves.md#wave-table)
+Phase 11 verified CUDA and native amd64 CPU on the same candidate. Phase 12 pairs Apple Silicon
+with native arm64 Linux CPU. Phase 13 verifies the recorded set on that same arm64 CPU host.
+[Release waves](cohort-validation-waves.md#wave-table)
 
 ## Document Index
 
@@ -37,8 +38,10 @@ native arm64 Linux CPU and native amd64 CUDA remain open. [Wave V11](cohort-vali
 | [phase-8-zero-tracked-dhall-config-and-eager-model-cache.md](phase-8-zero-tracked-dhall-config-and-eager-model-cache.md) | Adopt the hostbootstrap Dhall doctrine: zero version-controlled `.dhall`, the binary as sole generator of every `.dhall` (incl. ConfigMap/Secret bodies; Helm only embeds a string), explicit `init` / `test init` creation with ordinary commands failing fast when config is missing and Apple bootstrap `up` explicitly running `init --if-missing`, a test harness that generates/runs/deletes the runtime config, and eager coordinator model-cache staging from the mounted `infernix.dhall` |
 | [phase-9-access-control-and-monitoring.md](phase-9-access-control-and-monitoring.md) | Role-based access control and monitoring: the admin (cluster-wide operator consoles + monitoring) vs. user (own chat/artifacts/files + personal dashboard) split, Keycloak admin role + JWT role claim, edge admin authorization with ungated-route closure, admin/personal dashboards, per-user MinIO STS defense-in-depth, and the Apple host-worker loopback data-plane invariant |
 | [phase-10-cuda-conformance.md](phase-10-cuda-conformance.md) | Verify CUDA on the release candidate |
-| [phase-11-release-evidence.md](phase-11-release-evidence.md) | Verify compatible native-lane release evidence |
-| [attestations](attestations/) | Exported per-lane release attestations consumed by wave V11 |
+| [phase-11-release-evidence.md](phase-11-release-evidence.md) | Validate the CUDA and amd64 CPU pair |
+| [phase-12-apple-release-evidence.md](phase-12-apple-release-evidence.md) | Validate the Apple Silicon and arm64 CPU pair |
+| [phase-13-arm64-release-verification.md](phase-13-arm64-release-verification.md) | Verify the release on native arm64 Linux CPU |
+| [attestations](attestations/) | Exported per-lane release evidence |
 | [legacy-tracking-for-deletion.md](legacy-tracking-for-deletion.md) | Explicit cleanup and removal ledger |
 
 ## Status Vocabulary
@@ -174,7 +177,9 @@ trust the phase document.
 | 8 | Done | Verified staging-failure isolation and admission of late-staged weights. [Phase 8](phase-8-zero-tracked-dhall-config-and-eager-model-cache.md) |
 | 9 | Done | Verified admin-only failure attribution and cross-tenant generated-object denial. [Phase 9](phase-9-access-control-and-monitoring.md) |
 | 10 | Done | Verified CUDA release device evidence and controls. [Phase 10](phase-10-cuda-conformance.md) |
-| 11 | Active | 11.1 aggregation is implemented. Native amd64 CPU passed, and the native arm64 verifier rejected the missing Apple lane. Apple Silicon, native arm64 CPU and CUDA full-suite evidence remain pending. [Phase 11](phase-11-release-evidence.md) |
+| 11 | Done | CUDA and native amd64 CPU passed on one candidate. [Phase 11](phase-11-release-evidence.md) |
+| 12 | Active | Apple Silicon and native arm64 Linux CPU require full validation on the Phase 11 candidate. [Phase 12](phase-12-apple-release-evidence.md) |
+| 13 | Blocked | Awaiting both pairs for native arm64 CPU verification. [Phase 13](phase-13-arm64-release-verification.md) |
 
 ## Canonical Outcome
 
@@ -294,7 +299,9 @@ The target platform closes around these rules; the current gaps are owned above:
 | 8 | 0-7 | adopts the hostbootstrap Dhall doctrine on top of the whole platform: zero version-controlled `.dhall`, the binary as sole generator of every `.dhall` (including ConfigMap/Secret bodies), explicit `init` / `test init` creation with ordinary commands failing fast when config is missing, the Apple bootstrap `up` wrapper explicitly running `init --if-missing`, a test harness that generates/runs/deletes the runtime config, and eager coordinator model-cache staging driven by the mounted `infernix.dhall`. |
 | 9 | 0-8 | adds the role-based access-control and monitoring surface on top of the whole demo platform: the Keycloak `infernix-admin` realm role + JWT `realm_access.roles` claim, the edge admin `SecurityPolicy` (a valid JWT is necessary but not sufficient for cluster-wide surfaces) plus ungated-route closure, the backend admin gate + admin cluster-wide monitoring panel, the per-user personal dashboard, per-user MinIO STS defense-in-depth, and the enforced Apple host-worker loopback data-plane invariant. Every dependency edge references an equal-or-lower-numbered phase, so the forward-only DAG holds — and since Sprint 0.25 that invariant covers ownership and evidence as well as blocker edges, checked mechanically rather than read for. |
 | 10 | 0–9 | Validates the release candidate on CUDA and its native CPU pair. |
-| 11 | 0–10 | Aggregates compatible committed per-lane evidence on native CPU. |
+| 11 | 0–10 | Records the CUDA and native amd64 CPU pair for one candidate. |
+| 12 | 11 | Uses the frozen candidate for Apple Silicon and native arm64 CPU. |
+| 13 | 11–12 | Consumes both pairs on the native arm64 CPU host. |
 
 ## Cross-References
 

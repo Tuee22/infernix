@@ -52,12 +52,10 @@ surface the repository no longer has.
 The architecture below is the target contract. [README.md](README.md#current-phase-overview) owns
 phase status and the current finding-to-sprint map. Apple Silicon and native arm64 Linux CPU have
 verified the owner prefix through Phase 9. Native amd64 CUDA and native amd64 Linux CPU have
-verified Phases 2, 4, 7, and 10. Phase 11 has a verified native amd64 CPU attestation for the current
-candidate. Its verifier ran on native arm64 CPU and rejected the missing Apple lane. Apple Silicon,
-native arm64 CPU and CUDA full-suite evidence remain open. [Wave V11](cohort-validation-waves.md#wave-table)
-The phase index assigns the engine, browser, eager
-staging and authorization cases to their earliest owners. Release evidence is collected on the CUDA
-wave and aggregated on native CPU.
+verified Phases 2, 4, 7, and 10.
+Phase 11 verified CUDA and native amd64 CPU on the same candidate. Phase 12 pairs Apple Silicon
+with native arm64 Linux CPU. Phase 13 verifies the recorded set on that same arm64 CPU host.
+[Release waves](cohort-validation-waves.md#wave-table)
 
 Sprint 1.62 verifies each selected cohort receipt through its phase ownership bound; its sign-off is
 recorded in [Recorded Attestations](cohort-validation-waves.md#recorded-attestations).
@@ -68,7 +66,7 @@ not hydrated model state, a matching prefix hash is not an engine KV cache, rank
 `IO` does not prove lifetime containment, and AST checks cannot prove that output came from a model.
 
 [Open waves](cohort-validation-waves.md#wave-table) separate code-side closure from the chosen
-accelerator plus `linux-cpu` sign-off. Release qualification uses the refreshed owner-scoped waves, a CUDA candidate wave and native CPU aggregation.
+accelerator plus `linux-cpu` sign-off. Release qualification uses the refreshed owner-scoped waves, two native pairs and final verification on arm64 Linux CPU.
 Each retained attestation applies to its recorded scope. The
 [deletion ledger](legacy-tracking-for-deletion.md) names only still-existing
 shortcut or compatibility surfaces awaiting removal.

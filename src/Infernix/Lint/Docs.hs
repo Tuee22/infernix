@@ -163,7 +163,9 @@ phaseDocs =
     "DEVELOPMENT_PLAN/phase-8-zero-tracked-dhall-config-and-eager-model-cache.md",
     "DEVELOPMENT_PLAN/phase-9-access-control-and-monitoring.md",
     "DEVELOPMENT_PLAN/phase-10-cuda-conformance.md",
-    "DEVELOPMENT_PLAN/phase-11-release-evidence.md"
+    "DEVELOPMENT_PLAN/phase-11-release-evidence.md",
+    "DEVELOPMENT_PLAN/phase-12-apple-release-evidence.md",
+    "DEVELOPMENT_PLAN/phase-13-arm64-release-verification.md"
   ]
 
 -- | The non-phase plan documents whose relative links are validated.

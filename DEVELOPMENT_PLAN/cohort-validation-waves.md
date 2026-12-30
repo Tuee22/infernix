@@ -26,9 +26,29 @@
 
 | Wave | Phase | Chosen accelerator | Paired lane | Gate | State |
 |------|-------|--------------------|-------------|------|-------|
-| V11 | 11 | CPU aggregation | native linux-cpu | 11.1 | Native amd64 CPU verified for the current candidate. Apple Silicon evidence is missing, and native arm64 CPU and CUDA cover the prior candidate. A current CUDA attestation requires a native amd64 NVIDIA host with Docker headroom. CUDA run `run-3eKXK7` on the RTX 3090 exhausted Docker storage during integration. ZooKeeper reported `No space left on device` and engine calibration timed out. CPU aggregation requires all four current attestations. [Current candidate checks](#v11-current-candidate-checks), [lane evidence](attestations/) |
+| V12 | 12 | apple-silicon | native arm64 linux-cpu | 12.1 | Validation-only hardware gate on Apple Silicon. Run both full suites on the frozen candidate. |
+| V13 | 13 | CPU aggregation | native arm64 linux-cpu | 13.1 | Stay on the V12 host and verify all four committed records on native arm64 CPU. |
 
-### V11 current candidate checks
+### Release evidence
+
+Keep the verified amd64 source frozen. Transfer the checkout with the amd64 records once to the V12 host.
+Keep the V12 CPU launcher for V13. Changes under `DEVELOPMENT_PLAN/` are excluded from the
+candidate digest. The phase registry in `src/Infernix/Lint/Docs.hs` participates in that digest.
+
+Candidate `6e7c5433a13d2d87f1109d33be4c8926135a34a7db84456f3e782e1214cb13db` has verified
+[CUDA](attestations/linux-gpu-x86_64.json) and [amd64 CPU](attestations/linux-cpu-x86_64.json)
+records. The Apple record is missing and the retained arm64 CPU record covers an older source.
+
+The first CUDA image failed file lint on trailing whitespace in the overview. The corrected image
+passed file, docs and plan lint and the separate docs check. Native amd64 CPU run `run-6vVx1v`
+failed calibration at 198 MiB of headroom against the 256 MiB settlement reserve and skipped the
+conversation group. The full rerun `run-T9U012` reached 300 MiB and passed both groups.
+
+### Prior candidate checks
+
+Candidate `1731713711b26443b47acdc914021bf744f09b53589fc274fbad3b9cbd2e1ed3`
+passed native amd64 CPU. The native arm64 CPU verifier rejected the missing Apple lane. CUDA run `run-3eKXK7` exhausted Docker storage on the RTX 3090 during
+integration. ZooKeeper reported `No space left on device` and engine calibration timed out.
 
 Apple Silicon run `run-WuPBPd` passed all 10 lint and 31 unit checks. The Apple integration
 coordinator image and native arm64 Linux launcher builds both reported a 1,952 MiB toolchain
@@ -46,14 +66,14 @@ was stopped. Both local full-suite attestations remain pending.
 One pair of full-suite runs on one frozen source can discharge the ready waves assigned to that accelerator and CPU architecture. Run the machine-independent gates in numerical order. For ready Apple waves V1–V9, run `infernix test all` on `apple-silicon` and native `linux-cpu` and verify each receipt
 through the phase seeking closure. Append an attestation row for each phase whose bounded inventory
 passes on both lanes. A failed later-owned group keeps its own wave open according to Section Q's
-owner scope. A CUDA wave uses the native CUDA launcher and its amd64 CPU pair. V11 runs on CPU and consumes compatible committed per-lane attestations. A new candidate invalidates evidence for affected inputs.
+owner scope. A CUDA wave uses the native CUDA launcher and its amd64 CPU pair. V13 consumes committed per-lane attestations on native arm64 CPU. A new candidate invalidates evidence for affected inputs.
 
 On a 16 GiB Apple host the Apple lane needs Sprint 4.51's calibrated budget floors in the frozen
 source: the unmodified floor needs a VM of at most 4 GiB for the host build and about 12 GiB or more
 for the in-VM image build. That is a property of the source the run is taken on, not a dependency of
 one wave on another wave's closure.
 
-Accelerator wave rows remain open until both required lanes verify the same frozen implementation. V11 verifies compatible committed evidence on CPU. The paired
+Accelerator wave rows remain open until both required lanes verify the same frozen implementation. V13 verifies compatible committed evidence on CPU. The paired
 CPU lane is native arm64 or amd64 as recorded by the actual run. Hardware sign-off remains
 independent from the next phase's implementation gate.
 
@@ -99,6 +119,7 @@ commit, or an outcome — the account of how a run went belongs to nothing in th
 | 4 | `linux-gpu` | `infernix test all` + native-amd64 `linux-cpu` full suite | `eccbf5cf9e8030990cd4621b430f7b40a14b5936` + uncommitted changes; source inventory SHA-256 `a7c63a7a3e64903cada5725ff9c48bf550f129d159106010a00e646fd41b532f` | PASS; GPU `run-WTUai9` 72/72 checks, CPU `run-SObURQ` 71/71 checks |
 | 7 | `linux-gpu` | `infernix test all` + native-amd64 `linux-cpu` full suite | `eccbf5cf9e8030990cd4621b430f7b40a14b5936` + uncommitted changes; source inventory SHA-256 `a7c63a7a3e64903cada5725ff9c48bf550f129d159106010a00e646fd41b532f` | PASS; GPU `run-WTUai9` 72/72 checks, CPU `run-SObURQ` 71/71 checks |
 | 10 | `linux-gpu` | `infernix test all` + native-amd64 `linux-cpu` full suite | `eccbf5cf9e8030990cd4621b430f7b40a14b5936` + uncommitted changes; source inventory SHA-256 `a7c63a7a3e64903cada5725ff9c48bf550f129d159106010a00e646fd41b532f` | PASS; GPU `run-WTUai9` 72/72 checks, CPU `run-SObURQ` 71/71 checks |
+| 11 | `linux-gpu` | `infernix test all` + native-amd64 `linux-cpu` full suite | candidate SHA-256 `6e7c5433a13d2d87f1109d33be4c8926135a34a7db84456f3e782e1214cb13db` | PASS; RTX 3090 `run-Yii69j` 73/73, amd64 CPU `run-T9U012` 72/72 |
 | 11 | `linux-cpu` (native amd64) | `infernix test all` + `internal export-release-attestation` | candidate SHA-256 `1731713711b26443b47acdc914021bf744f09b53589fc274fbad3b9cbd2e1ed3` | PASS; CPU `run-KlaI7b` 72/72 checks, receipt verified |
 
 ## Cadence Rule
@@ -123,7 +144,7 @@ available cohort during the active wave and record only the phase's chosen accel
 The Wave Table is the sole open-cohort index. Phase 0 has no accelerator gate.
 Phase status remains in [README.md](README.md#current-phase-overview).
 
-The Phase 7 row for Apple run `run-o3gQ8b` and CPU run `run-JuzbKG` is the recorded attestation for 7.30–7.34. Apple run `run-XjRVkr` and CPU run `run-XxWduu` cover recovery and generated results for 7.35–7.36. The recorded CUDA and native amd64 CPU browser pass predates these criteria. No release-candidate coverage is asserted until V11 verifies compatible inputs and required per-row outcomes.
+The Phase 7 row for Apple run `run-o3gQ8b` and CPU run `run-JuzbKG` is the recorded attestation for 7.30–7.34. Apple run `run-XjRVkr` and CPU run `run-XxWduu` cover recovery and generated results for 7.35–7.36. The recorded CUDA and native amd64 CPU browser pass predates these criteria. No release-candidate coverage is asserted until V13 verifies compatible inputs and required per-row outcomes.
 
 For new closure evidence, append a compact attestation recording the tested source or build, lane and device context, checks performed, and outcomes. Agents rebuild packages and images as appropriate before testing each lane. A skipped required check blocks closure. Detailed receipts and logs are optional after the run; an attestation depends on trust in the runner.
 
