@@ -96,8 +96,8 @@ import Infernix.Cluster.Invoke qualified as Invoke
 import Infernix.Config (ControlPlaneContext (..), Paths (..), controlPlaneContext, discoverPaths, runtimeConfigPath, targetRuntimeModeForExecutionContext, testConfigPath)
 import Infernix.DemoConfig.Internal (decodeDemoConfigFile)
 import Infernix.Error (finallyPreservingPrimary, onExceptionPreservingPrimary)
-import Infernix.Models (allMatrixRowIds, catalogForMode, resultFamilyForDescriptor, usesCpuWorkerExecution)
-import Infernix.Types (DemoConfig (configRuntimeMode), ModelDescriptor (matrixRowId, modelId, runtimeLane), RuntimeLane (..), RuntimeMode (..), parseRuntimeMode, resultFamilyId, runtimeModeId)
+import Infernix.Models (allMatrixRowIds, catalogForMode, engineBindingForSelectedEngine, resultFamilyForDescriptor, usesCpuWorkerExecution)
+import Infernix.Types (DemoConfig (configRuntimeMode), EngineBinding (engineBindingAdapterId), ModelDescriptor (matrixRowId, modelId, runtimeLane, selectedEngine), RuntimeLane (..), RuntimeMode (..), parseRuntimeMode, resultFamilyId, runtimeModeId)
 import Infernix.Validation.Schedule (CheckOutcome (..), measureCheck, prerequisiteRefusal, runScheduledChecks, tryExecution)
 import System.Directory (copyFile, createDirectoryIfMissing, doesDirectoryExist, doesFileExist, doesPathExist, removeFile)
 import System.Environment (getExecutablePath)
@@ -402,6 +402,9 @@ releaseDeviceBackend model =
   case runtimeLane model of
     AppleSiliconHost
       | usesCpuWorkerExecution model -> "WORKER_BACKEND_CPU"
+      | Just binding <- engineBindingForSelectedEngine AppleSilicon (selectedEngine model),
+        engineBindingAdapterId binding `elem` ["llama-cpp-cli", "whisper-cpp-cli", "mlx-native"] ->
+          "WORKER_BACKEND_METAL"
       | otherwise -> "WORKER_BACKEND_MPS"
     KindLinuxCpu -> "WORKER_BACKEND_CPU"
     KindLinuxGpuGpu -> "WORKER_BACKEND_CUDA"

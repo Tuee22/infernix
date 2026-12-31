@@ -4195,6 +4195,22 @@ runReleaseEvidenceAssertions = do
           first : rest -> change first : rest
           [] -> []
     assert (accept == Right ()) ("the complete release report is accepted: " <> show accept)
+    when (lane == AppleSilicon) $ do
+      let expectedAppleBackends =
+            [ ("llm-smollm2-safetensors", "WORKER_BACKEND_MPS"),
+              ("llm-tinyllama-gguf", "WORKER_BACKEND_METAL"),
+              ("llm-qwen15-mlx", "WORKER_BACKEND_METAL"),
+              ("speech-whisper-small", "WORKER_BACKEND_METAL"),
+              ("audio-demucs-htdemucs", "WORKER_BACKEND_MPS")
+            ]
+          reportMpsForTinyLlama entry
+            | Validation.releaseModel entry == "llm-tinyllama-gguf" = entry {Validation.releaseBackend = "WORKER_BACKEND_MPS"}
+            | otherwise = entry
+      forM_ expectedAppleBackends $ \(model, expectedBackend) ->
+        assert
+          ([Validation.releaseBackend entry | entry <- rows, Validation.releaseModel entry == model] == [expectedBackend])
+          ("the Apple release report requires " <> Text.unpack expectedBackend <> " for " <> Text.unpack model)
+      refuse (map reportMpsForTinyLlama rows) controls "an MPS observation refuses for the native Metal TinyLlama row"
     assert
       (("accelerator-loss" `elem` Validation.releaseControlIds lane) == (lane /= LinuxCpu))
       "only an accelerator lane requires a device-loss control"

@@ -53,8 +53,9 @@ The architecture below is the target contract. [README.md](README.md#current-pha
 phase status and the current finding-to-sprint map. Apple Silicon and native arm64 Linux CPU have
 verified the owner prefix through Phase 9. Native amd64 CUDA and native amd64 Linux CPU have
 verified Phases 2, 4, 7, and 10.
-Phase 11 verified CUDA and native amd64 CPU on the same candidate. Phase 12 pairs Apple Silicon
-with native arm64 Linux CPU. Phase 13 verifies the recorded set on that same arm64 CPU host.
+Phase 11 requires CUDA and native amd64 CPU validation on the candidate with the corrected backend
+verifier. Phase 12 pairs Apple Silicon with native arm64 Linux CPU on that candidate. Phase 13
+verifies the recorded set on the arm64 CPU host.
 [Release waves](cohort-validation-waves.md#wave-table)
 
 Sprint 1.62 verifies each selected cohort receipt through its phase ownership bound; its sign-off is

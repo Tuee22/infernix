@@ -26,40 +26,32 @@
 
 | Wave | Phase | Chosen accelerator | Paired lane | Gate | State |
 |------|-------|--------------------|-------------|------|-------|
-| V12 | 12 | apple-silicon | native arm64 linux-cpu | 12.1 | Validation-only hardware gate on Apple Silicon. Run both full suites on the frozen candidate. |
+| V11 | 11 | linux-gpu | native amd64 linux-cpu | 11.2 | Run both full suites and export the amd64 records on the corrected candidate. |
+| V12 | 12 | apple-silicon | native arm64 linux-cpu | 12.1 | Await the V11 pair and run both full suites on its candidate. |
 | V13 | 13 | CPU aggregation | native arm64 linux-cpu | 13.1 | Stay on the V12 host and verify all four committed records on native arm64 CPU. |
 
 ### Release evidence
 
-Keep the verified amd64 source frozen. Transfer the checkout with the amd64 records once to the V12 host.
+Freeze the corrected source at V11. Transfer the checkout with the amd64 records once to the V12 host.
 Keep the V12 CPU launcher for V13. Changes under `DEVELOPMENT_PLAN/` are excluded from the
 candidate digest. The phase registry in `src/Infernix/Lint/Docs.hs` participates in that digest.
 
-Candidate `6e7c5433a13d2d87f1109d33be4c8926135a34a7db84456f3e782e1214cb13db` has verified
+Sprint 11.1 candidate `6e7c5433a13d2d87f1109d33be4c8926135a34a7db84456f3e782e1214cb13db` has verified
 [CUDA](attestations/linux-gpu-x86_64.json) and [amd64 CPU](attestations/linux-cpu-x86_64.json)
-records. The Apple record is missing and the retained arm64 CPU record covers an older source.
+records. Sprint 11.2 requires both amd64 records for the candidate with the corrected verifier.
+The Sprint 11.2 candidate is `4d04aab8b470064bdf93d11289e20ae684adce8c5376c4c36c61109d150abd4b`.
+On a 16 GiB Apple host, the calibrated host and VM toolchain floors each require at least
+6 GiB of effective memory in their respective contexts. A 4 GiB Colima VM cannot fund the
+coordinator or Linux launcher build account.
 
-The first CUDA image failed file lint on trailing whitespace in the overview. The corrected image
-passed file, docs and plan lint and the separate docs check. Native amd64 CPU run `run-6vVx1v`
-failed calibration at 198 MiB of headroom against the 256 MiB settlement reserve and skipped the
-conversation group. The full rerun `run-T9U012` reached 300 MiB and passed both groups.
+| Open gate | Lane and device | Run | Outcome |
+|-----------|-----------------|-----|---------|
+| V11 code-side | `apple-silicon`, M1 | `run-BWQsBa`, `run-1hSSPY` | 10/10 lint and 31/31 unit checks passed on the corrected candidate. |
+| V12 | `apple-silicon`, M1 | `run-XtfXww` | 56 passed, 7 failed, 9 skipped. Native runner artifacts absent for TinyLlama, Whisper and MLX. Browser generated-artifact check failed. The remaining browser checks were interrupted during recovery. |
+| V12 | `apple-silicon`, M1 | `run-uCKR4L` | 60 passed, 1 failed, 11 skipped. Integration catalog passed after native runner provisioning. The release verifier expected MPS for TinyLlama's observed Metal result. Browser checks were interrupted after the release failure. |
 
-### Prior candidate checks
-
-Candidate `1731713711b26443b47acdc914021bf744f09b53589fc274fbad3b9cbd2e1ed3`
-passed native amd64 CPU. The native arm64 CPU verifier rejected the missing Apple lane. CUDA run `run-3eKXK7` exhausted Docker storage on the RTX 3090 during
-integration. ZooKeeper reported `No space left on device` and engine calibration timed out.
-
-Apple Silicon run `run-WuPBPd` passed all 10 lint and 31 unit checks. The Apple integration
-coordinator image and native arm64 Linux launcher builds both reported a 1,952 MiB toolchain
-account on a 4 GiB Colima VM, below the 3,072 MiB minimum. The Apple run was stopped after the
-integration build failed.
-
-The native arm64 launcher build passed with a 15 GiB VM. On image
-`sha256:609d9a1ab83a03aaa3d28da7e5770f6ddee22b1080ebcfdb8a0fe50ae12afbd6`,
-`infernix internal verify-release-attestations` rejected the retained set because the Apple
-lane is missing. Native arm64 CPU run `run-heK6JK` passed files, docs, and plan lint before it
-was stopped. Both local full-suite attestations remain pending.
+V12 requires a full Apple rerun with [native runner provisioning](phase-12-apple-release-evidence.md#validation)
+and the corrected verifier.
 
 ### Shared closure runs
 
@@ -67,11 +59,6 @@ One pair of full-suite runs on one frozen source can discharge the ready waves a
 through the phase seeking closure. Append an attestation row for each phase whose bounded inventory
 passes on both lanes. A failed later-owned group keeps its own wave open according to Section Q's
 owner scope. A CUDA wave uses the native CUDA launcher and its amd64 CPU pair. V13 consumes committed per-lane attestations on native arm64 CPU. A new candidate invalidates evidence for affected inputs.
-
-On a 16 GiB Apple host the Apple lane needs Sprint 4.51's calibrated budget floors in the frozen
-source: the unmodified floor needs a VM of at most 4 GiB for the host build and about 12 GiB or more
-for the in-VM image build. That is a property of the source the run is taken on, not a dependency of
-one wave on another wave's closure.
 
 Accelerator wave rows remain open until both required lanes verify the same frozen implementation. V13 verifies compatible committed evidence on CPU. The paired
 CPU lane is native arm64 or amd64 as recorded by the actual run. Hardware sign-off remains

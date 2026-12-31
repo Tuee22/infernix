@@ -15,8 +15,9 @@ govern this plan.
 
 Apple Silicon and native arm64 Linux CPU verified through Phase 9 on the same frozen source.
 Native amd64 CUDA and native amd64 Linux CPU verified Phases 2, 4, 7, and 10 on one frozen source.
-Phase 11 verified CUDA and native amd64 CPU on the same candidate. Phase 12 pairs Apple Silicon
-with native arm64 Linux CPU. Phase 13 verifies the recorded set on that same arm64 CPU host.
+The corrected release verifier requires a fresh CUDA and native amd64 CPU pair in Phase 11.
+Phase 12 pairs Apple Silicon with native arm64 Linux CPU on that candidate. Phase 13 verifies the
+recorded set on the arm64 CPU host.
 [Release waves](cohort-validation-waves.md#wave-table)
 
 ## Document Index
@@ -177,8 +178,8 @@ trust the phase document.
 | 8 | Done | Verified staging-failure isolation and admission of late-staged weights. [Phase 8](phase-8-zero-tracked-dhall-config-and-eager-model-cache.md) |
 | 9 | Done | Verified admin-only failure attribution and cross-tenant generated-object denial. [Phase 9](phase-9-access-control-and-monitoring.md) |
 | 10 | Done | Verified CUDA release device evidence and controls. [Phase 10](phase-10-cuda-conformance.md) |
-| 11 | Done | CUDA and native amd64 CPU passed on one candidate. [Phase 11](phase-11-release-evidence.md) |
-| 12 | Active | Apple Silicon and native arm64 Linux CPU require full validation on the Phase 11 candidate. [Phase 12](phase-12-apple-release-evidence.md) |
+| 11 | Active | The corrected verifier requires fresh CUDA and native amd64 CPU attestations. [Phase 11](phase-11-release-evidence.md) |
+| 12 | Blocked | Awaiting the refreshed Phase 11 pair before Apple Silicon and native arm64 Linux CPU validation. [Phase 12](phase-12-apple-release-evidence.md) |
 | 13 | Blocked | Awaiting both pairs for native arm64 CPU verification. [Phase 13](phase-13-arm64-release-verification.md) |
 
 ## Canonical Outcome
