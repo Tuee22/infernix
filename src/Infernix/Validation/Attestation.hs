@@ -143,7 +143,7 @@ exportLaneAttestation receiptRoot destination = do
         }
   putStrLn ("lane attestation: " <> target)
 
--- | Merge the committed attestations against the source this binary runs from.
+-- | Check the supplied attestations against the source this binary runs from.
 verifyReleaseAttestations :: FilePath -> IO ()
 verifyReleaseAttestations directory = do
   paths <- discoverPaths

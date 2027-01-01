@@ -480,7 +480,7 @@ negative mutation controls; static lints and a rendered container are not a sema
 Required successful cases fail on `status=failed`; independently expected capacity cases surface through
 typed `InferenceError.ModelMemoryLimitExceeded`, not through successful inline output (canonical home:
 [../architecture/bounded_inference_memory.md](../architecture/bounded_inference_memory.md)). Real
-output is attested per accelerator, and the union across the three substrate catalogs covers every
+output is checked on each selected accelerator, and the union across the three substrate catalogs covers every
 README matrix
 row even though no single substrate carries all 19 rows.
 

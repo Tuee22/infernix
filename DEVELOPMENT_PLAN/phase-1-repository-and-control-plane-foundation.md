@@ -2623,8 +2623,8 @@ yet eliminated:
 
 ### Validation
 
-- a `linux-cpu` `infernix test all` from a clean slot that exits **0**, which is also the run the cohort
-  needs, so the fix and the attestation are the same run
+- a `linux-cpu` `infernix test all` from a clean slot that exits **0** and covers both the fix
+  and the CPU side of the cohort validation
 - the Apple lane, which runs the same harness wrapper and must not regress
 - the operator's `./infernix.dhall` intact and no `.harness-backup` left behind afterwards
 
@@ -3415,8 +3415,7 @@ lifetime.
   above the bound is listed as later-owned with its own outcome and is never consulted, and an
   altered owner tag fails verification.
 - Keep the aggregate exit status a claim about the whole inventory: `infernix test all` exits
-  non-zero whenever any entry fails, and the attestation row records the closure bound it was
-  verified against.
+  non-zero whenever any entry fails. Report which phase bound was used for scoped verification.
 - Assign each existing integration group its owner from the phase whose sprint introduced the
   behavior it proves, and document the assignment rule where the inventory is documented.
 

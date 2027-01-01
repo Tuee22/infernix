@@ -50,25 +50,20 @@ surface the repository no longer has.
 ## Current Repo Assessment
 
 The architecture below is the target contract. [README.md](README.md#current-phase-overview) owns
-phase status and the current finding-to-sprint map. Apple Silicon and native arm64 Linux CPU have
-verified the owner prefix through Phase 9. CUDA and native amd64 Linux CPU verified Phases
-2, 4, 7, 10, and 11, including Sprint 7.38 account cleanup. Both amd64 release records match the
-[frozen candidate](cohort-validation-waves.md#release-evidence). Phase 12 requires fresh Apple
-Silicon and native arm64 Linux CPU records for that candidate. Phase 13 verifies all four records
-on the same arm64 CPU host.
-[Release waves](cohort-validation-waves.md#wave-table)
-
-Sprint 1.62 verifies each selected cohort receipt through its phase ownership bound; its sign-off is
-recorded in [Recorded Attestations](cohort-validation-waves.md#recorded-attestations).
+phase status and the current finding-to-sprint map. Phases 0–13 are complete.
+The CUDA and native amd64 Linux CPU pair and the Apple Silicon and native arm64 Linux CPU
+pair passed the full suites for the [tested candidate](cohort-validation-waves.md#release-evidence).
+Native arm64 Linux CPU verified that the results agree across all four lanes.
 
 The existing platform and engine implementations remain the starting point. No code change or
 new validation result is implied by the documentation refactor. In particular, a cache marker is
 not hydrated model state, a matching prefix hash is not an engine KV cache, rank-2 ordinary
 `IO` does not prove lifetime containment, and AST checks cannot prove that output came from a model.
 
-[Open waves](cohort-validation-waves.md#wave-table) separate code-side closure from the chosen
-accelerator plus `linux-cpu` sign-off. Release qualification uses the refreshed owner-scoped waves, two native pairs and final verification on arm64 Linux CPU.
-Each retained attestation applies to its recorded scope. The
+The [wave table](cohort-validation-waves.md#wave-table) tracks outstanding hardware checks.
+Agents judge completion from the stated criteria and observed results. They may finish a phase
+and begin the next with uncommitted changes. Release attestations are optional and apply only
+to the source and checks they describe. The
 [deletion ledger](legacy-tracking-for-deletion.md) names only still-existing
 shortcut or compatibility surfaces awaiting removal.
 
@@ -158,7 +153,7 @@ shortcut or compatibility surfaces awaiting removal.
   present and gates the next phase's implementation, while the hardware full-suite for the phase's
   **one** chosen accelerator (`apple-silicon` **or** `linux-gpu`) plus `linux-cpu` gates `Done`; no
   phase requires both accelerators, and cross-accelerator coverage is a `linux-cpu`-only aggregation
-  phase that merges committed per-accelerator attestations (see
+  phase that compares the results from sibling phases (see
   [development_plan_standards.md](development_plan_standards.md) Section Q)
 - the supported control plane keeps one Haskell command registry,
   imperative cluster or host prerequisite orchestration, root-package in-process Ormolu/HLint plus

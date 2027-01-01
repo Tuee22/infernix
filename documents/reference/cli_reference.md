@@ -73,8 +73,8 @@
 - `infernix internal linux-host-seed` - prints the decoder-owned Linux image host defaults without reading existing configuration
 - `infernix internal validate-nvidia PATH` - executes the closed NVIDIA fixture inventory in an explicit device context
 - `infernix internal verify-validation-receipt SCOPE PATH [--through-phase PHASE]` - verifies a retained receipt against the execution context, configuration, and required check scope
-- `infernix internal export-release-attestation RECEIPT DIRECTORY` - records one lane's release attestation from a receipt that verifies in full
-- `infernix internal verify-release-attestations DIRECTORY` - merges the committed lane attestations and rejects missing or incompatible release evidence
+- `infernix internal export-release-attestation RECEIPT DIRECTORY` - exports an optional release attestation from a fully verified lane receipt
+- `infernix internal verify-release-attestations DIRECTORY` - checks four supplied lane attestations for compatibility with the current candidate
 - `infernix internal pulsar-roundtrip DEMO_CONFIG_PATH MODEL_ID INPUT_TEXT` - publishes one inference request through Pulsar and waits for the matching result
 - `infernix internal playwright prepare-engine MODEL_ID` - selects the generated model's closed engine deployment under harness ownership
 - `infernix internal playwright generate-artifact USER_ID CONTEXT_ID` - generates a scoped separation artifact for the base browser checks under harness ownership

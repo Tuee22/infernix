@@ -18,10 +18,9 @@ Freeze one candidate on the NVIDIA host and establish both amd64 results before 
 
 ### Deliverables
 
-Run the release controls and retain the model, fixture, device and required-check outcomes for
-each lane. Export verified receipts to `DEVELOPMENT_PLAN/attestations/` with
-`infernix internal export-release-attestation RECEIPT DIRECTORY` in the matching launcher.
-Compare candidate digests and retain both records with the frozen source.
+Run the release controls and compare the candidate identity, model, fixture, device and
+required-check outcomes for the two lanes. To share results, each launcher can optionally
+export a verified receipt with `infernix internal export-release-attestation RECEIPT DIRECTORY`.
 
 ### Validation
 
@@ -40,7 +39,7 @@ None.
 
 **Status**: Done
 **Code-side closure**: Both rebuilt amd64 launchers passed the release backend and attestation unit groups.
-**Cohort gate**: [CUDA](attestations/linux-gpu-x86_64.json) and [native amd64 Linux CPU](attestations/linux-cpu-x86_64.json) verified and exported on one candidate. See [Recorded Attestations](cohort-validation-waves.md#recorded-attestations).
+**Cohort gate**: CUDA and native amd64 Linux CPU passed on the same candidate. See [Recorded Attestations](cohort-validation-waves.md#recorded-attestations).
 **Implementation**: `src/Infernix/Validation.hs`, `test/unit/Spec.hs`
 **Docs to update**: [Testing doctrine](../documents/engineering/testing.md), [wave inventory](cohort-validation-waves.md)
 
@@ -52,15 +51,15 @@ both amd64 results for the candidate that includes the corrected verifier.
 ### Deliverables
 
 Require Metal observations for the native Apple llama.cpp, Whisper, and MLX runners. Require MPS
-for the applicable Python adapters. Preserve the existing CPU and CUDA requirements. Export the
-CUDA and native amd64 Linux CPU records from full passing receipts on the corrected candidate.
+for the applicable Python adapters. Preserve the existing CPU and CUDA requirements. Verify both full suites
+on the corrected candidate using the CUDA and native amd64 Linux CPU results.
 
 ### Validation
 
 Run `infernix test lint`, `infernix test unit`, and `infernix docs check` in the supported local
 execution context. Require the release-evidence unit group to accept Metal for the three native
 runners and reject an MPS observation for TinyLlama. Run `./bootstrap/linux-gpu.sh test` and
-`./bootstrap/linux-cpu.sh test` on native amd64 and verify both receipt exports.
+`./bootstrap/linux-cpu.sh test` on native amd64 and verify both receipts.
 
 ### Remaining Work
 

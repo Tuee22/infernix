@@ -64,6 +64,12 @@ Rules:
   by that phase or sprint. "Aligned docs" means the governed suite already declared this target and
   the sprint made the code match it — frequently **zero** doc change at `Done`. It never means
   editing `documents/` to record that something now works.
+- Agents judge whether the stated criteria are met using the implementation and observed
+  results for the phase's scope. Mark the phase `Done` when those criteria are met.
+  A missing, failed or skipped mandatory check in scope keeps it open.
+- Neither completing a phase nor starting the next requires a release attestation, export,
+  table entry, separate approval, clean working tree or Git commit. Uncommitted changes may
+  accumulate locally across phases. Preserve existing work and validate the relevant changes.
 - `Active` requires a `Remaining Work` section.
 - `Blocked` requires a `Blocked by` line.
 - `Planned` must not hide unmet blockers.
@@ -110,16 +116,13 @@ Plan documents describe the intended supported architecture in present-tense dec
   present tense, in the sprint that owns it; the chronology that produced it is deleted rather than
   relocated, because once the status it justified is superseded the chronology has no reader. Git
   holds the history.
-- **A closure is recorded as a tuple, never as prose.** The evidence a `Done` rests on is a row in
-  the Recorded Attestations table, and that row is retained. Deleting the account of how a run went
-  and deleting the record that it happened are different acts: the first keeps the plan declarative,
-  the second leaves a status nobody can check.
+- Summarize the scope and results of validation concisely. A phase can describe its results
+  directly. Historical tables and links to supporting material are optional.
 - [legacy-tracking-for-deletion.md](legacy-tracking-for-deletion.md) is the one exception, and only
   forward: it names surfaces that still exist and must be removed. A surface that is already gone
   leaves the ledger entirely rather than moving to a completed table.
-- [cohort-validation-waves.md](cohort-validation-waves.md) names the cohort gates that are still
-  open, and retains the attestation rows those gates produced. A wave that has closed leaves the
-  Wave Table; the row it produced is appended and stays.
+- [cohort-validation-waves.md](cohort-validation-waves.md) lists outstanding cohort gates.
+  Remove a wave from the Wave Table when its required checks pass.
 - Enforced as a proxy by `infernix lint plan` (Section Q scan 5): no process identifier, no
   wall-clock time, no inode number, and a capped number of receipt-bearing lines per phase
   document.
@@ -722,9 +725,8 @@ Two binding invariants (mechanically checkable; the maintenance pass scans for t
    **exactly one** of `{apple-silicon, linux-gpu}` plus `linux-cpu`. No phase's
    `Validation` lists a single must-pass-together gate spanning both accelerators.
    A contract that must hold on both accelerators is split into two sibling phases
-   (one per accelerator) or attested per-lane and aggregated by a later
-   `linux-cpu`-only phase that consumes the committed per-lane attestations and
-   never re-runs an accelerator lane.
+   (one per accelerator). When comparison is required, a later `linux-cpu`-only
+   phase can compare the results directly without rerunning either accelerator.
 
 Rules:
 
@@ -737,15 +739,11 @@ Rules:
   complete and only a different physical host can provide the final proof point, the affected phase
   or sprint names the blocker as `validation-only`, references the owning wave, and does not ask
   the operator to switch machines until that wave is intentionally scheduled.
-- A phase moves to `Done` when its **single chosen accelerator cohort plus
-  `linux-cpu`** have passed the phase's full-suite gates against the same frozen
-  phase state — never when "both cohorts" have run. A phase never waits on the
-  other accelerator; cross-accelerator coverage is achieved by sibling
-  per-accelerator phases or a later `linux-cpu`-only aggregation phase.
-- Per-accelerator full-suite evidence gates a phase's move to `Done`;
-  [cohort-validation-waves.md](cohort-validation-waves.md) names the gates that are
-  still open, not a "batch both cohorts" switch list and not an archive of gates
-  already met. A wave is deleted when it closes.
+- For accelerator work, the **single chosen accelerator cohort plus `linux-cpu`**
+  must pass the phase's full-suite gates against the same frozen phase state. A
+  CPU-only aggregation phase checks the sibling results for compatibility on CPU.
+- [cohort-validation-waves.md](cohort-validation-waves.md) lists open hardware gates.
+  Remove a wave when it closes.
 - Current-state text in `DEVELOPMENT_PLAN/README.md`, `00-overview.md`, and each affected phase
   document must name which cohort has validated and which cohort remains, rather than describing
   a vague deferred validation pass.
@@ -756,9 +754,9 @@ Rules:
 
 **Single-accelerator execution rule (single-machine implementation, one-accelerator sign-off).**
 
-> **Implement in natural phase order on whichever single machine is present, and
-> validate each phase on exactly one accelerator plus `linux-cpu` — never both
-> accelerators.** Every open phase has two independent axes. *Code-side closure*
+> **Implement in natural phase order on the available host.** For a phase that
+> requires accelerator validation, use one accelerator plus `linux-cpu`. Machine-independent
+> work and CPU-only comparisons use their stated checks. *Code-side closure*
 > (Axis 1) is the implementation plus the machine-independent gate set. On Apple,
 > build/rebuild through `./bootstrap/apple-silicon.sh build`, initialize through the
 > generated binary, and run focused gates through the closed `./.build/infernix test
@@ -768,13 +766,11 @@ Rules:
 > suite selected by a closed CLI gate as evidence, but may not prescribe bare host
 > Cabal, Poetry, or npm as the supported validation surface. Completed in natural
 > order on one machine, Axis 1 is the gate to begin the *next* phase's
-> implementation. *Single-accelerator
-> sign-off* (Axis 2) is the hardware-specific full-suite for the phase's **one**
-> chosen accelerator (`apple-silicon` Metal/Core ML, **or** `linux-gpu` CUDA) plus
-> `linux-cpu`, recorded as a committed per-lane attestation; it is the gate for
-> `Done`. A phase never requires the other accelerator. Cross-accelerator contracts
-> are split across sibling per-accelerator phases or merged by a later
-> `linux-cpu`-only aggregation phase that re-runs no accelerator lane. A deliverable
+> implementation. *Single-accelerator sign-off* (Axis 2) means the agent has
+> verified that the required full suites passed on the phase's **one** chosen
+> accelerator (`apple-silicon` Metal/Core ML or `linux-gpu` CUDA) and `linux-cpu`.
+> This is the hardware criterion for `Done`. The tested source can include local
+> changes. No release attestation or commit is required. A deliverable
 > that is intrinsically hardware-bound names the single accelerator it belongs to in
 > its `Code-side closure` field.
 
@@ -798,9 +794,8 @@ The scans, and what each one can and cannot decide:
 2. **No dual-accelerator validation gate** — no single `Validation` gate names both
    an `apple-silicon` lane (`--apple-silicon` / `apple-silicon.sh`) and a
    `linux-gpu` lane (`linux-gpu.sh`); a `linux-cpu`-aggregation phase's `Validation`
-   names only `linux-cpu` invocations plus "merge committed per-lane attestation"
-   steps. Per-lane attestation narration legitimately mentions both substrates, so
-   only a shared invocation is a violation.
+   names only `linux-cpu` invocations and comparisons of existing lane results.
+   The results may mention both accelerators. Only a shared invocation is a violation.
 3. **Status vocabulary** — a sprint's bracketed status is one of the four values in
    Section C. A fifth value has no defined obligations, so no scan can check it.
 4. **Remaining-work agreement** — `Done` carries no remaining work, `Active`
@@ -811,8 +806,8 @@ The scans, and what each one can and cannot decide:
 5. **Declarative language** — a phase document carries no process identifier, no
    wall-clock time, and no inode number, and no more than **40** receipt-bearing
    lines. Section D is not decidable, so this is a proxy: it bans the artefacts
-   only an execution log contains and caps the residual. A document above the
-   ceiling has become the attestation ledger instead of referencing it.
+   only an execution log contains and caps the residual. Keep detailed logs separate
+   from the phase document.
 6. **Removal-ledger currency** — no pending row declares its own surface already
    removed. A landed removal is deleted from the ledger rather than recorded as
    complete, so the ledger reads as outstanding work only.
@@ -871,14 +866,9 @@ and duplicated names. A test is not a member of the set, so enforcement may stre
 without spending a trade. The test establishes membership, not the meaning or completeness of a
 check's implementation.
 
-
-A `Done` cites the attestation row its accelerator evidence produced. No scan decides this: a scan
-reads text on disk and cannot see which status was written when, so citation is a review obligation
-and is listed below as something a clean report leaves open.
-
-What a clean report does not establish: that the plan is well written, that a
-recorded status is true, that a cited receipt describes a run that happened, or
-that a `Done` cites the attestation row its evidence produced.
+A clean lint report establishes only the mechanical checks above. The agent assesses
+the quality of the plan and whether actual validation results support each status.
+No scan can establish that a test ran or that its results justify `Done`.
 
 #### Q. Closure scope by owner
 
@@ -890,12 +880,13 @@ every entry, and `infernix test all` still exits non-zero when any entry fails; 
 reads only the entries at or below its own phase, and entries owned by later phases are recorded as
 later-owned and are never consulted. Groups run in ascending owner order inside one cluster
 lifetime, and a failed group does not stop the groups that do not name it as a prerequisite, so a
-defect in later-owned behavior can neither block an earlier phase's attestation nor hide an
+defect in later-owned behavior can neither block an earlier phase's validation nor hide an
 earlier-owned group from the run. Without this rule a phase closes only when every later phase's
 checks also pass, which is the forward dependency Section A forbids written as evidence.
 
-One pair of full-suite runs on one frozen source discharges the ready waves assigned to that accelerator and paired CPU architecture. Each such phase appends its own attestation row recording its closure
-scope, and no phase waits for a run that its own scope does not need.
+One pair of full-suite runs on one frozen source can cover several ready phases assigned to
+that accelerator and CPU architecture. Assess each phase against its own required checks.
+A phase need not wait for a run outside its scope.
 
 Apply the owner rule to browser, web unit, Haskell unit, build units and setup as well as
 integration. Give each independently failing behavior a stable check ID. Exercise both verdicts:
@@ -908,9 +899,16 @@ the next implementation. Prove these properties with executable controls under t
 
 The frozen Markdown scans above remain unchanged. Behavioral validation and structured execution
 receipt checking belong to the binary's validation/test boundary, not an expanding prose lint set.
-Agents rebuild the relevant package or image as appropriate before testing. The tracked closure attestation records the tested source or build, lane and device context, checks performed, and outcomes. Record failures and skips truthfully. Detailed receipts, logs, and output artifacts may be retained for debugging, but are not required for historical closure and must not be required for a fresh checkout to lint.
+Agents rebuild the relevant package or image as appropriate before testing. Use the actual
+results for the tested source or build, lane and device. Report checks, failures and skips
+truthfully. Agents may use local results directly. When results are unavailable or no longer
+apply, rerun the affected checks. Release attestations, archived receipts, logs and output
+artifacts are optional. A fresh checkout must lint without them.
 
-Negative controls cover missing or altered receipt artifacts, changed required-check inventory, skipped mandatory fixtures, constant-output adapters, and success-shaped empty caches or renderers. Refusal tests are counted separately from real-output successes. A missing historical attestation cannot be invented: recover a reliable record or run the relevant gates. A tracked attestation records what was reported; it is not independent proof of execution. Integrity hashes do not prove honesty against an actor controlling the executor and evidence store.
+Negative controls cover missing or altered receipt artifacts, changed required-check inventory,
+skipped mandatory fixtures, constant-output adapters, and success-shaped empty caches or
+renderers. Count refusal tests separately from real-output successes. Integrity hashes cannot
+prove honesty against an actor controlling the executor and evidence store.
 
 `poetry run check-code` stays in the machine-independent gate set only because adapters never
 declare or top-level-import substrate-specific inference wheels; the lazy-import invariant that

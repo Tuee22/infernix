@@ -288,7 +288,7 @@ placement contract.
 
 ## Placement evidence
 
-A successful accelerator case records its worker, admitted device and observed backend for the correlated request. Validate backend loss separately. Native CPU runs identify arm64 or amd64 in the attestation.
+A successful accelerator case records its worker, admitted device and observed backend for the correlated request. Validate backend loss separately. Native CPU results identify arm64 or amd64.
 
 ## Cross-References
 

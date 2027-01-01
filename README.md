@@ -1158,7 +1158,9 @@ Follow the [canonical assistant workflow](documents/development/assistant_workfl
 its [Non-Negotiable Rules](documents/development/assistant_workflow.md#non-negotiable-rules).
 
 - use `documents/` for architecture, operator, and development guidance
-- use `DEVELOPMENT_PLAN/` for phase ordering, scope, and closure criteria
+- use `DEVELOPMENT_PLAN/` for phase ordering, scope, and closure criteria. Agents judge whether
+  the criteria are met from the actual results. They can finish a phase and begin the next
+  with accumulated local changes, without release attestations or a Git commit.
 - keep repo-owned implementation Haskell-only: version-controlled native sources are forbidden,
   including C/C++/Objective-C headers and implementation, CUDA, assembly, C2HS, HSC, and C--.
   Metal and Swift implementation source are also forbidden.

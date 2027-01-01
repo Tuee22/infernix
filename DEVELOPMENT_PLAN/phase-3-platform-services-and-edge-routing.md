@@ -957,8 +957,8 @@ Close platform claims with retained observations of the deployed substrate.
   and publication values. Record which checks actually execute and what each establishes.
 - Preserve registry API readiness, tag metadata, and complete blob servability as separate facts.
   Verification uses a fresh independent destination with no Docker content-cache reuse.
-- Recover the missing Phase 3 attestation and underlying results when verifiable; otherwise rerun
-  the complete chosen pair. No timestamp, phase label, or source digest alone proves execution.
+- Verify the Phase 3 results. If unavailable, rerun the complete chosen pair.
+  No timestamp, phase label, or source digest alone proves execution.
 - State the single-instance topology and registry-backed publication directly; keep operator
   routes subject to their authorization boundary, and expose no external MinIO route.
 

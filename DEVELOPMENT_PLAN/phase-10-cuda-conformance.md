@@ -24,7 +24,7 @@ Give this new owner an explicit mandatory inventory in the verifier; an empty ex
 
 ### Validation
 
-Run the supported full suites and mandatory mutant controls. Verify every required ID, including CUDA loss and honest CPU placement. Retain scoped per-device manifests and open any missing row.
+Run the supported full suites and mandatory mutant controls. Verify every required ID, including CUDA loss and honest CPU placement. Check the manifest for each device and flag any missing row.
 
 ### Remaining Work
 

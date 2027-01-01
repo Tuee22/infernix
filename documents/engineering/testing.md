@@ -52,13 +52,18 @@
 
 ## Execution Evidence and Trust Boundary
 
-Agents rebuild the relevant package or image as appropriate before testing to keep the tested code synchronized with the intended changes. The development plan records the tested source or build, lane and device context, checks performed, and outcomes. Detailed receipts, logs, and output artifacts may be retained for debugging but are not required as historical records. [Docker policy](docker_policy.md#source-and-image-identity) describes the launcher handoff.
+Agents rebuild the relevant package or image as appropriate for the changes under test.
+They judge phase completion against the stated criteria using observed results, including
+local runs on uncommitted changes. Summarize the scope, checks, outcomes and any gaps in
+the plan. Agents can carry local changes across phases without staging or committing them.
+Release attestations, archived receipts and logs are optional. [Docker policy](docker_policy.md#source-and-image-identity)
+describes the launcher handoff.
 
 The required-check inventory is owner-scoped. Every independently failing check, including build, setup, teardown, Haskell unit, web unit, integration and browser groups, declares its owner: the development-plan phase that
 introduced the behavior it proves. A closure for a phase consults only the inventory entries owned by
 that phase or an earlier one. Entries owned by later phases still execute and are reported with their
 own outcomes, but an earlier phase's closure never reads them, so a defect in newer behavior cannot
-prevent an older contract from being attested. Groups execute in ascending owner order inside one
+prevent an earlier phase from passing. Groups execute in ascending owner order inside one
 cluster lifetime, and a failed group is recorded while every group that does not name it as a
 prerequisite continues, so a failure in later-owned behavior cannot hide an earlier-owned group from
 the run. A zero aggregate exit remains a claim about the whole inventory; a scoped closure is a claim
@@ -119,7 +124,7 @@ does not prove all such programs impossible.
 This evidence model addresses success-shaped substitutes; it is not an absolute
 unspoofability claim. An actor controlling both executor and evidence storage can forge internally
 consistent records. Build and runner review establish the trusted
-boundary; a historical attestation is not independent proof of execution. The development plan owns current implementation and attestation status.
+boundary. The development plan owns current implementation and validation status.
 
 ## Cost, Deadlines, and Liveness
 
@@ -249,7 +254,7 @@ Time is evidence about the engine and never a substitute for a property.
   reject controlled constant-output or missing-engine substitutions. Static realness checks are
   heuristics. An expected typed refusal or measured breach may pass its own assertion, but does not
   count as successful inference; unexpected failures fail the suite and required real-output cases
-  must complete. Real output is attested per accelerator. Each of the
+  must complete. Check real output on the selected accelerator. Each of the
   nine families has a result surface:
   LLM and speech yield inline text; source separation, audio-to-MIDI, music transcription, image,
   video, audio generation, and OMR yield a typed `infernix-demo-objects` object reference. Each
@@ -275,7 +280,7 @@ Time is evidence about the engine and never a substitute for a property.
 - validation closure follows the single-accelerator rule in
   [development-plan standards](../../DEVELOPMENT_PLAN/development_plan_standards.md): one selected
   accelerator (`apple-silicon` or `linux-gpu`) plus `linux-cpu`, never both in one must-pass gate.
-  Cross-accelerator contracts use sibling attestations or a `linux-cpu`-only aggregation.
+  Compare results across sibling phases directly or in a `linux-cpu`-only aggregation.
 
 ## Unsupported Paths
 
@@ -303,7 +308,10 @@ Time is evidence about the engine and never a substitute for a property.
 4. **Test evidence and scheduling independently.** Retain unit mutations of evidence fields. Add missing/duplicate owner entries, incorrect owner, omitted mandatory case, stale source, wrong lane, one failed later fixture, and one skipped earlier positive. Assert both the through-phase verdict and the aggregate verdict. Require zero survivors for the enumerated mandatory controls. Investigate equivalent or unreachable mutants individually and document their disposition.
 5. **State the assurance boundary.** “Passed” means that the named real baseline passed and the enumerated controls failed for their intended reasons under a trusted runner. Mutation testing cannot prove absence of every possible fabrication or protect against an actor controlling execution and evidence together. Keep source-level fabrication checks, compile-fail tests and runtime mutation tests as distinct layers. Never report a mutation run as a genuine model success.
 
-For a release claim retain the candidate source inventory, build and weights, fixture and oracle versions, lane, architecture, observed device, expected owner inventory, run IDs, per-row outcomes, mutant outcomes and verifier scope. Verify compatible evidence for native arm64 and amd64 Linux CPU, Apple Silicon and native amd64 CUDA. Rebuild and rerun affected lanes when a relevant input changes. A phase attestation remains scoped to its own evidence.
+For a release claim, compare the tested source, builds, weights, fixture and oracle versions,
+lanes, devices, required checks, row outcomes and mutation controls across the four lanes.
+Rebuild and rerun affected checks when relevant inputs change. Agents may use the results
+directly. The suite's release evidence check runs regardless of whether anyone exports a file.
 
 ### Release candidate evidence
 
@@ -323,12 +331,16 @@ substitute.
 
 ### Release evidence aggregation
 
-A release claim covers four lanes: Apple Silicon with native arm64 Linux CPU, and native amd64 CUDA
-with native amd64 Linux CPU. `infernix internal export-release-attestation` writes one lane's record
+A release claim covers Apple Silicon with native arm64 Linux CPU and native amd64 CUDA
+with native amd64 Linux CPU. The following commands are optional tools for sharing and
+comparing results. Neither command requires Git membership for its inputs.
+
+`infernix internal export-release-attestation` writes one lane's record
 only from a receipt that verifies in full. The record carries the candidate identity, the complete
 check inventory, the three catalog reports and the release evidence. The candidate identity is the
 source inventory without `DEVELOPMENT_PLAN/`, so recording an attestation does not change what it
-attests.
+attests. Changes to other documentation or CLI help can change the digest. Keep any
+historical export tied to the source it describes.
 
 `infernix internal verify-release-attestations`, run on native Linux CPU, rejects a missing,
 repeated or unexpected lane, a candidate that differs from the source it runs from, a check that did

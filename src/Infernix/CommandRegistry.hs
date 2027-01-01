@@ -479,12 +479,12 @@ internalCommandFamily =
             },
           twoPathCommand
             "internal export-release-attestation RECEIPT DIRECTORY"
-            "records one lane's release attestation from a receipt that verifies in full"
+            "exports an optional release attestation from a fully verified lane receipt"
             InternalExportReleaseAttestationCommand
             ["internal", "export-release-attestation"],
           singlePathCommand
             "internal verify-release-attestations DIRECTORY"
-            "merges the committed lane attestations and rejects missing or incompatible release evidence"
+            "checks four supplied lane attestations for compatibility with the current candidate"
             InternalVerifyReleaseAttestationsCommand
             ["internal", "verify-release-attestations"],
           pulsarRoundTripCommand,

@@ -661,7 +661,7 @@ artifact families return a typed MinIO object reference.
 - `infernix test integration` and `infernix test e2e` assert the per-family result contract per
   active-substrate row (see
   [phase-6-validation-and-e2e-hardening.md](phase-6-validation-and-e2e-hardening.md))
-- re-validated through the `linux-gpu` plus `linux-cpu` attestation
+- re-validated through the `linux-gpu` and `linux-cpu` full suites
 
 ### Remaining Work
 

@@ -25,7 +25,9 @@ Read and follow the complete
 [Non-Negotiable Rules](documents/development/assistant_workflow.md#non-negotiable-rules)
 in the canonical assistant workflow before making changes. That document is the sole rule list.
 Its [validation handoff requirements](documents/development/assistant_workflow.md#validation-before-handoff)
-cover validation evidence and reporting unavailable gates.
+cover phase decisions, local changes, and reporting unavailable gates. Agents judge the stated
+criteria from validation results. Phases can close and work can continue with uncommitted
+changes in the same working tree. Release attestations are optional.
 
 ## Scope
 

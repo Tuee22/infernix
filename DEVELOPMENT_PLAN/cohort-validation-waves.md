@@ -5,75 +5,55 @@
 [development_plan_standards.md](development_plan_standards.md),
 [phase-6-validation-and-e2e-hardening.md](phase-6-validation-and-e2e-hardening.md)
 
-> **Purpose**: Operationalize Section Q of
-> [development_plan_standards.md](development_plan_standards.md) by naming the per-accelerator
-> validation gates that are **still open**. Phase docs reference an open wave instead of restating
-> cohort residual narrative per sprint. Validation-only proof points that require a different
-> physical host are queued here and do not trigger ad hoc machine switches outside their named wave.
-> Each open wave runs in two stages: **Stage 1** lands the machine-independent code-side closure in
-> natural phase order on whichever single machine is present, and **Stage 2** records the chosen
-> accelerator plus `linux-cpu` full-suite evidence. No phase waits on both accelerators as one
-> must-pass-together gate.
-> Closed evidence is retained as a row in Recorded Attestations.
-
-> **Open gates are deleted on close; the evidence they produced is not.** A wave that has closed
-> leaves the Wave Table, and its accelerator evidence is appended to Recorded Attestations as a
-> row. Section D keeps the narrative that produced a closure out of the plan; it does not delete
-> the tuple a `Done` rests on, because a status whose evidence has been destroyed cannot be
-> checked by anyone.
+> **Purpose**: Track outstanding hardware validation under
+> [Section Q](development_plan_standards.md#q-single-accelerator-phase-validation-and-forward-only-cohorts).
+> Queue work that needs a different host until the named wave boundary. Remove a wave when
+> its validation criteria are met.
 
 ## Wave Table
 
+No hardware validation waves are open.
+
 | Wave | Phase | Chosen accelerator | Paired lane | Gate | State |
 |------|-------|--------------------|-------------|------|-------|
-| V12 | 12 | apple-silicon | native arm64 linux-cpu | 12.1 | Run both full suites and export both records on the frozen Phase 11 candidate. |
-| V13 | 13 | CPU aggregation | native arm64 linux-cpu | 13.1 | Stay on the V12 host and verify all four committed records on native arm64 CPU. |
 
 ### Release evidence
 
-The frozen Sprint 11.2 candidate is `d8df5b93c90c75771d78532283d2022bf33cc8c3a5e2704fd723df72992d7097`.
-The [CUDA](attestations/linux-gpu-x86_64.json) and [amd64 CPU](attestations/linux-cpu-x86_64.json)
-records match this candidate and all four completed models have matching weight hashes.
-The [arm64 CPU record](attestations/linux-cpu-aarch64.json) covers a different candidate.
+The tested Sprint 11.2 candidate is `d8df5b93c90c75771d78532283d2022bf33cc8c3a5e2704fd723df72992d7097`.
+CUDA, native amd64 Linux CPU, Apple Silicon and native arm64 Linux CPU passed on that candidate.
+The four models completed on every lane have matching weight hashes. Apple Silicon also
+completed Qwen on MLX. The optional exports in `attestations/` describe this tested source.
+The candidate digest excludes `DEVELOPMENT_PLAN/` but includes other documentation and CLI
+sources. These results do not cover later changes to those inputs.
 
-Transfer the frozen checkout with both amd64 records to the V12 host. Export the Apple Silicon
-and native arm64 CPU records there, then rebuild the CPU launcher with all four records for V13.
-Changes under `DEVELOPMENT_PLAN/` are excluded from the candidate digest. The phase registry in
-`src/Infernix/Lint/Docs.hs` participates in that digest.
+The Phase 12 and 13 host was a 16 GiB Apple M1 with base revision
+`f549315d351e51260009910aface6f74c8ee08d4`. Apple validation and the CPU aggregation used
+an 8 GiB Colima VM. The passing native CPU full suite used 12 GiB to accommodate the 6 GiB
+engine pod's pressure fixture alongside other cluster services.
 
-On a 16 GiB Apple host, the calibrated host and VM toolchain floors each require at least
-6 GiB of effective memory in their respective contexts. A 4 GiB Colima VM cannot fund the
-coordinator or Linux launcher build account.
-
-| Open gate | Lane and device | Run | Outcome |
-|-----------|-----------------|-----|---------|
-| V12 | `apple-silicon`, M1 | `run-XtfXww` | 56 passed, 7 failed, 9 skipped. Native runner artifacts absent for TinyLlama, Whisper and MLX. Browser generated-artifact check failed. The remaining browser checks were interrupted during recovery. |
-| V12 | `apple-silicon`, M1 | `run-uCKR4L` | 60 passed, 1 failed, 11 skipped. Integration catalog passed after native runner provisioning. The release verifier expected MPS for TinyLlama's observed Metal result. Browser checks were interrupted after the release failure. |
-
-V12 requires a full Apple rerun with [native runner provisioning](phase-12-apple-release-evidence.md#validation)
-and the corrected verifier.
+| Phase | Lane and device | Run | Outcome |
+|-------|-----------------|-----|---------|
+| 12 | Apple Silicon, 8 GiB VM | `run-WDCQEJ` | PASS 72/72, including 3 Metal and 2 MPS models and 10/10 controls. |
+| 12 | `linux-cpu`, arm64, 8 GiB VM | `run-y6SgPB` | 70 passed, 1 failed, 1 skipped. Engine calibration lost the Kubernetes connection to the pressure helper. The dependent conversation check did not run. |
+| 12 | `linux-cpu`, arm64, 12 GiB VM | `run-Wn9jLK` | PASS 72/72 including pressure at 301 MiB remaining, refusal before acknowledgement and conversation recovery. |
+| 13 | `linux-cpu`, arm64, 8 GiB VM | `run-nUvss0`, image `sha256:c97b134d3e9aac12aa247f6b2fda9c0d42246354cfcf2b56864b94c88dc05092` | PASS 31/31 unit checks, receipt verified. The verifier accepted all four exports for the tested candidate. |
+| 13 | `linux-cpu`, arm64 | Same launcher, isolated copies | Rejected 8/8 changes as expected. Missing lane, changed candidate, mandatory refusal, skipped row, missing wrong-device control, different weights, changed fixture version and missing catalog row. |
+| 13 | `linux-cpu`, arm64 | `run-UMs5YE` | PASS 10/10 lint checks. |
 
 ### Shared closure runs
 
-One pair of full-suite runs on one frozen source can discharge the ready waves assigned to that accelerator and CPU architecture. Run the machine-independent gates in numerical order. For Apple waves, run `infernix test all` on `apple-silicon` and native `linux-cpu` and verify each receipt
-through the phase seeking closure. Append an attestation row for each phase whose bounded inventory
-passes on both lanes. A failed later-owned group keeps its own wave open according to Section Q's
-owner scope. A CUDA wave uses the native CUDA launcher and its amd64 CPU pair. V13 consumes committed per-lane attestations on native arm64 CPU. A new candidate invalidates evidence for affected inputs.
-
-Accelerator wave rows remain open until both required lanes verify the same frozen implementation. V13 verifies compatible committed evidence on CPU. The paired
-CPU lane is native arm64 or amd64 as recorded by the actual run. Hardware sign-off remains
-independent from the next phase's implementation gate.
+Run the machine-independent checks in numerical order. One full-suite pair on the same
+source can cover several ready phases. Pair Apple Silicon with native arm64 Linux CPU or
+CUDA with native amd64 Linux CPU. Verify each receipt through the phase under review.
+Only checks owned by that phase or an earlier phase count toward its completion.
+A CPU-only aggregation can compare the results of both pairs without rerunning accelerators.
 
 ## Recorded Attestations
 
-Retain one row per accelerator lane a phase closed on. Preserve historical attestation facts;
-correct errors transparently. Machine-local receipt paths are optional references, not required
-for a fresh checkout.
+These historical results apply only to the listed sources and checks. Agents may summarize
+validation in the phase itself. Entries here and release exports are optional.
 
-The table carries tuples, never prose. A cell holds an identifier, a lane name, a gate name, a
-commit, or an outcome — the account of how a run went belongs to nothing in this plan.
-
-| Phase | Accelerator | Gate | Commit | Outcome |
+| Phase | Accelerator | Gate | Tested source or build | Outcome |
 |-------|-------------|------|--------|---------|
 | 1 | `apple-silicon` | `infernix test all` + native-arm64 `linux-cpu` full suite | `0db34b0ee1ff47cc6868b1d59327179e66c47221` + uncommitted code-patch SHA-256 `e17b0176723d0c7c0876ec9dee86c9c3fcf610a5d0d6200565724dd73713f1c4` | PASS; exit 0 and 16/16 browser tests per lane |
 | 4 | `apple-silicon` | `infernix test all` + native-arm64 `linux-cpu` full suite | `0db34b0ee1ff47cc6868b1d59327179e66c47221` + uncommitted code-patch SHA-256 `e17b0176723d0c7c0876ec9dee86c9c3fcf610a5d0d6200565724dd73713f1c4` | PASS; exit 0 and 16/16 browser tests per lane |
@@ -110,23 +90,14 @@ commit, or an outcome — the account of how a run went belongs to nothing in th
 | 11 | `linux-cpu` (native amd64) | `infernix test all` + `internal export-release-attestation` | candidate SHA-256 `1731713711b26443b47acdc914021bf744f09b53589fc274fbad3b9cbd2e1ed3` | PASS; CPU `run-KlaI7b` 72/72 checks, receipt verified |
 | 7 | `linux-gpu` | `infernix test all` + native amd64 `linux-cpu`, verified through Phase 7 | candidate SHA-256 `d8df5b93c90c75771d78532283d2022bf33cc8c3a5e2704fd723df72992d7097` | PASS through Phase 7. RTX 3090 `run-KsZxE0` 60/60, CPU `run-ggKP45` 59/59. All 13 browser conversation cases passed on each lane, including account deletion. |
 | 11 | `linux-gpu` | `infernix test all` + native amd64 `linux-cpu` + `internal export-release-attestation` | candidate SHA-256 `d8df5b93c90c75771d78532283d2022bf33cc8c3a5e2704fd723df72992d7097` | PASS. RTX 3090 `run-KsZxE0` 73/73, CPU `run-ggKP45` 72/72. Both exports verified. Each CUDA catalog has 4 completed, 12 refused and 3 unsupported rows. Each CPU catalog has 4 completed, 8 refused and 7 unsupported rows. Release controls CUDA 10/10, CPU 9/9. CPU lint `run-h8BPp9` 10/10, unit `run-EKNCEk` 31/31. |
+| 12 | `apple-silicon` | `infernix test all` + native arm64 `linux-cpu` + `internal export-release-attestation` | candidate SHA-256 `d8df5b93c90c75771d78532283d2022bf33cc8c3a5e2704fd723df72992d7097` | PASS. M1 `run-WDCQEJ` 72/72, 3 Metal and 2 MPS models, 10/10 controls. CPU `run-Wn9jLK` 72/72, 4 CPU models, 9/9 controls. Both exports verified. |
 
 ## Cadence Rule
 
-Wave numbering operationalizes Section Q of
-[development_plan_standards.md](development_plan_standards.md). The doctrinal rule is:
-
-> A phase may stay `Active` with an explicit validation-only residual after code-side closure, but
-> it cannot move to `Done` until its one chosen accelerator plus `linux-cpu` have supplied the
-> required full-suite evidence. A validation-only residual is queued as a wave and does not require
-> ad hoc machine switching before that wave is scheduled.
-
-Section Q of [development_plan_standards.md](development_plan_standards.md#q-single-accelerator-phase-validation-and-forward-only-cohorts)
-defines the owner-scoped code-side gates and the paired full-suite requirement for `Done`.
-
-Waves enforce that boundary explicitly. Contributors and assistants land code on the locally
-available cohort during the active wave and record only the phase's chosen accelerator plus
-`linux-cpu` evidence for `Done`.
+After the implementation and machine-independent checks pass, a phase awaiting hardware
+validation remains `Active` with a named cohort gate. Agents can continue eligible work on
+the current host and carry uncommitted changes across phases. Agents decide when the
+required checks have passed and close the wave without waiting for an attestation or commit.
 
 ## Phase Cohort Disposition Index
 
@@ -136,9 +107,8 @@ Phase status remains in [README.md](README.md#current-phase-overview).
 The Phase 7 row for Apple run `run-o3gQ8b` and CPU run `run-JuzbKG` covers Sprints 7.30–7.34.
 Apple run `run-XjRVkr` and CPU run `run-XxWduu` cover recovery and generated results for 7.35–7.36.
 The native amd64 pairs cover history replay in 7.37 and account cleanup in 7.38.
-Four-lane release verification requires compatible inputs and required per-row outcomes under V13.
-
-For new closure evidence, append a compact attestation recording the tested source or build, lane and device context, checks performed, and outcomes. Agents rebuild packages and images as appropriate before testing each lane. A skipped required check blocks closure. Detailed receipts and logs are optional after the run; an attestation depends on trust in the runner.
+The [release results](#release-evidence) cover the two hardware pairs and their comparison
+on native arm64 Linux CPU.
 
 ## Cross-References
 

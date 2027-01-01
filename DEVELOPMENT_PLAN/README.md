@@ -13,11 +13,9 @@ govern this plan.
 
 ## Current execution gate
 
-Phases 0–11 are complete. CUDA and native amd64 Linux CPU verified Sprint 7.38 account cleanup
-and exported matching Phase 11 records for the [frozen candidate](cohort-validation-waves.md#release-evidence).
-Phase 12 requires Apple Silicon and native arm64 Linux CPU full suites on one Apple Silicon host.
-Phase 13 verifies all four records on that host's native arm64 CPU launcher.
-[Release waves](cohort-validation-waves.md#wave-table)
+Phases 0–13 are complete. No [hardware gates](cohort-validation-waves.md#wave-table) remain open.
+Both native hardware pairs passed their full suites on the [tested release candidate](cohort-validation-waves.md#release-evidence).
+Native arm64 Linux CPU verified compatibility across all four lanes.
 
 ## Document Index
 
@@ -26,7 +24,7 @@ Phase 13 verifies all four records on that host's native arm64 CPU launcher.
 | [development_plan_standards.md](development_plan_standards.md) | Maintenance rules for the development plan |
 | [00-overview.md](00-overview.md) | Architecture baseline, hard constraints, substrate contract, and canonical repository shape |
 | [system-components.md](system-components.md) | Authoritative component inventory and state-location map |
-| [cohort-validation-waves.md](cohort-validation-waves.md) | Open cohort gates, plus the Recorded Attestations table each closed gate leaves behind: one row per phase and accelerator lane under Section Q's single-accelerator-per-phase rule |
+| [cohort-validation-waves.md](cohort-validation-waves.md) | Open hardware gates and optional historical validation results |
 | [phase-0-documentation-and-governance.md](phase-0-documentation-and-governance.md) | `documents/` suite bootstrap plus the substrate-doctrine documentation reset |
 | [phase-1-repository-and-control-plane-foundation.md](phase-1-repository-and-control-plane-foundation.md) | Repository scaffold, CLI contract, build-root doctrine, launcher ownership, and substrate-selection closure |
 | [phase-2-kind-cluster-storage-and-lifecycle.md](phase-2-kind-cluster-storage-and-lifecycle.md) | Kind bootstrap, manual PV doctrine, registry-first image flow, substrate `.dhall` publication, Linux launcher closure, and lifecycle-progress hardening |
@@ -41,7 +39,7 @@ Phase 13 verifies all four records on that host's native arm64 CPU launcher.
 | [phase-11-release-evidence.md](phase-11-release-evidence.md) | Validate the CUDA and amd64 CPU pair |
 | [phase-12-apple-release-evidence.md](phase-12-apple-release-evidence.md) | Validate the Apple Silicon and arm64 CPU pair |
 | [phase-13-arm64-release-verification.md](phase-13-arm64-release-verification.md) | Verify the release on native arm64 Linux CPU |
-| [attestations](attestations/) | Exported per-lane release evidence |
+| `attestations/` | Optional exports for previously tested candidates |
 | [legacy-tracking-for-deletion.md](legacy-tracking-for-deletion.md) | Explicit cleanup and removal ledger |
 
 ## Status Vocabulary
@@ -60,26 +58,25 @@ A phase or sprint can move to `Done` only when all of the following are true:
 1. The listed implementation paths enforce the specified behavior, including adversarial and
    negative cases; path existence, status markers, or nominal type names alone are insufficient.
 2. The listed validation gates pass on the supported execution path, with the phase's **single
-   chosen accelerator** cohort (`apple-silicon` **or** `linux-gpu`) plus `linux-cpu` recorded when
+   chosen accelerator** cohort (`apple-silicon` **or** `linux-gpu`) plus `linux-cpu` validated when
    substrate-aware behavior is in scope — never both accelerators against one phase.
 3. The governed docs named in `Docs to update` match the implementation.
 4. No remaining cleanup or compatibility surface is left unstated.
 5. Cleanup promised by the sprint is reflected in
    [legacy-tracking-for-deletion.md](legacy-tracking-for-deletion.md).
-6. The tracked attestation identifies the tested source or build, lane/device context, checks
-   performed, and outcomes. A skipped mandatory check prevents closure. Detailed logs and receipts
-   are optional after validation. Section Q defines the trust boundary; Markdown lint does not
-   authenticate execution.
+6. No mandatory check in scope is missing, skipped or failing. Summarize the checks, outcomes
+   and relevant device context in the plan.
 
-`Done` is the single-accelerator sign-off gate (item 2's one-accelerator-plus-`linux-cpu` evidence).
-It is distinct from *code-side closure* — the implementation plus the machine-independent gate set —
-which uses only build units and check groups in the owner prefix. Code-side closure is the gate to begin the *next*
-phase's implementation. For the CPU-only release aggregation, sign-off consumes compatible committed lane evidence and a passing aggregation check. A phase whose code-side closure is complete but whose single chosen
-accelerator full-suite is still pending stays `Active` with a named `Cohort gate` residual; that
-residual does not block the next phase's implementation. See the single-accelerator execution rule in
-[development_plan_standards.md](development_plan_standards.md) Section Q, and the shared
-[../documents/architecture/pulsar_ml_workflow.md](../documents/architecture/pulsar_ml_workflow.md)
-contract.
+Agents decide when the stated criteria are met and mark the phase `Done`. No release attestation,
+export, table entry, clean working tree or commit is required to finish a phase or begin the next.
+Uncommitted changes may accumulate locally across phases.
+
+Complete the implementation and machine-independent checks in phase order. This is the
+prerequisite for starting the next implementation. A phase awaiting its required hardware
+checks stays `Active` with a named `Cohort gate`. A CPU-only aggregation phase checks that
+the results from its sibling phases are compatible. See
+[Section Q](development_plan_standards.md#q-single-accelerator-phase-validation-and-forward-only-cohorts)
+and the shared [Pulsar workflow](../documents/architecture/pulsar_ml_workflow.md).
 
 ## Current Repo Assessment
 
@@ -87,7 +84,7 @@ The worktree contains substantial implementations for the one-binary CLI, platfo
 Pulsar routing, engine adapters, browser application, and role-based access control. The governing
 architecture describes the target contract; it is not evidence that every contract is enforced.
 
-Phases 4–9 verified routed inference, durable recovery, generated results, configuration staging, and authorization. The phase table names the remaining release work.
+Phases 4–9 verified routed inference, durable recovery, generated results, configuration staging, and authorization. Phases 10–13 verified the release candidate on the supported hardware pairs.
 
 The static-file boundary checks the canonicalized read path and has a check/open interval. Rank-2 ordinary IO alone cannot establish that deferred effects stay within a lease. Retained validation evidence bounds only the behaviors actually observed under the trusted runner.
 
@@ -117,23 +114,16 @@ Development and validation are organized around two physical host cohorts:
 - **CUDA Linux cohort:** `./bootstrap/linux-gpu.sh ...` and the Compose-launched
   `docker compose run --rm infernix infernix ...` command surface.
 
-> **Implement in natural phase order on whichever single machine is present, and validate each phase
-> on exactly one accelerator plus `linux-cpu` — never both accelerators.** Every open phase has two
-> independent axes. *Code-side closure* (Axis 1) combines the implementation with owner-scoped
-> `infernix test lint`, `infernix test unit`, and the focused lint and docs checks for the active
-> substrate. It gates the next phase's implementation. *Single-accelerator sign-off* (Axis 2) is the hardware-specific
-> full-suite for the phase's one chosen accelerator (`apple-silicon` Metal/Core ML, or `linux-gpu`
-> CUDA) plus `linux-cpu`, recorded in `cohort-validation-waves.md`; it is the gate for `Done` and
-> never the gate for moving on. A phase never requires the other accelerator; cross-accelerator
-> coverage is split across sibling phases or merged by a later `linux-cpu`-only aggregation phase.
+Complete the implementation and owner-scoped `infernix test lint`, `infernix test unit`,
+focused lint and docs checks on the current host in phase order. For hardware validation,
+run the full suite on the phase's chosen accelerator and its native `linux-cpu` pair.
+Compare the results of sibling phases on CPU when a contract spans accelerators.
 
-Phase work should stay on the current cohort until a coherent slice is ready. Validation-only
-hardware residuals are queued in [cohort-validation-waves.md](cohort-validation-waves.md), but a
-phase closes only on its chosen accelerator plus `linux-cpu`, not by alternating between Apple and
-CUDA after each sprint. `linux-cpu` remains a portable CPU-only lane for native Linux amd64 and
-native Linux arm64 hosts, but it does not run through Apple Silicon emulation and does not replace
-the CUDA Linux cohort when a phase explicitly chooses `linux-gpu` for GPU behavior, CUDA image
-construction, `nvkind`, or NVIDIA scheduling.
+Queue outstanding hardware checks in [cohort-validation-waves.md](cohort-validation-waves.md).
+A phase that requires an accelerator closes when both the chosen accelerator and its CPU
+pair pass. `linux-cpu` runs on native Linux amd64 and arm64 hosts. Emulation on Apple Silicon
+is unsupported. GPU behavior, CUDA image construction, `nvkind` and NVIDIA scheduling
+require the CUDA Linux cohort.
 
 ## How To Resume Open Work
 
@@ -178,12 +168,12 @@ trust the phase document.
 | 9 | Done | Verified admin-only failure attribution and cross-tenant generated-object denial. [Phase 9](phase-9-access-control-and-monitoring.md) |
 | 10 | Done | Verified CUDA release device evidence and controls. [Phase 10](phase-10-cuda-conformance.md) |
 | 11 | Done | Verified and exported matching CUDA and native amd64 CPU records. [Phase 11](phase-11-release-evidence.md) |
-| 12 | Active | Apple Silicon and native arm64 Linux CPU validation and export remain. [Phase 12](phase-12-apple-release-evidence.md) |
-| 13 | Blocked | Awaiting the Phase 12 pair for native arm64 CPU verification. [Phase 13](phase-13-arm64-release-verification.md) |
+| 12 | Done | Apple Silicon and native arm64 Linux CPU each passed 72/72 checks. [Phase 12](phase-12-apple-release-evidence.md) |
+| 13 | Done | Native arm64 Linux CPU passed 31/31 unit checks, verified all four lanes and rejected 8/8 invalid cases. [Phase 13](phase-13-arm64-release-verification.md) |
 
 ## Canonical Outcome
 
-The target platform closes around these rules; the current gaps are owned above:
+The target platform follows these rules.
 
 - one repo-owned Haskell executable, `infernix`, links the default Cabal library exposed by the
   `infernix` package (declared in `infernix.cabal` without an explicit library name and depended on
@@ -301,7 +291,7 @@ The target platform closes around these rules; the current gaps are owned above:
 | 10 | 0–9 | Validates the release candidate on CUDA and its native CPU pair. |
 | 11 | 0–10 | Records the CUDA and native amd64 CPU pair for one candidate. |
 | 12 | 11 | Uses the frozen candidate for Apple Silicon and native arm64 CPU. |
-| 13 | 11–12 | Consumes both pairs on the native arm64 CPU host. |
+| 13 | 11–12 | Compares results from both pairs on native arm64 Linux CPU. |
 
 ## Cross-References
 

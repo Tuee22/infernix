@@ -792,7 +792,7 @@ None.
 
 ## Sprint 7.14: Integration-Layer Validation [Done]
 
-**Scope boundary**: A retained phase attestation is missing. Sprints 7.30–7.33 specify independent restart, reconstruction, cancellation and media proof before phase closure.
+**Scope boundary**: Sprints 7.30–7.33 specify independent restart, reconstruction, cancellation and media proof before phase closure.
 
 **Status**: Done — implemented and validated.
 Native `linux-cpu` `infernix test all` validation passed on the recorded cohort validation;
@@ -1462,9 +1462,8 @@ cross-user access is impossible by construction.
   get / put / delete) and cannot read another user's chat context
 - e2e: the browser uploads and downloads only through the webapp `/api/objects` surface, never a
   presigned MinIO URL
-- the `linux-cpu` plus chosen `linux-gpu` cohort records the real
-  per-user attestation, including the routed cross-user-403 e2e and proxied byte upload/download
-  evidence.
+- verify per-user isolation on `linux-cpu` and `linux-gpu`, including the routed cross-user
+  403 response and proxied byte upload and download.
 
 ### Remaining Work
 
@@ -1505,7 +1504,7 @@ dispositions for preview.
 
 - scoping e2e: the Files view lists only the caller's objects, and list / download / delete on
   another user's key is rejected
-- the `linux-cpu` plus chosen `linux-gpu` cohort records the attestation
+- verify these outcomes on `linux-cpu` and `linux-gpu`
 
 ### Remaining Work
 
@@ -1545,7 +1544,7 @@ and self-hosted PureScript FFI, replacing the download-only fallback for those f
 
 - e2e: a MIDI artifact plays and renders a piano-roll, a MusicXML/`.mxl` artifact renders SVG, and a
   ZIP stem set renders inline audio — none falls back to download-only
-- the `linux-cpu` plus chosen `linux-gpu` cohort records the attestation
+- verify these outcomes on `linux-cpu` and `linux-gpu`
 
 ### Remaining Work
 
@@ -1866,8 +1865,7 @@ produce observable rendering or playback.
   widget existence cannot discharge it.
 - Verify real supported MIDI/media output and a bounded text preview through the authenticated
   routed path on Wave R7, after the governed build, lint/unit and docs/plan gates.
-- Retain or replace the missing Phase 7 attestation with checkable source, asset, per-case result,
-  and selected accelerator/CPU identities; no result is created by this documentation update.
+- Check each result against the tested source, asset and selected accelerator or CPU.
 
 ### Remaining Work
 

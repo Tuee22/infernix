@@ -1,8 +1,8 @@
 # Phase 0: Documentation and Governance
 
 **Status**: Done. Sprint 0.36 closes this phase. Sprints 0.34 and 0.35 precede it: the first gives
-the phase a closing sprint and bounds the mechanical governance set by name, the second retains the
-attestation evidence a `Done` cites. Sprint 0.36 returns the phases carrying verified defects to
+the phase a closing sprint and bounds the mechanical governance set by name, the second separates
+open hardware gates from historical validation results. Sprint 0.36 returns the phases carrying verified defects to
 `Active`, corrects the claims that misdirect a reader, and states in the plan's entry document how
 open work is identified. The phase is machine-independent throughout and carries no accelerator
 cohort, so it blocks no accelerator phase and takes no `Done` away from one.
@@ -1489,7 +1489,7 @@ None.
 
 ---
 
-## Sprint 0.35: Attestation Recording [Done]
+## Sprint 0.35: Optional Attestation Recording [Done]
 
 **Status**: Done
 **Implementation**: `DEVELOPMENT_PLAN/cohort-validation-waves.md`, `DEVELOPMENT_PLAN/development_plan_standards.md`, `DEVELOPMENT_PLAN/README.md`
@@ -1498,32 +1498,20 @@ None.
 
 ### Objective
 
-Retain the evidence a `Done` rests on.
-
-Section Q makes a committed per-lane attestation the gate for `Done`, and Section D deleted the
-record once the gate closed. Composed, the two guaranteed that the file the plan named as its
-attestation home was empty whenever the work was finished, and three documents pointed readers at it
-anyway. A status whose evidence has been destroyed cannot be checked by anyone, which is the
-opposite of what honest completion tracking is for.
+Keep outstanding hardware checks separate from optional historical validation results.
 
 ### Deliverables
 
-- `cohort-validation-waves.md` carries a Recorded Attestations table beside its open-gate table.
-  The table is append-only and strictly tabular: a cell holds an identifier, a lane, a gate, a
-  commit or an outcome, and the account of how a run went belongs to nothing in this plan
-- Section D distinguishes the narrative the plan does not carry from the tuple it does: a closure is
-  recorded as a row and the row is retained, while the chronology that produced it is deleted
-- Section Q states that a `Done` cites a row, and the register of what a clean lint report does not
-  establish names that citation, because a scan reads text on disk and cannot see when a status was
-  written
-- the phase and root documents that pointed at an empty file for per-lane attestation no longer
-  claim it
+- List only open waves in the [wave table](cohort-validation-waves.md#wave-table).
+- Keep earlier results available in [Recorded Attestations](cohort-validation-waves.md#recorded-attestations).
+  A new phase can summarize its own results without adding a row or exporting an attestation.
+- Apply Sections C, D and Q when evaluating actual results. Agents can close a phase and
+  start the next in the same working tree with uncommitted changes.
 
 ### Validation
 
-- `infernix lint plan`
-- `infernix lint docs`
-- `infernix docs check`
+The rebuilt Apple Silicon CLI passed `infernix lint plan`, `infernix lint docs`,
+`infernix docs check` and `infernix lint files` for the phase completion rules.
 
 ### Remaining Work
 

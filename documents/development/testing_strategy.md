@@ -191,8 +191,8 @@ covers, what admits it, and what it leaves unbounded; this document does not res
 Hardware-specific validation runs on the machine that owns the changed path.
 
 - A must-pass gate selects one accelerator plus `linux-cpu`.
-- Cross-accelerator coverage requires sibling per-lane attestations or a `linux-cpu`-only
-  aggregation that consumes them.
+- Compare results from sibling accelerator phases directly or in a `linux-cpu`-only
+  aggregation. Agents can use local results without exporting attestations or committing files.
 - `linux-cpu` remains a portable check and a fallback substrate on native Linux amd64 or native
   Linux arm64, but it is not the CUDA Linux lane for GPU-sensitive work and is not exercised
   through Apple Silicon emulation.
