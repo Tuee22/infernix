@@ -51,11 +51,11 @@ surface the repository no longer has.
 
 The architecture below is the target contract. [README.md](README.md#current-phase-overview) owns
 phase status and the current finding-to-sprint map. Apple Silicon and native arm64 Linux CPU have
-verified the owner prefix through Phase 9. Native amd64 CUDA and native amd64 Linux CPU have
-verified Phases 2, 4, 7, and 10.
-Phase 11 requires CUDA and native amd64 CPU validation on the candidate with the corrected backend
-verifier. Phase 12 pairs Apple Silicon with native arm64 Linux CPU on that candidate. Phase 13
-verifies the recorded set on the arm64 CPU host.
+verified the owner prefix through Phase 9. CUDA and native amd64 Linux CPU verified Phases
+2, 4, 7, 10, and 11, including Sprint 7.38 account cleanup. Both amd64 release records match the
+[frozen candidate](cohort-validation-waves.md#release-evidence). Phase 12 requires fresh Apple
+Silicon and native arm64 Linux CPU records for that candidate. Phase 13 verifies all four records
+on the same arm64 CPU host.
 [Release waves](cohort-validation-waves.md#wave-table)
 
 Sprint 1.62 verifies each selected cohort receipt through its phase ownership bound; its sign-off is

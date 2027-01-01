@@ -2592,6 +2592,64 @@ runCleanupBoundAssertions = do
     "a cleanup that does not finish within the stated bound is reported unconfirmed rather than as a stop"
   MVar.putMVar release ()
 
+-- Drive the account cleanup operation through the real Pulsar admin client.
+-- The script checks the owner filter, the relist between attempts and the
+-- consecutive empty observations required before allowing the redirect.
+runAccountTopicDeletionAssertions :: IO ()
+runAccountTopicDeletionAssertions = do
+  paths <- discoverPaths
+  let user = Contracts.UserId "u-1"
+      ns = ConversationTopic.defaultDemoTopicNamespace
+      topic = ConversationTopic.contextsMetadataTopicName ns user
+      other = ConversationTopic.contextsMetadataTopicName ns (Contracts.UserId "u-10")
+      shared = ConversationTopic.inferenceRequestTopicName ns "linux-cpu"
+      namespacePath = "/admin/v2/persistent/infernix/demo"
+      listTopics owned =
+        ((HTTPTypes.methodGet, namespacePath), HTTPTypes.status200, Aeson.encode (other : shared : owned))
+      deleteTopic code body =
+        ((HTTPTypes.methodDelete, namespacePath <> "/demo.user.u-1.contexts?force=true"), code, body)
+      conflictBody :: Text.Text -> Lazy.ByteString
+      conflictBody name =
+        let reason =
+              "Message: org.apache.zookeeper.KeeperException$NotEmptyException: KeeperErrorCode = Directory not empty for /managed-ledgers/infernix/demo/persistent/"
+                <> name
+                <> "\n\nStacktrace:\n"
+         in Aeson.encode (Aeson.object ["reason" Aeson..= reason])
+      conflict = deleteTopic HTTPTypes.status500 (conflictBody "demo.user.u-1.contexts")
+      retry = [listTopics [topic], conflict]
+      exercise budget script = do
+        responses <- IORef.newIORef script
+        requests <- IORef.newIORef []
+        let application request respond = do
+              let actual = (Wai.requestMethod request, Wai.rawPathInfo request <> Wai.rawQueryString request)
+              IORef.modifyIORef' requests (actual :)
+              (code, payload) <- IORef.atomicModifyIORef' responses $ \case
+                [] -> ([], (HTTPTypes.status400, "unexpected request"))
+                (_, responseCode, body) : rest -> (rest, (responseCode, body))
+              respond (Wai.responseLBS code [] payload)
+        result <- Warp.testWithApplication (pure application) $ \port -> do
+          let config = defaultClusterConfig "outer-container" defaultKeycloakWiring
+              admin = Text.pack ("http://127.0.0.1:" <> show port <> "/admin/v2")
+              configured = config {clusterPulsar = (clusterPulsar config) {pulsarAdminUrl = admin}}
+          try @IOException (Pulsar.deleteDemoUserTopicsWithAttemptBudget paths LinuxCpu (Just configured) user budget)
+        observed <- reverse <$> IORef.readIORef requests
+        assert (observed == [expected | (expected, _, _) <- script]) ("unexpected account cleanup requests: " <> show observed)
+        pure result
+  recovered <- exercise 8 (retry <> [listTopics [], listTopics [topic], deleteTopic HTTPTypes.status204 ""] <> replicate 5 (listTopics []))
+  assert (recovered == Right (Pulsar.DemoUserTopicDeletion 1 [])) "a reappearing topic resets the empty observations and is counted only once"
+  pending <- exercise 2 (retry <> retry)
+  assert (pending == Right (Pulsar.DemoUserTopicDeletion 0 [topic])) "an unresolved ledger conflict stays pending at the attempt limit"
+  absent <- exercise 6 ([listTopics [topic], deleteTopic HTTPTypes.status404 ""] <> replicate 5 (listTopics []))
+  assert (absent == Right (Pulsar.DemoUserTopicDeletion 0 [])) "a concurrent deletion is confirmed by relisting without crediting this request"
+  forM_
+    [ deleteTopic HTTPTypes.status500 (conflictBody "demo.user.u-1.contexts-extra"),
+      deleteTopic HTTPTypes.status500 "not JSON",
+      deleteTopic HTTPTypes.status403 (conflictBody "demo.user.u-1.contexts")
+    ]
+    $ \failure -> do
+      rejected <- exercise 2 [listTopics [topic], failure]
+      assert (isLeft rejected) "unrelated broker failures abort cleanup immediately"
+
 -- | The roles of an accepted prefix's turns, or nothing when it was refused.
 verifiedPrefixRoles ::
   Either Prefix.PrefixVerificationFailure Prefix.VerifiedConversationPrefix ->
@@ -4031,6 +4089,7 @@ runUnitGroup unitTestRoot group =
       runSettlementAssertions
       runReplayLiveOverlapAssertions
       runCleanupBoundAssertions
+      runAccountTopicDeletionAssertions
       runDurableTopologyAssertions
       runConversationContractAssertions unitTestRoot
       runConversationConsumerAssertions unitTestRoot

@@ -33,7 +33,7 @@ in the rebuilt CPU launcher containing all four records. Record the verified can
 
 ### Remaining Work
 
-Complete [V13](cohort-validation-waves.md#wave-table) with the committed pairs from Sprints 11.1 and 12.1.
+Complete [V13](cohort-validation-waves.md#wave-table) with the committed pairs from Sprints 11.2 and 12.1.
 
 ## Documentation Requirements
 

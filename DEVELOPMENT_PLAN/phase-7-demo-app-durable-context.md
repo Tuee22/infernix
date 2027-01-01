@@ -17,7 +17,8 @@
 
 ## Phase Status
 
-Sprints 7.1–7.37 are complete. Native amd64 CUDA and Linux CPU verified history replay to native text engines in Sprint 7.37.
+Sprints 7.1–7.38 are complete. Native amd64 CUDA and Linux CPU verified history replay to native
+text engines in Sprint 7.37 and self-service account cleanup in Sprint 7.38.
 
 Sprints 7.1–7.29 retain their closed headings and only their established scope. Sprints 7.30–7.33 restore the dispatcher reducer from retained history before its subscription resumes, verify the request's conversation prefix against the durable log and carry it to the engine, deliver cancellation to the running execution and hold its authority until cleanup is terminal, and bound the preview at one budget shared by both sides.
 
@@ -2015,6 +2016,36 @@ Keep a conversation served by a native text engine from running on its newest pr
 Exercise both renderings in the unit suite. In the `linux-gpu` suite, whose representative engine is
 llama.cpp, require two conversations that differ only in a first-turn fact to produce different
 second-turn results and a replicate to reproduce its own.
+
+### Remaining Work
+
+None.
+
+## Sprint 7.38: Confirm account topic deletion during cursor cleanup [Done]
+
+**Status**: Done
+**Code-side closure**: Both rebuilt amd64 launchers passed lint and unit checks, including the Pulsar admin fixture in `UnitConversation`.
+**Cohort gate**: CUDA and native amd64 Linux CPU verified through Phase 7. See [Recorded Attestations](cohort-validation-waves.md#recorded-attestations).
+**Implementation**: `src/Infernix/Runtime/Pulsar.hs`, `test/unit/Spec.hs`, `web/playwright/conversation.spec.js`
+**Docs to update**: [Pulsar](../documents/tools/pulsar.md), [wave inventory](cohort-validation-waves.md)
+
+### Objective
+
+Let a signed-in user complete account deletion when a cursor still occupies the topic's managed ledger.
+
+### Deliverables
+
+Recognize a ZooKeeper nonempty-directory response only for the requested ledger. Relist the
+namespace within the existing attempt budget and filter by owner on every attempt. Count distinct
+acknowledged deletions. Keep unresolved cleanup pending until five consecutive listings show no
+owned topics. Propagate unrelated errors.
+
+### Validation
+
+Exercise recovery, reappearance, budget exhaustion, concurrent deletion, a different ledger,
+malformed responses and authorization failure in `infernix test unit`. Require the routed
+`@infernix-account-deletion` case in `./bootstrap/linux-gpu.sh test` and
+`./bootstrap/linux-cpu.sh test` and verify each receipt through Phase 7.
 
 ### Remaining Work
 

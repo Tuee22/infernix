@@ -1,6 +1,6 @@
 # Phase 11: CUDA and amd64 CPU Release Evidence
 
-**Status**: Active — Sprint 11.2
+**Status**: Done
 
 **Referenced by**: [README.md](README.md), [cohort-validation-waves.md](cohort-validation-waves.md)
 
@@ -30,18 +30,17 @@ Require both full suites, including NVIDIA device checks on CUDA and the attesta
 Check docs, plan and file lint and run `infernix docs check` in the rebuilt launcher.
 
 Both launchers passed every required check on the same candidate. Both receipt exports verified.
-See the Phase 11 row in [Recorded Attestations](cohort-validation-waves.md#recorded-attestations)
-and the [CUDA](attestations/linux-gpu-x86_64.json) and [CPU](attestations/linux-cpu-x86_64.json) records.
+See the Phase 11 pair for candidate `6e7c5433…` in [Recorded Attestations](cohort-validation-waves.md#recorded-attestations).
 
 ### Remaining Work
 
 None.
 
-## Sprint 11.2: Release Backend Verification and Candidate Refresh [Active]
+## Sprint 11.2: Release Backend Verification and Candidate Refresh [Done]
 
-**Status**: Active
-**Code-side closure**: The rebuilt Apple launcher passes lint and unit checks, including the release backend and attestation controls. [V11 validation evidence](cohort-validation-waves.md#release-evidence)
-**Cohort gate**: linux-gpu and native amd64 linux-cpu under [V11](cohort-validation-waves.md#wave-table).
+**Status**: Done
+**Code-side closure**: Both rebuilt amd64 launchers passed the release backend and attestation unit groups.
+**Cohort gate**: [CUDA](attestations/linux-gpu-x86_64.json) and [native amd64 Linux CPU](attestations/linux-cpu-x86_64.json) verified and exported on one candidate. See [Recorded Attestations](cohort-validation-waves.md#recorded-attestations).
 **Implementation**: `src/Infernix/Validation.hs`, `test/unit/Spec.hs`
 **Docs to update**: [Testing doctrine](../documents/engineering/testing.md), [wave inventory](cohort-validation-waves.md)
 
@@ -65,8 +64,7 @@ runners and reject an MPS observation for TinyLlama. Run `./bootstrap/linux-gpu.
 
 ### Remaining Work
 
-Complete [V11](cohort-validation-waves.md#wave-table) on native amd64 for candidate
-`4d04aab8b470064bdf93d11289e20ae684adce8c5376c4c36c61109d150abd4b`.
+None.
 
 ## Documentation Requirements
 

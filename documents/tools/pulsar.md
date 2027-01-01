@@ -157,6 +157,12 @@ Rules:
 - `DELETE /api/account` lists `persistent://infernix/demo` and deletes only topics owned by the
   caller's `sub`: `demo.user.<userId>.contexts`, `demo.user.<userId>.drafts`, and
   `demo.conversation.<userId>.*`. Shared inference request/batch/result topics remain intact.
+  If Pulsar returns HTTP 500 with a ZooKeeper `NotEmptyException` for the exact managed ledger
+  being deleted, repeat namespace discovery within the same cleanup budget. Count only distinct
+  topics whose deletion Pulsar acknowledged. A conflict or a concurrent deletion (HTTP 404)
+  contributes no deletion count. Other errors fail cleanup. Require five consecutive listings
+  without caller-owned topics before reporting completion. A topic still present at the attempt
+  limit keeps cleanup pending and prevents the Keycloak redirect.
 - the frontend process's per-WS Pulsar **Reader** subscriptions on conversation and metadata
   topics give restart-safe fan-out without sticky sessions; the per-context inference
   dispatcher in the coordinator process uses a named **Failover** subscription so exactly one

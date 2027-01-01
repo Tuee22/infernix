@@ -1,17 +1,16 @@
 # Phase 12: Apple Silicon and arm64 CPU Release Evidence
 
-**Status**: Blocked — Sprint 12.1
+**Status**: Active — Sprint 12.1
 
 **Referenced by**: [README.md](README.md), [cohort-validation-waves.md](cohort-validation-waves.md)
 
 > **Purpose**: Validate the frozen Phase 11 candidate on one Apple Silicon host with its native arm64 Docker daemon.
 
-## Sprint 12.1: Apple Silicon and arm64 CPU Release Evidence [Blocked]
+## Sprint 12.1: Apple Silicon and arm64 CPU Release Evidence [Active]
 
-**Status**: Blocked
-**Blocked by**: 11.2
-**Code-side closure**: Phase 11 owns the lane exporter and backend verification.
-**Cohort gate**: apple-silicon and native arm64 linux-cpu under [V12](cohort-validation-waves.md#wave-table).
+**Status**: Active
+**Code-side closure**: Sprint 11.2 verified the lane exporter and backend checks on both amd64 lanes.
+**Cohort gate**: Validation-only. Apple Silicon and native arm64 linux-cpu require one Apple Silicon host under [V12](cohort-validation-waves.md#wave-table).
 **Implementation**: `src/Infernix/Validation/Attestation.hs`, `src/Infernix/CommandRegistry.hs`, `test/unit/Spec.hs`
 **Docs to update**: [Testing doctrine](../documents/engineering/testing.md), [wave inventory](cohort-validation-waves.md)
 
@@ -38,8 +37,9 @@ inside the Linux VM. Record both runs and the device context.
 
 ### Remaining Work
 
-Run [V12](cohort-validation-waves.md#wave-table) on the candidate with the verified amd64 pair
-from Sprint 11.2. Export the Apple Silicon and native arm64 Linux CPU records from the full suites.
+Run [V12](cohort-validation-waves.md#wave-table) on the [frozen Sprint 11.2 candidate](cohort-validation-waves.md#release-evidence).
+Export the Apple Silicon record and replace the earlier native arm64 Linux CPU record with the
+verified result for this candidate.
 
 ## Documentation Requirements
 

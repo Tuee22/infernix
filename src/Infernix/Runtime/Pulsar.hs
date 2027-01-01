@@ -1344,8 +1344,8 @@ deleteDemoUserTopicsViaPulsarWithAttemptBudget transport namespaceValue userIdVa
               threadDelay retryDelayMicros
               verifyDeleted manager adminBaseUrl (attempt + 1) (emptyChecks + 1) deletedTopics
         else do
-          forM_ userTopics (deleteTopicViaPulsar manager adminBaseUrl)
-          let nextDeletedTopics = deletedTopics <> Set.fromList userTopics
+          outcomes <- mapM (deleteTopicViaPulsar manager adminBaseUrl) userTopics
+          let nextDeletedTopics = deletedTopics <> Set.fromList [topic | TopicDeleted topic <- outcomes]
           if attempt >= maxAttempts
             then
               pure
@@ -2423,23 +2423,45 @@ ensureNonPartitionedTopic manager adminBaseUrl topicValue = do
           )
       )
 
-deleteTopicViaPulsar :: Manager -> String -> Text.Text -> IO ()
+data TopicDeleteOutcome
+  = TopicDeleted Text.Text
+  | TopicAlreadyAbsent
+  | TopicDeletePending
+
+-- A reader can leave a cursor under the managed ledger while Pulsar is
+-- removing the topic. Only the matching ledger conflict permits another
+-- namespace poll. It neither proves deletion nor grants a fresh retry budget.
+ledgerDeleteConflict :: TopicRef -> Lazy.ByteString -> Bool
+ledgerDeleteConflict topicRef body =
+  case decode body >>= parseMaybe (withObject "PulsarError" (.: "reason")) of
+    Nothing -> False
+    Just reason -> any (Text.isSuffixOf conflict . Text.stripEnd) (Text.lines reason)
+  where
+    conflict =
+      "org.apache.zookeeper.KeeperException$NotEmptyException: KeeperErrorCode = Directory not empty for /managed-ledgers/"
+        <> Text.intercalate "/" [topicTenant topicRef, topicNamespace topicRef, topicDomain topicRef, topicName topicRef]
+
+deleteTopicViaPulsar :: Manager -> String -> Text.Text -> IO TopicDeleteOutcome
 deleteTopicViaPulsar manager adminBaseUrl topicValue = do
   topicRef <- requireTopicRef topicValue
   deleteRequest <- parseRequest (topicDeleteUrl adminBaseUrl topicRef)
   response <- httpLbs (deleteRequest {method = "DELETE"}) manager
-  let code = statusCode (responseStatus response)
-  unless (code `elem` [200, 204, 404]) $
-    ioError
-      ( userError
-          ( "failed to delete Pulsar topic "
-              <> Text.unpack topicValue
-              <> " (status "
-              <> show code
-              <> "):\n"
-              <> lazyBodyToString (responseBody response)
-          )
-      )
+  case statusCode (responseStatus response) of
+    200 -> pure (TopicDeleted topicValue)
+    204 -> pure (TopicDeleted topicValue)
+    404 -> pure TopicAlreadyAbsent
+    500 | ledgerDeleteConflict topicRef (responseBody response) -> pure TopicDeletePending
+    code ->
+      ioError
+        ( userError
+            ( "failed to delete Pulsar topic "
+                <> Text.unpack topicValue
+                <> " (status "
+                <> show code
+                <> "):\n"
+                <> lazyBodyToString (responseBody response)
+            )
+        )
 
 requirePulsarAdminBaseUrl :: PulsarTransport -> IO String
 requirePulsarAdminBaseUrl transport =
