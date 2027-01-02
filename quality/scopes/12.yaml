@@ -1,0 +1,39 @@
+{
+  "policy": "1.0.0",
+  "phase": 12,
+  "owner": "linux-cpu",
+  "contract": "DEVELOPMENT_PLAN/phase-12-integrated-linux-cpu-acceptance.md",
+  "requires": [
+    11
+  ],
+  "inputs": [
+    "bootstrap/linux-cpu.sh",
+    "docker",
+    "src/Infernix/Validation.hs",
+    "test/integration",
+    "web/playwright",
+    "documents/engineering/testing.md",
+    "src/Infernix/Runtime/Realness.hs",
+    "test/unit/Spec.hs",
+    "web/playwright.config.js",
+    "src/Infernix/CLI.hs",
+    "documents/architecture/realness_contract.md",
+    "documents/development/demo_app_test_plan.md",
+    "documents/development/frontend_contracts.md",
+    "documents/development/local_dev.md",
+    "DEVELOPMENT_PLAN/phase-10-web-application-and-browser-acceptance.md",
+    "DEVELOPMENT_PLAN/phase-11-access-control-and-monitoring.md"
+  ],
+  "checks": [
+    "BuildAll",
+    "IntegrationReleaseEvidence",
+    "IntegrationConformance",
+    "UnitRelease"
+  ],
+  "mutations": [
+    "cpu-device-mismatch",
+    "incomplete-matrix",
+    "skipped-mandatory"
+  ],
+  "oracle": "One fresh native Linux CPU run, each applicable model and browser, healthy unaffected controls."
+}

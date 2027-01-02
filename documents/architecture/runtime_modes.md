@@ -1,7 +1,7 @@
 # Runtime Modes
 
 **Status**: Authoritative source
-**Referenced by**: [overview.md](overview.md), [daemon_topology.md](daemon_topology.md), [bounded_inference_memory.md](bounded_inference_memory.md), [../../DEVELOPMENT_PLAN/phase-4-inference-service-and-durable-runtime.md](../../DEVELOPMENT_PLAN/phase-4-inference-service-and-durable-runtime.md)
+**Referenced by**: [overview.md](overview.md), [daemon_topology.md](daemon_topology.md), [bounded_inference_memory.md](bounded_inference_memory.md), [Bootstrap, Configuration and Control Plane](../../DEVELOPMENT_PLAN/phase-3-bootstrap-configuration-and-control-plane.md), [Model Adapters and Semantic Correctness](../../DEVELOPMENT_PLAN/phase-8-model-adapters-and-semantic-correctness.md)
 
 > **Purpose**: Describe the supported control-plane execution contexts, service placement options,
 > and the three product runtime modes.
@@ -68,12 +68,11 @@ streams model weights from the eagerly pre-staged `infernix-models` MinIO bucket
 `adapters.model_cache.get_model_path`, and publishes the typed per-family result surface. Missing
 weights, load failure, and engine failure produce visible failure. The realness lint is a limited
 syntactic guard; independent model-specific behavioral tests establish required success cases.
-On `apple-silicon` there are no in-cluster engine pods. The execution-plan
-compiler accounts for each configured model as a fitting placement or explicit unavailable model
-against the checked host partition; package-owned live observations then refine fitting placements
-into `ExecutableModel`. The supported daemon runs fresh engine subprocesses under a process-local
+On `apple-silicon` there are no in-cluster engine pods. The compiled graph identifies placements
+and their routes. The host engine refines these placements against the checked host partition
+and live observations, producing executable models and explicit unavailable entries. The supported daemon runs fresh engine subprocesses under a process-local
 serialization lock and an Apple physical-footprint watchdog. A configured over-capacity model must
-publish a clean typed `ModelMemoryLimitExceeded` result without launch, while smaller compiled
+publish a clean typed `ModelMemoryLimitExceeded` result without launch while smaller admitted
 placements keep serving. The serialization authority remains inside the opaque engine capability,
 and the Apple watchdog's adversarial breach gate must leave the daemon alive with a typed failure.
 See the Per-Substrate Inference Memory Budget section below for the budget contract. Apple native engine artifacts resolve from `./.data/engines/<adapterId>/` and the
@@ -100,12 +99,11 @@ failure contract and independent behavioral controls in [realness_contract.md](r
 
 ## Per-Substrate Inference Memory Budget
 
-The generated substrate config carries a resource-indexed inference memory budget used by a shared
-pure admission policy. No model authors its own memory number: a requirement is **derived from the
-artifact** — exact weight bytes from the tensor table in a bounded prefix read, exact key/value cache
-bytes from the model's declared geometry and the execution shape the engine will run under — and the
-derivation fails closed on an artifact that misdescribes itself, so an unverifiable artifact yields
-no placement rather than a small requirement. The derived quantity is **per physical resource**,
+The generated substrate config carries a resource-indexed inference memory budget. Engine
+refinement applies the shared admission policy to a requirement **derived from the artifact**
+and the execution shape. Supported readers inspect bounded tensor or storage metadata or charge
+the verified object extent. Geometry determines the KV term where applicable. A missing or
+unsupported derivation leaves the placement in the compiled graph and prevents execution. The derived quantity is **per physical resource**,
 because host residency and device residency are different formulas rather than one scalar reused:
 where weights stream to a device, the host term is the staging window and the model-size term is
 absent from it entirely. `DemoConfig` records an `InferenceMemoryBudget` whose every arm names the
@@ -121,14 +119,15 @@ refusals are owned by [bounded_inference_memory.md](bounded_inference_memory.md)
   supplies the outer pod envelope the per-engine ceiling sits inside; refinement additionally
   requires the live process-group sampler and exact `memory.max`. The pod limit is the envelope, not
   the per-request ceiling: the ceiling is installed on the engine image itself
-- `compileRuntimePlan` validates each derived requirement against the executing machine's observed
-  capacity for that resource and mints one `MemoryGrant resource` per resource, only inside
-  `CompiledPlacement`; an over-capacity model remains in the explicit unavailable map with
-  `InferenceError.ModelMemoryLimitExceeded { modelId, requiredMib, availableMib, resource, source }`
-- package-owned live observations refine a compiled grant/enforcer plan into an
-  `EnforcedGrant resource` inside `ExecutableModel`, one per resource and at the strength that
-  resource's lane declares; public engine launch accepts only that whole executable capability, and a
-  placement naming a device but carrying no device grant is not a constructible term
+- `compileRuntimePlan` validates the graph and produces `CompiledPlacement` values containing
+  descriptors, bindings and routes. They contain no memory grants.
+- On the executing member, `refineRuntimePlan` compares each derived requirement against its
+  budget and creates a `MemoryGrant resource` per fitting resource. It checks live observations
+  and pairs each grant with the matching enforcer in an `EnforcedGrant resource` inside
+  `ExecutableModel`. Only this executable capability permits launch.
+- On successful refinement, `runtimeUnavailable` records the typed refusal for each model that
+  failed admission, including the required and available quantities for `ModelMemoryLimitExceeded`.
+  A nonempty graph with no admissible placement fails refinement with `NoAdmissiblePlacement`.
 
 There is no hardcoded capacity floor such as `max 1024 ...` and no "enforced by nobody" arm: an
 over-pledged Apple host is rejected when the `HostMemoryPartition` smart constructor refuses
@@ -144,19 +143,17 @@ Budget sources are substrate-specific while admission and error construction sta
   pledge (`vmReserve`, read-only `colima list --json`, read but never managed), the checked
   claimable pool's co-tenant headroom, whose tenants are enumerated once by
   [bounded_inference_memory.md](bounded_inference_memory.md), and the
-  remaining `inferenceCapacity`, with resource `UnifiedHostRam`
+  remaining `inferenceCapacity`, with resource `HostRam`
 - on `linux-cpu`, the budget is a `SubstrateEnforcedBudget` whose `PodMemoryLimit` records the
   Kubernetes engine pod memory limit for the active cluster workload, with resource `PodRam`; this is
   the real cluster cap and must participate in runtime admission
-- on `linux-gpu`, an executable placement needs independently indexed pod-RAM and GPU-VRAM grants;
-  a plan that names only one resource fails closed with `GpuDualResourceBudgetRequired`
+- on `linux-gpu`, the budget must cover pod RAM and GPU VRAM or compilation reports
+  `GpuDualResourceBudgetRequired`. Device-using placements require independently indexed grants
+  for both. CPU-only placements consume a pod RAM grant.
 
-Compilation, rather than an independently recomputed request-time check, is the shared pure admission
-boundary. When a derived requirement exceeds capacity, the compiled unavailable entry supplies the
-typed failure. A fitting placement receives a resource-indexed grant per resource and can launch only
-after refinement pairs each with a verified matching enforcer inside `ExecutableModel`. The observers
-that discharge the sampled half are one kernel parameterised by the resource it reads, not one
-implementation per platform: on `apple-silicon` it measures the child process group's physical
+At request time the engine looks up the refined placement and rechecks live launch headroom
+where required. A shared sampling kernel selects its observer by resource.
+On `apple-silicon` it measures the child process group's physical
 footprint through fixed, absolute `/usr/bin/top` and `/usr/bin/footprint` commands, on `linux-cpu`
 process-group anonymous residency through `/proc`, and on `linux-gpu` per-process device bytes
 through a fixed device query. None of the three accepts a caller-supplied command or uses direct FFI,
@@ -187,23 +184,13 @@ evidence value rather than integer sentinels — is the in-repo precedent that t
 state-transition doctrine generalizes; its canonical home is
 [Managed State Transitions](managed_state_transitions.md).
 
-**Memory-safety by construction.** The admission above proves a request *fits* before launch, and the
-launch itself binds the engine to the quantity it was admitted for, closing a gap a full-suite run
-once exercised as a host OOM-kill. "By construction" describes the *admission* — an engine cannot
-launch without a matching grant and enforcer for every resource it consumes — and, on a host lane
-whose ceiling is calibrated and installed before the engine's first allocation, it describes the
-runtime enforcement too: the over-budget allocation is refused inside the process rather than
-observed after the fact. It does not describe the device half, or a lane that can install no ceiling,
-or a ceiling no real engine on that lane has been observed to refuse cleanly under. There the
-ceiling is the quantity a fixed-cadence sampler compares an observed footprint against, and a breach
-is detected and terminated rather than prevented. Which of the two a lane gets is part of its type
-and not a footnote, so a contract requiring prevention refuses readiness on a lane offering only
-detection. Compilation and live refinement create an `ExecutableModel` carrying the matching
-resource-indexed grant/enforcer pair over a checked `HostMemoryPartition` (physical minus the
-co-tenant pledge minus a headroom that covers the OS and the routed end-to-end browser, rejecting
-oversubscription) with an artifact-derived requirement per resource and an enforcer-typed budget
-(`HostEnforcedBudget` / `SubstrateEnforcedBudget`, with no unenforced arm). Its canonical home is
-[bounded_inference_memory.md](bounded_inference_memory.md).
+**Scope of the guarantee.** Engine refinement admits the derived requirement against the
+configured budget and checks live enforcement evidence. The executable capability binds every
+consumed resource to an enforcer. A limit installed before the first allocation can prevent
+excess allocations within its scope. On detection-only resources the watchdog acts on observed
+breaches and can miss transient peaks. A mechanism requiring prevention cannot become ready
+with detection alone. These guarantees leave residual risks for other processes and the host.
+See [bounded inference memory](bounded_inference_memory.md).
 
 ## Generated Demo Config Contract
 

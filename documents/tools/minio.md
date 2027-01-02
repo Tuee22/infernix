@@ -1,7 +1,7 @@
 # MinIO
 
 **Status**: Authoritative source
-**Referenced by**: [../engineering/object_storage.md](../engineering/object_storage.md), [../../DEVELOPMENT_PLAN/phase-3-platform-services-and-edge-routing.md](../../DEVELOPMENT_PLAN/phase-3-platform-services-and-edge-routing.md)
+**Referenced by**: [../engineering/object_storage.md](../engineering/object_storage.md), [Platform Services and Routing](../../DEVELOPMENT_PLAN/phase-5-platform-services-and-routing.md)
 
 > **Purpose**: Record the supported MinIO role in the local platform.
 

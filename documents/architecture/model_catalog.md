@@ -1,7 +1,7 @@
 # Model Catalog
 
 **Status**: Authoritative source
-**Referenced by**: [overview.md](overview.md), [bounded_inference_memory.md](bounded_inference_memory.md), [../../DEVELOPMENT_PLAN/phase-4-inference-service-and-durable-runtime.md](../../DEVELOPMENT_PLAN/phase-4-inference-service-and-durable-runtime.md)
+**Referenced by**: [overview.md](overview.md), [bounded_inference_memory.md](bounded_inference_memory.md), [Model Catalog and Artifact Integrity](../../DEVELOPMENT_PLAN/phase-6-model-catalog-and-artifact-integrity.md)
 
 > **Purpose**: Define the authoritative model catalog contract that the service and UI both consume.
 

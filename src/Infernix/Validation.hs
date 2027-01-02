@@ -44,6 +44,8 @@ module Infernix.Validation
     verifyEngineCalibration,
     checkOwner,
     parseOwnerPhase,
+    phaseChecks,
+    validationReceiptVersion,
     runOwnedChecks,
     runIntegrationGroups,
     withIntegrationValidation,
@@ -83,7 +85,7 @@ import Data.Foldable (traverse_)
 import Data.IORef (modifyIORef', newIORef, readIORef, writeIORef)
 import Data.List (find, isInfixOf, isPrefixOf, partition, sort, sortOn)
 import Data.Map.Strict qualified as Map
-import Data.Maybe (isJust)
+import Data.Maybe (isJust, isNothing)
 import Data.Ratio ((%))
 import Data.Text qualified as Text
 import Data.Word (Word64)
@@ -186,7 +188,12 @@ instance ToJSON RequiredCheck
 
 instance FromJSON RequiredCheck
 
-data OwnerPhase = Phase0 | Phase1 | Phase2 | Phase3 | Phase4 | Phase5 | Phase6 | Phase7 | Phase8 | Phase9 | Phase10 | Phase11
+-- Version 2 used a different ownership graph. The same number there can
+-- identify an unrelated contract, even if all of its check names still exist.
+validationReceiptVersion :: Int
+validationReceiptVersion = 3
+
+data OwnerPhase = Phase0 | Phase1 | Phase2 | Phase3 | Phase4 | Phase5 | Phase6 | Phase7 | Phase8 | Phase9 | Phase10 | Phase11 | Phase12 | Phase13 | Phase14 | Phase15
   deriving (Bounded, Enum, Eq, Ord, Show, Generic)
 
 instance ToJSON OwnerPhase
@@ -538,94 +545,96 @@ validateBrowserAdminFaultReport = parseEither (withObject "Playwright admin cont
 browserChecks :: [RequiredCheck]
 browserChecks = [Browser, BrowserCluster, BrowserFixture] <> map BrowserCheck browserGroups <> [BrowserCatalogRows, BrowserConversationRows, BrowserAccessIsolation, BrowserTeardown]
 
--- | Ownership follows the sprint that introduced the behavior under assertion.
+-- | Mixed groups have one owner for the whole group. For example the live
+-- configuration group exercises the published web view as well as staging.
+-- A group's owner is distinct from the host that happens to run it.
 checkOwner :: RequiredCheck -> OwnerPhase
 checkOwner check =
   case check of
     HaskellStyle -> Phase1
     CabalFormat -> Phase1
     FilesLint -> Phase0
-    ChartLint -> Phase3
+    ChartLint -> Phase5
     ProtoLint -> Phase1
     DocsLint -> Phase0
     PlanLint -> Phase0
-    PythonQuality -> Phase4
-    BuildControlPlane -> Phase1
-    BuildAll -> Phase9
+    PythonQuality -> Phase8
+    BuildControlPlane -> Phase3
+    BuildAll -> Phase12
     CompileFail -> Phase1
-    CompileFailClusterTeardown -> Phase2
-    CompileFailRuntime -> Phase4
-    ValidationSchedule -> Phase1
-    ArtifactTransaction -> Phase1
-    AppleMaterializer -> Phase1
-    CappedEngineObserver -> Phase4
-    ExecutionPlanInternal -> Phase4
+    CompileFailClusterTeardown -> Phase4
+    CompileFailRuntime -> Phase7
+    ValidationSchedule -> Phase2
+    ArtifactTransaction -> Phase3
+    AppleMaterializer -> Phase13
+    CappedEngineObserver -> Phase7
+    ExecutionPlanInternal -> Phase7
     HaskellUnit -> Phase1
     HaskellUnitCheck group ->
       case group of
         UnitFoundation -> Phase1
-        UnitStorage -> Phase2
-        UnitRegistry -> Phase3
-        UnitRuntime -> Phase4
-        UnitWeb -> Phase5
-        UnitValidation -> Phase6
-        UnitConversation -> Phase7
-        UnitConfiguration -> Phase8
-        UnitAccess -> Phase9
-        UnitRelease -> Phase10
-        UnitAttestation -> Phase11
+        UnitStorage -> Phase4
+        UnitRegistry -> Phase5
+        UnitRuntime -> Phase8
+        UnitWeb -> Phase10
+        UnitValidation -> Phase2
+        UnitConversation -> Phase9
+        UnitConfiguration -> Phase6
+        UnitAccess -> Phase11
+        UnitRelease -> Phase12
+        UnitAttestation -> Phase15
         UnitSubprocess -> Phase1
         UnitSharedAssertions -> Phase1
-    PythonUnitSetup -> Phase4
-    PythonRuntimeUnit -> Phase4
-    PythonCacheUnit -> Phase8
-    WebUnitSetup -> Phase5
-    WebUnitBuild -> Phase5
-    WebUnit -> Phase5
-    WebUnitConversationContracts -> Phase7
-    WebUnitChat -> Phase7
-    WebUnitArtifacts -> Phase7
-    WebUnitAccess -> Phase9
-    RoutedHarness -> Phase2
-    Integration -> Phase2
-    IntegrationCatalogRows -> Phase6
-    IntegrationReleaseEvidence -> Phase10
+    PythonUnitSetup -> Phase6
+    PythonRuntimeUnit -> Phase8
+    PythonCacheUnit -> Phase6
+    WebUnitSetup -> Phase10
+    WebUnitBuild -> Phase10
+    WebUnit -> Phase10
+    WebUnitConversationContracts -> Phase10
+    WebUnitChat -> Phase10
+    WebUnitArtifacts -> Phase10
+    WebUnitAccess -> Phase11
+    RoutedHarness -> Phase4
+    Integration -> Phase4
+    IntegrationCatalogRows -> Phase8
+    IntegrationReleaseEvidence -> Phase12
     IntegrationCheck group ->
       case group of
-        IntegrationControlPlane -> Phase1
-        IntegrationCluster -> Phase2
-        IntegrationStorage -> Phase2
-        IntegrationRegistry -> Phase3
-        IntegrationGateway -> Phase3
-        IntegrationPlatform -> Phase3
-        IntegrationDemoDisabled -> Phase3
-        IntegrationDemoFixture -> Phase4
-        IntegrationEngineCalibration -> Phase4
-        IntegrationRuntime -> Phase4
-        IntegrationWeb -> Phase5
-        IntegrationConversation -> Phase7
-        IntegrationConfiguration -> Phase8
-        IntegrationAccess -> Phase9
-        IntegrationConformance -> Phase10
-        IntegrationTeardown -> Phase2
-    Browser -> Phase5
-    BrowserCluster -> Phase5
-    BrowserFixture -> Phase5
-    BrowserCatalogRows -> Phase6
-    BrowserConversationRows -> Phase7
-    BrowserAccessIsolation -> Phase9
+        IntegrationControlPlane -> Phase3
+        IntegrationCluster -> Phase4
+        IntegrationStorage -> Phase4
+        IntegrationRegistry -> Phase4
+        IntegrationGateway -> Phase5
+        IntegrationPlatform -> Phase5
+        IntegrationDemoDisabled -> Phase5
+        IntegrationDemoFixture -> Phase6
+        IntegrationEngineCalibration -> Phase8
+        IntegrationRuntime -> Phase8
+        IntegrationWeb -> Phase10
+        IntegrationConversation -> Phase9
+        IntegrationConfiguration -> Phase10
+        IntegrationAccess -> Phase11
+        IntegrationConformance -> Phase12
+        IntegrationTeardown -> Phase4
+    Browser -> Phase10
+    BrowserCluster -> Phase10
+    BrowserFixture -> Phase10
+    BrowserCatalogRows -> Phase10
+    BrowserConversationRows -> Phase10
+    BrowserAccessIsolation -> Phase11
     BrowserCheck group ->
       case group of
-        BrowserBase -> Phase5
-        BrowserMatrix -> Phase6
-        BrowserConversation -> Phase7
-        BrowserAccess -> Phase9
-    BrowserTeardown -> Phase5
-    NvidiaValidation -> Phase6
-    NvidiaWatchdogCheck -> Phase6
-    NvidiaCeilingBreachCheck -> Phase6
-    NvidiaCompetingTenantCheck -> Phase6
-    NvidiaHostCeilingCheck -> Phase6
+        BrowserBase -> Phase10
+        BrowserMatrix -> Phase10
+        BrowserConversation -> Phase10
+        BrowserAccess -> Phase11
+    BrowserTeardown -> Phase10
+    NvidiaValidation -> Phase14
+    NvidiaWatchdogCheck -> Phase14
+    NvidiaCeilingBreachCheck -> Phase14
+    NvidiaCompetingTenantCheck -> Phase14
+    NvidiaHostCeilingCheck -> Phase14
 
 integrationGroups :: [IntegrationGroup]
 integrationGroups = sortOn integrationGroupOrder (filter (/= IntegrationControlPlane) [minBound .. maxBound])
@@ -834,6 +843,34 @@ requiredChecks scope =
     FocusedScope Browser -> browserChecks
     FocusedScope check -> [check]
 
+-- | A prefix is meaningful only if the selected suite actually exercises the
+-- named owner. Hardware acceptance uses two sibling branches over the same
+-- baseline. Each CPU receipt verifies separately on its own architecture.
+phaseChecks :: OwnerPhase -> ValidationScope -> VerificationContext -> Either String [RequiredCheck]
+phaseChecks phase scope verification = do
+  unless (scope `elem` [LintScope, UnitScope, GpuUnitScope, AllScope, GpuAllScope, BrowserAdminControlScope]) $
+    Left "--through-phase requires the lint, unit, all, or browser-admin-control scope"
+  case phase of
+    Phase12 -> requireLane AllScope LinuxCpu "linux" ["aarch64", "x86_64"]
+    Phase13 -> requireLane AllScope AppleSilicon "darwin" ["aarch64"]
+    Phase14 -> requireLane GpuAllScope LinuxGpu "linux" ["x86_64"]
+    Phase15 -> Left "aggregate verification requires the four lane results via internal verify-release-attestations DIRECTORY"
+    _ -> Right ()
+  let selected = filter (included . checkOwner) (requiredChecks scope)
+  unless (any ((== phase) . checkOwner) selected) $
+    Left (show scope <> " contains no checks for " <> show phase)
+  pure selected
+  where
+    included owner = owner <= min Phase12 phase || owner == phase
+    requireLane requiredScope lane system architectures =
+      unless
+        ( scope == requiredScope
+            && verificationLane verification == Text.unpack (runtimeModeId lane)
+            && verificationOperatingSystem verification == system
+            && verificationArchitecture verification `elem` architectures
+        )
+        (Left (show phase <> " requires an all receipt for " <> Text.unpack (runtimeModeId lane) <> " on " <> system <> " " <> show architectures))
+
 unitGroups :: [UnitGroup]
 unitGroups = filter (/= UnitSharedAssertions) [minBound .. maxBound]
 
@@ -952,7 +989,7 @@ withBrowserAccessIsolation baseCase verifyAdminFault = do
       check (BrowserCheck BrowserBase) baseCase
       check accessCheck (verifyAdminFault >> ioError expectedFailure)
   either (const (pure ())) (const (ioError (userError "the admin control was accepted by aggregate validation"))) result
-  later <- verifyPhaseReceipt Phase5 scope verification expected destination
+  later <- verifyPhaseReceipt Phase10 scope verification expected destination
   unless (map (\entry -> (executionCheck entry, executionOutcome entry)) later == [(accessCheck, ExecutedFailure (displayException expectedFailure))]) $
     ioError (userError "the controlled admin failure was absent from the independently verified receipt")
   full <- tryExecution (verifyValidationReceipt scope verification expected destination)
@@ -1108,7 +1145,7 @@ withValidationDestination destination requestedScope action = do
                 (receiptRoot </> "receipt.json")
                 ( encode
                     ( object
-                        [ "version" .= (2 :: Int),
+                        [ "version" .= validationReceiptVersion,
                           "digestAlgorithm" .= ("sha256-path-type-mode-payload-v1" :: String),
                           "scope" .= scope,
                           "coverageBoundary" .= ("owner-scoped check outcomes with independent catalog row evidence" :: String),
@@ -1194,16 +1231,14 @@ verifyStoredReceipt requestedScope bound receiptRoot = do
         _ -> requestedScope
   when (scope `elem` [GpuUnitScope, GpuAllScope, NvidiaScope] && lane /= Just LinuxGpu) $
     ioError (userError "GPU receipt verification requires the linux-gpu lane")
-  when (isJust bound && scope `notElem` [LintScope, UnitScope, GpuUnitScope, AllScope, GpuAllScope, BrowserAdminControlScope]) $
-    ioError (userError "--through-phase requires the lint, unit, all, or browser-admin-control scope")
   expected <- sourceSnapshot expectedRoot
   (verification, _) <- observeVerificationContext paths lane scope expectedRoot expected
   case bound of
     Nothing -> verifyValidationReceipt scope verification expected receiptRoot
     Just phase -> do
       later <- verifyPhaseReceipt phase scope verification expected receiptRoot
-      putStrLn ("closure verified through phase " <> show (fromEnum phase))
-      mapM_ (\entry -> putStrLn ("later-owned " <> show entry)) later
+      putStrLn ("verified " <> show scope <> " checks through phase " <> show (fromEnum phase) <> " on " <> verificationLane verification)
+      mapM_ (\entry -> putStrLn ("outside selected owners " <> show entry)) later
   putStrLn ("verified retained validation receipt: " <> receiptRoot </> "receipt.json")
 
 -- | The same handles inherited by Cabal and its children are retained for
@@ -1312,8 +1347,12 @@ validExecutionOwner entry = executionOwner entry == checkOwner (executionCheck e
 
 verifyReceiptCandidate :: Bool -> Maybe OwnerPhase -> ValidationScope -> VerificationContext -> [(FilePath, String, Int, String)] -> FilePath -> IO [CheckExecution]
 verifyReceiptCandidate requireFinal bound scope verification expected receiptRoot = do
+  expectedInventory <- either (ioError . userError) pure (maybe (Right (requiredChecks scope)) (\phase -> phaseChecks phase scope verification) bound)
   payload <- Lazy.readFile (receiptRoot </> "receipt.json")
   value <- either (ioError . userError) pure (eitherDecode payload)
+  version <- either (ioError . userError) pure (parseEither (withObject "validation receipt" (.: "version")) value)
+  unless (version == validationReceiptVersion) $
+    ioError (userError ("receipt version " <> show version <> " cannot establish current phase ownership, rerun the suite"))
   recordedContext <-
     either (ioError . userError) pure $
       parseEither
@@ -1328,13 +1367,12 @@ verifyReceiptCandidate requireFinal bound scope verification expected receiptRoo
         value
   unless ((not requireFinal || (settled && (passed || isJust bound))) && actionOutcome == ExecutedPass && sourceDigest == sourceInventoryDigest expected && (entryAlgorithm :: String) == "sha256-path-type-mode-payload-v1" && (sourceAlgorithm :: String) == "sha256-aeson-source-inventory-v1") $
     ioError (userError "validation receipt has no successful terminal execution for the expected source")
-  (version, recordedScope, source, stable, inventory, outcomes, artifacts, configuration) <-
+  (recordedScope, source, stable, inventory, outcomes, artifacts, configuration) <-
     either (ioError . userError) pure $
       parseEither
         ( withObject "validation receipt" $ \record ->
-            (,,,,,,,)
-              <$> record .: "version"
-              <*> record .: "scope"
+            (,,,,,,)
+              <$> record .: "scope"
               <*> record .: "sourceInventory"
               <*> record .: "sourceStable"
               <*> record .: "requiredChecks"
@@ -1343,13 +1381,12 @@ verifyReceiptCandidate requireFinal bound scope verification expected receiptRoo
               <*> record .: "configuration"
         )
         value
-  let inScope check = maybe True (checkOwner check <=) bound
-      expectedInventory = filter inScope (requiredChecks scope)
+  let inScope check = isNothing bound || check `elem` expectedInventory
       (owned, later) = partition (inScope . executionCheck) outcomes
       names = map ((<> ".json") . checkLabel) expectedInventory
       ownedArtifacts = filter ((`elem` names) . fst) artifacts
       ownedInventory = filter (inScope . fst) inventory
-  unless ((version :: Int) == 2 && recordedScope == scope && source == expected && stable && ownedInventory == map (\check -> (check, checkOwner check)) expectedInventory && all (\(check, owner) -> owner == checkOwner check) inventory && all validExecutionOwner outcomes) $
+  unless (recordedScope == scope && source == expected && stable && ownedInventory == map (\check -> (check, checkOwner check)) expectedInventory && all (\(check, owner) -> owner == checkOwner check) inventory && all validExecutionOwner outcomes) $
     ioError (userError "validation receipt does not match the required execution handoff or owner tags")
   unless (sort (map executionCheck owned) == sort expectedInventory && all ((== ExecutedPass) . executionOutcome) owned) $
     ioError (userError "required-check inventory has missing, duplicated, or unsuccessful checks")

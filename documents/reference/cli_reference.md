@@ -1,7 +1,7 @@
 # CLI Reference
 
 **Status**: Authoritative source
-**Referenced by**: [cli_surface.md](cli_surface.md), [../../DEVELOPMENT_PLAN/phase-1-repository-and-control-plane-foundation.md](../../DEVELOPMENT_PLAN/phase-1-repository-and-control-plane-foundation.md)
+**Referenced by**: [cli_surface.md](cli_surface.md), [Bootstrap, Configuration and Control Plane](../../DEVELOPMENT_PLAN/phase-3-bootstrap-configuration-and-control-plane.md)
 
 > **Purpose**: Record the supported `infernix` command surface and behavioral contract.
 

@@ -1,7 +1,7 @@
 # Tenant Isolation Doctrine
 
 **Status**: Authoritative source
-**Referenced by**: [demo_app_design.md](demo_app_design.md), [daemon_topology.md](daemon_topology.md), [object_access_doctrine.md](object_access_doctrine.md), [../tools/keycloak.md](../tools/keycloak.md), [../tools/minio.md](../tools/minio.md), [../engineering/object_storage.md](../engineering/object_storage.md), [../../DEVELOPMENT_PLAN/phase-7-demo-app-durable-context.md](../../DEVELOPMENT_PLAN/phase-7-demo-app-durable-context.md)
+**Referenced by**: [demo_app_design.md](demo_app_design.md), [daemon_topology.md](daemon_topology.md), [object_access_doctrine.md](object_access_doctrine.md), [../tools/keycloak.md](../tools/keycloak.md), [../tools/minio.md](../tools/minio.md), [../engineering/object_storage.md](../engineering/object_storage.md), [Access Control and Monitoring](../../DEVELOPMENT_PLAN/phase-11-access-control-and-monitoring.md)
 
 > **Purpose**: Define how each authenticated user's content — MinIO objects and chat conversations — is
 > isolated from every other user: the Keycloak `sub` is the canonical identity, all namespacing is derived

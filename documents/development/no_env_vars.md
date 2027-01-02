@@ -273,8 +273,7 @@ Run locally: `infernix test lint`.
   `InfernixHost.dhall` schema.
 - [../engineering/cluster_config_manifest.md](../engineering/cluster_config_manifest.md) —
   the `InfernixCluster.dhall` schema and ConfigMap+Secret contract.
-- [../../DEVELOPMENT_PLAN/development_plan_standards.md](../../DEVELOPMENT_PLAN/development_plan_standards.md)
-  Sections T and U.
+- [Configuration and tools](../../DEVELOPMENT_PLAN/development_plan_standards.md#p-configuration-and-tools).
 - [Managed State Transitions](../architecture/managed_state_transitions.md) — canonical home for the
   typed `SubprocessEnv` and `CommandOutcome` process-execution rules.
 - [python_policy.md](python_policy.md) — the worker-to-adapter contract these Python rules apply to.

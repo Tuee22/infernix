@@ -1,0 +1,36 @@
+{
+  "policy": "1.0.0",
+  "phase": 0,
+  "owner": "governance",
+  "contract": "DEVELOPMENT_PLAN/phase-0-governance-and-documentation.md",
+  "requires": [],
+  "inputs": [
+    "src/Infernix/Lint/Plan.hs",
+    "src/Infernix/Lint/Docs.hs",
+    "documents/documentation_standards.md",
+    "DEVELOPMENT_PLAN/development_plan_standards.md",
+    "test/foundation/Infernix/Test/Foundation.hs",
+    "src/Infernix/CLI.hs",
+    "DEVELOPMENT_PLAN/system-components.md",
+    "quality/profile.yaml",
+    "documents/README.md",
+    "DEVELOPMENT_PLAN/00-overview.md",
+    "test/haskell-style/Spec.hs",
+    "DEVELOPMENT_PLAN/README.md",
+    "DEVELOPMENT_PLAN/legacy_tracking_for_deletion.md",
+    "DEVELOPMENT_PLAN/rationale.md",
+    "documents"
+  ],
+  "checks": [
+    "DocsLint",
+    "PlanLint",
+    "FilesLint"
+  ],
+  "mutations": [
+    "forward-dependency",
+    "missing-contract",
+    "index-owner",
+    "ledger-owner"
+  ],
+  "oracle": "Independent positive and malformed plan fixtures, exact named diagnostics and relative links."
+}

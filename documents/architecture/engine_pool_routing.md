@@ -1,7 +1,7 @@
 # Engine Pool Routing
 
 **Status**: Authoritative source
-**Referenced by**: [overview.md](overview.md), [daemon_topology.md](daemon_topology.md), [runtime_modes.md](runtime_modes.md), [../tools/pulsar.md](../tools/pulsar.md), [../../DEVELOPMENT_PLAN/phase-4-inference-service-and-durable-runtime.md](../../DEVELOPMENT_PLAN/phase-4-inference-service-and-durable-runtime.md), [../../DEVELOPMENT_PLAN/phase-7-demo-app-durable-context.md](../../DEVELOPMENT_PLAN/phase-7-demo-app-durable-context.md)
+**Referenced by**: [overview.md](overview.md), [daemon_topology.md](daemon_topology.md), [runtime_modes.md](runtime_modes.md), [../tools/pulsar.md](../tools/pulsar.md), [Distributed Inference and Conversations](../../DEVELOPMENT_PLAN/phase-9-distributed-inference-and-conversations.md)
 
 > **Purpose**: Define the substrate-neutral engine-pool routing model that uses Pulsar broker
 > backpressure for work distribution while keeping model placement typed and statically validated.

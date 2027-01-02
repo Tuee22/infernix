@@ -1,7 +1,7 @@
 # Configuration Doctrine
 
 **Status**: Authoritative source
-**Referenced by**: [overview.md](overview.md), [../engineering/host_tools_manifest.md](../engineering/host_tools_manifest.md), [../engineering/cluster_config_manifest.md](../engineering/cluster_config_manifest.md), [../development/no_env_vars.md](../development/no_env_vars.md), [../../DEVELOPMENT_PLAN/development_plan_standards.md](../../DEVELOPMENT_PLAN/development_plan_standards.md)
+**Referenced by**: [overview.md](overview.md), [../engineering/host_tools_manifest.md](../engineering/host_tools_manifest.md), [../engineering/cluster_config_manifest.md](../engineering/cluster_config_manifest.md), [../development/no_env_vars.md](../development/no_env_vars.md), [../../DEVELOPMENT_PLAN/development_plan_standards.md](../../DEVELOPMENT_PLAN/development_plan_standards.md), [Bootstrap, Configuration and Control Plane](../../DEVELOPMENT_PLAN/phase-3-bootstrap-configuration-and-control-plane.md)
 
 > **Purpose**: Define the supported configuration substrate — typed `.dhall` that is **generated
 > by the `infernix` binary, never version-controlled** — the `init` / `test init` create contract,
@@ -279,12 +279,13 @@ ones this doctrine's contract split moved or derived away: `daemonRole`, the `co
 [typed_execution_plan.md](typed_execution_plan.md) for the full field inventory and the two
 mechanical traps the round-trip caught.
 
-The execution-plan decode boundary produces opaque `RawRuntimeConfig`. Haskell compilation
-validates model placements, routes, engine bindings, daemon wiring, and admission accounting into
-`CompiledRuntimePlan`. Coordinators route only through compiled placements and `CompiledDaemon`
-capabilities. Package-owned live observations then verify the named OS enforcer and configured
-host/cgroup envelope before refining engine work into `RuntimePlan` / `ExecutableModel`; engine
-subscription and launch accept only those refined capabilities.
+The execution-plan decode boundary produces opaque `RawRuntimeConfig`. `compileRuntimePlan`
+validates placements, routes, engine bindings, daemon wiring and budget structure. Coordinators
+use the resulting `CompiledRuntimePlan` and `CompiledDaemon` capabilities for routing. The graph
+carries no admission grants. On the executing member, `refineRuntimePlan` admits artifact-derived
+requirements against the machine budget and checks matching live enforcement observations.
+The resulting `RuntimePlan` separates unavailable entries from `ExecutableModel` capabilities.
+Only the latter authorize inference launch.
 
 The same compiled plan owns messaging authority. There is no supported raw topic publisher;
 coordinator and engine consumers turn unavailable, empty-model, unknown-model, wrong-route, and
@@ -481,7 +482,7 @@ Verify eager staging from the generated runtime configuration independently of s
 - [../engineering/host_tools_manifest.md](../engineering/host_tools_manifest.md) — host-manifest schema spec.
 - [../engineering/cluster_config_manifest.md](../engineering/cluster_config_manifest.md) — cluster-config record + ConfigMap/Secret mount contract.
 - [../development/no_env_vars.md](../development/no_env_vars.md) — developer-facing rules and lint gates.
-- [../../DEVELOPMENT_PLAN/development_plan_standards.md](../../DEVELOPMENT_PLAN/development_plan_standards.md) Sections T and U.
-- [../../DEVELOPMENT_PLAN/legacy-tracking-for-deletion.md](../../DEVELOPMENT_PLAN/legacy-tracking-for-deletion.md) for the retirement ledger.
+- [Configuration and tools](../../DEVELOPMENT_PLAN/development_plan_standards.md#p-configuration-and-tools).
+- [../../DEVELOPMENT_PLAN/legacy_tracking_for_deletion.md](../../DEVELOPMENT_PLAN/legacy_tracking_for_deletion.md) for the retirement ledger.
 - [Managed State Transitions](managed_state_transitions.md) — typed `SubprocessEnv` / `CommandOutcome`
   process-execution counterpart to the banned environment reads.

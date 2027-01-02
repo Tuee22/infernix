@@ -1,0 +1,58 @@
+{
+  "policy": "1.0.0",
+  "phase": 10,
+  "owner": "browser-acceptance",
+  "contract": "DEVELOPMENT_PLAN/phase-10-web-application-and-browser-acceptance.md",
+  "requires": [
+    9
+  ],
+  "inputs": [
+    "web/playwright",
+    "web/playwright.config.js",
+    "web/package.json",
+    "web/src",
+    "web/test",
+    "src/Infernix/Web",
+    "src/Infernix/Validation.hs",
+    "documents/development/demo_app_test_plan.md",
+    "src/Infernix/Webapp.hs",
+    "src/Infernix/Demo/Api.hs",
+    "src/Infernix/CLI.hs",
+    "test/foundation/Infernix/Test/Foundation.hs",
+    "documents/development/frontend_contracts.md",
+    "documents/development/purescript_policy.md",
+    "documents/architecture/web_ui_architecture.md",
+    "documents/architecture/object_access_doctrine.md",
+    "documents/development/testing_strategy.md",
+    "documents/architecture/realness_contract.md",
+    "documents/development/local_dev.md",
+    "web/test-packages"
+  ],
+  "checks": [
+    "BrowserFixture",
+    "BrowserCatalogRows",
+    "BrowserConversationRows",
+    "BrowserTeardown",
+    "UnitWeb",
+    "WebUnitSetup",
+    "WebUnitBuild",
+    "WebUnit",
+    "WebUnitConversationContracts",
+    "WebUnitChat",
+    "WebUnitArtifacts",
+    "IntegrationWeb",
+    "IntegrationConfiguration",
+    "Browser",
+    "BrowserCluster",
+    "BrowserBase",
+    "BrowserMatrix",
+    "BrowserConversation"
+  ],
+  "mutations": [
+    "missing-engine",
+    "replayed-project",
+    "wrong-visible-output",
+    "mismatched-download"
+  ],
+  "oracle": "Reconcile service observations with Chromium, Firefox and WebKit journeys and exact model bindings."
+}

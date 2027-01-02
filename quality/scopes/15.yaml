@@ -1,0 +1,32 @@
+{
+  "policy": "1.0.0",
+  "phase": 15,
+  "owner": "release-verification",
+  "contract": "DEVELOPMENT_PLAN/phase-15-cross-platform-release-verification.md",
+  "requires": [
+    13,
+    14
+  ],
+  "inputs": [
+    "src/Infernix/Validation.hs",
+    "src/Infernix/Validation/Attestation.hs",
+    "src/Infernix/CommandRegistry.hs",
+    "test/unit/Spec.hs",
+    "documents/engineering/testing.md",
+    "src/Infernix/CLI.hs",
+    "documents/engineering/docker_policy.md",
+    "documents/architecture/realness_contract.md",
+    "documents/development/assistant_workflow.md"
+  ],
+  "checks": [
+    "UnitAttestation"
+  ],
+  "mutations": [
+    "missing-lane",
+    "wrong-source",
+    "foreign-fixture",
+    "altered-weight",
+    "dropped-browser"
+  ],
+  "oracle": "Independent comparison of both hardware pairs, exact per-lane expectations and mandatory mutations."
+}

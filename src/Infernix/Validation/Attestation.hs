@@ -32,7 +32,8 @@ import System.Directory (createDirectoryIfMissing, listDirectory)
 import System.FilePath (takeFileName, (</>))
 
 data LaneAttestation = LaneAttestation
-  { attestationLane :: RuntimeMode,
+  { attestationReceiptVersion :: Int,
+    attestationLane :: RuntimeMode,
     attestationArchitecture :: String,
     -- | Source identity outside the development plan, shared by every lane.
     attestationCandidate :: String,
@@ -81,6 +82,8 @@ validateReleaseAggregate candidate attestations = do
           refuse reason = Left (show (laneKey attestation) <> ": " <> reason)
           catalogs = attestationCatalogs attestation
           scope = if lane == LinuxGpu then GpuAllScope else AllScope
+      unless (attestationReceiptVersion attestation == validationReceiptVersion) $
+        refuse "attests an incompatible validation receipt version"
       unless (attestationCandidate attestation == candidate) $
         refuse "attests a different release candidate"
       either refuse pure (validateCheckOutcomes scope (attestationOutcomes attestation))
@@ -130,7 +133,8 @@ exportLaneAttestation receiptRoot destination = do
   Lazy.writeFile target . (<> "\n") $
     encode
       LaneAttestation
-        { attestationLane = runtimeMode,
+        { attestationReceiptVersion = validationReceiptVersion,
+          attestationLane = runtimeMode,
           attestationArchitecture = architecture,
           attestationCandidate = candidateDigest inventory,
           attestationSource = source,

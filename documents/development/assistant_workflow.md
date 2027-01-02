@@ -302,4 +302,4 @@ to close a phase or start the next one.
 
 - [local_dev.md](local_dev.md)
 - [../documentation_standards.md](../documentation_standards.md)
-- [../../DEVELOPMENT_PLAN/phase-6-validation-and-e2e-hardening.md](../../DEVELOPMENT_PLAN/phase-6-validation-and-e2e-hardening.md)
+- [Test Harness and Execution Evidence](../../DEVELOPMENT_PLAN/phase-2-test-harness-and-execution-evidence.md)

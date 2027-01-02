@@ -1,0 +1,49 @@
+{
+  "policy": "1.0.0",
+  "phase": 1,
+  "owner": "haskell-quality",
+  "contract": "DEVELOPMENT_PLAN/phase-1-haskell-foundation-and-quality.md",
+  "requires": [
+    0
+  ],
+  "inputs": [
+    "infernix.cabal",
+    "cabal.project",
+    "src/Infernix/Lint/HaskellStyle.hs",
+    "test/haskell-style",
+    "test/cabal-format",
+    "test/compile-fail",
+    "documents/development/haskell_style.md",
+    "src/Infernix/BuildMemory.hs",
+    "src/Infernix/HostMemory.hs",
+    "src/Infernix/HostClaimants.hs",
+    "quality/policy/readability.json",
+    "src/Infernix/Cluster/Subprocess.hs",
+    "test/subprocess/SubprocessSpec.hs",
+    "test/unit/Spec.hs",
+    "test/foundation/Infernix/Test/Foundation.hs",
+    "documents/engineering/dependency_management.md",
+    "documents/engineering/build_artifacts.md",
+    "documents/architecture/managed_state_transitions.md",
+    "documents/engineering/implementation_boundaries.md",
+    "documents/architecture/bounded_host_memory.md",
+    "documents/development/local_dev.md"
+  ],
+  "checks": [
+    "HaskellStyle",
+    "CabalFormat",
+    "ProtoLint",
+    "CompileFail",
+    "HaskellUnit",
+    "UnitFoundation",
+    "UnitSubprocess",
+    "UnitSharedAssertions"
+  ],
+  "mutations": [
+    "omitted-source",
+    "lost-warning",
+    "readability-boundary",
+    "wrong-compile-diagnostic"
+  ],
+  "oracle": "Cabal component census, clean and offending programs and pinned generator output."
+}

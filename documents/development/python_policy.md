@@ -1,7 +1,7 @@
 # Python Policy
 
 **Status**: Authoritative source
-**Referenced by**: [../architecture/overview.md](../architecture/overview.md), [../architecture/bounded_inference_memory.md](../architecture/bounded_inference_memory.md), [../engineering/model_lifecycle.md](../engineering/model_lifecycle.md), [../../DEVELOPMENT_PLAN/00-overview.md](../../DEVELOPMENT_PLAN/00-overview.md), [../../DEVELOPMENT_PLAN/phase-4-inference-service-and-durable-runtime.md](../../DEVELOPMENT_PLAN/phase-4-inference-service-and-durable-runtime.md)
+**Referenced by**: [../architecture/overview.md](../architecture/overview.md), [../architecture/bounded_inference_memory.md](../architecture/bounded_inference_memory.md), [../engineering/model_lifecycle.md](../engineering/model_lifecycle.md), [../../DEVELOPMENT_PLAN/00-overview.md](../../DEVELOPMENT_PLAN/00-overview.md), [Model Adapters and Semantic Correctness](../../DEVELOPMENT_PLAN/phase-8-model-adapters-and-semantic-correctness.md)
 
 > **Purpose**: Define when Python is permitted in this repository, how it is managed, and the
 > strict quality gate every adapter build must run.
@@ -322,4 +322,4 @@ Keep framework imports lazy for host-independent quality checks. Exercise backen
 - [no_env_vars.md](no_env_vars.md)
 - [../architecture/bounded_inference_memory.md](../architecture/bounded_inference_memory.md)
 - [../engineering/model_lifecycle.md](../engineering/model_lifecycle.md)
-- [../../DEVELOPMENT_PLAN/phase-4-inference-service-and-durable-runtime.md](../../DEVELOPMENT_PLAN/phase-4-inference-service-and-durable-runtime.md)
+- [Model Adapters and Semantic Correctness](../../DEVELOPMENT_PLAN/phase-8-model-adapters-and-semantic-correctness.md)

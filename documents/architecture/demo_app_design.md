@@ -1,7 +1,7 @@
 # Demo App Design
 
 **Status**: Authoritative source
-**Referenced by**: [durable_context_design.md](durable_context_design.md), [overview.md](overview.md), [web_ui_architecture.md](web_ui_architecture.md), [daemon_topology.md](daemon_topology.md), [../reference/web_portal_surface.md](../reference/web_portal_surface.md), [../../DEVELOPMENT_PLAN/phase-7-demo-app-durable-context.md](../../DEVELOPMENT_PLAN/phase-7-demo-app-durable-context.md)
+**Referenced by**: [durable_context_design.md](durable_context_design.md), [overview.md](overview.md), [web_ui_architecture.md](web_ui_architecture.md), [daemon_topology.md](daemon_topology.md), [../reference/web_portal_surface.md](../reference/web_portal_surface.md), [Distributed Inference and Conversations](../../DEVELOPMENT_PLAN/phase-9-distributed-inference-and-conversations.md), [Web Application and Browser Acceptance](../../DEVELOPMENT_PLAN/phase-10-web-application-and-browser-acceptance.md)
 
 > **Purpose**: Define the demo-specific bindings for the `infernix-demo`
 > workload — Keycloak as the IdP, the concrete Pulsar namespace and MinIO
@@ -396,4 +396,4 @@ Users can consume each generated result from its own conversation message. Prese
 - [../engineering/implementation_boundaries.md](../engineering/implementation_boundaries.md) — module ownership boundary
 - [../development/frontend_contracts.md](../development/frontend_contracts.md) — Haskell-owned contract generation
 - [../development/demo_app_test_plan.md](../development/demo_app_test_plan.md) — validation surface
-- [../../DEVELOPMENT_PLAN/phase-7-demo-app-durable-context.md](../../DEVELOPMENT_PLAN/phase-7-demo-app-durable-context.md) — execution-ordered build out
+- [Web Application and Browser Acceptance](../../DEVELOPMENT_PLAN/phase-10-web-application-and-browser-acceptance.md) — execution-ordered build out

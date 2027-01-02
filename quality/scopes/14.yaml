@@ -1,0 +1,46 @@
+{
+  "policy": "1.0.0",
+  "phase": 14,
+  "owner": "nvidia-cuda",
+  "contract": "DEVELOPMENT_PLAN/phase-14-nvidia-cuda-acceptance.md",
+  "requires": [
+    12
+  ],
+  "inputs": [
+    "bootstrap/linux-gpu.sh",
+    "docker",
+    "src/Infernix/Runtime/CappedEngine",
+    "src/Infernix/Validation.hs",
+    "test/integration/Spec.hs",
+    "documents/architecture/runtime_modes.md",
+    "test/unit/Spec.hs",
+    "src/Infernix/CLI.hs",
+    "web/playwright/inference.spec.js",
+    "bootstrap/linux-cpu.sh",
+    "src/Infernix/Validation/Attestation.hs",
+    "documents/architecture/bounded_inference_memory.md",
+    "documents/architecture/realness_contract.md",
+    "documents/development/local_dev.md",
+    "DEVELOPMENT_PLAN/phase-8-model-adapters-and-semantic-correctness.md",
+    "DEVELOPMENT_PLAN/phase-10-web-application-and-browser-acceptance.md",
+    "DEVELOPMENT_PLAN/phase-12-integrated-linux-cpu-acceptance.md",
+    "documents/engineering/docker_policy.md",
+    "documents/engineering/testing.md",
+    "documents/architecture/model_catalog.md"
+  ],
+  "checks": [
+    "NvidiaWatchdogCheck",
+    "NvidiaCeilingBreachCheck",
+    "NvidiaCompetingTenantCheck",
+    "IntegrationReleaseEvidence",
+    "NvidiaValidation",
+    "NvidiaHostCeilingCheck"
+  ],
+  "mutations": [
+    "cuda-loss",
+    "foreign-pid",
+    "absent-residency",
+    "amd64-partner-missing"
+  ],
+  "oracle": "Verify device process groups, actual placement and paired native amd64 Linux CPU execution."
+}

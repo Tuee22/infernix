@@ -1,0 +1,56 @@
+{
+  "version": "1.0.0",
+  "mode": "calibration",
+  "rules": {
+    "READ001": {
+      "metric": "inline_expression_nodes",
+      "warningAbove": 30,
+      "errorAbove": 60
+    },
+    "READ002": {
+      "metric": "computation_depth",
+      "warningAbove": 3,
+      "errorAbove": 5
+    },
+    "READ003": {
+      "metric": "decision_depth",
+      "warningAbove": 2,
+      "errorAbove": 3
+    },
+    "READ004": {
+      "metric": "callback_body_nodes",
+      "warningAbove": 12,
+      "errorAbove": 24
+    },
+    "READ005": {
+      "metric": "homogeneous_pipeline_stages",
+      "warningAbove": 4,
+      "errorAbove": 7
+    },
+    "READ006": {
+      "metric": "nested_callbacks",
+      "warningAbove": null,
+      "errorAbove": null
+    },
+    "READ007": {
+      "metric": "complex_arguments",
+      "warningAbove": null,
+      "errorAbove": null
+    },
+    "READ008": {
+      "metric": "repeated_subtrees",
+      "warningAbove": null,
+      "errorAbove": null
+    },
+    "READ009": {
+      "metric": "mixed_pipeline_directions",
+      "warningAbove": null,
+      "errorAbove": null
+    },
+    "READ010": {
+      "metric": "helpers_behind_small_body",
+      "warningAbove": null,
+      "errorAbove": null
+    }
+  }
+}

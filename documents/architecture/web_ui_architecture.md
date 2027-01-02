@@ -1,7 +1,7 @@
 # Web UI Architecture
 
 **Status**: Authoritative source
-**Referenced by**: [overview.md](overview.md), [../../DEVELOPMENT_PLAN/phase-5-web-ui-and-shared-types.md](../../DEVELOPMENT_PLAN/phase-5-web-ui-and-shared-types.md)
+**Referenced by**: [overview.md](overview.md), [Web Application and Browser Acceptance](../../DEVELOPMENT_PLAN/phase-10-web-application-and-browser-acceptance.md)
 
 > **Purpose**: Define the demo UI topology, the contract boundary between the routed demo HTTP
 > surface owned by `infernix-demo` and the PureScript browser application, and the gating model

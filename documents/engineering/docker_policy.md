@@ -1,7 +1,7 @@
 # Docker Policy
 
 **Status**: Authoritative source
-**Referenced by**: [build_artifacts.md](build_artifacts.md), [../../DEVELOPMENT_PLAN/phase-1-repository-and-control-plane-foundation.md](../../DEVELOPMENT_PLAN/phase-1-repository-and-control-plane-foundation.md)
+**Referenced by**: [build_artifacts.md](build_artifacts.md), [Bootstrap, Configuration and Control Plane](../../DEVELOPMENT_PLAN/phase-3-bootstrap-configuration-and-control-plane.md)
 
 > **Purpose**: Define the supported outer-container control-plane workflow.
 

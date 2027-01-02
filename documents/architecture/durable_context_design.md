@@ -1,7 +1,7 @@
 # Durable Context Design
 
 **Status**: Authoritative source
-**Referenced by**: [demo_app_design.md](demo_app_design.md), [overview.md](overview.md), [web_ui_architecture.md](web_ui_architecture.md), [daemon_topology.md](daemon_topology.md), [../engineering/implementation_boundaries.md](../engineering/implementation_boundaries.md), [../../DEVELOPMENT_PLAN/phase-7-demo-app-durable-context.md](../../DEVELOPMENT_PLAN/phase-7-demo-app-durable-context.md)
+**Referenced by**: [demo_app_design.md](demo_app_design.md), [overview.md](overview.md), [web_ui_architecture.md](web_ui_architecture.md), [daemon_topology.md](daemon_topology.md), [../engineering/implementation_boundaries.md](../engineering/implementation_boundaries.md), [Distributed Inference and Conversations](../../DEVELOPMENT_PLAN/phase-9-distributed-inference-and-conversations.md)
 
 > **Purpose**: Define the product-agnostic durable-context primitives —
 > event-sourced state, deterministic reducer plus prefix-hash chain,
@@ -497,6 +497,6 @@ resolution.
 - [../tools/pulsar.md](../tools/pulsar.md) — Pulsar topic contract
 - [../tools/minio.md](../tools/minio.md) — MinIO bucket and presigned URL contract
 - [../development/frontend_contracts.md](../development/frontend_contracts.md) — Haskell-owned contract generation
-- [../../DEVELOPMENT_PLAN/phase-7-demo-app-durable-context.md](../../DEVELOPMENT_PLAN/phase-7-demo-app-durable-context.md) — execution-ordered build out
+- [Distributed Inference and Conversations](../../DEVELOPMENT_PLAN/phase-9-distributed-inference-and-conversations.md) — execution-ordered build out
 - [Managed State Transitions](managed_state_transitions.md) — typed evidence per
   system state generalizes the realness contract to state transitions

@@ -1,7 +1,7 @@
 # Local Development
 
 **Status**: Authoritative source
-**Referenced by**: [../README.md](../README.md), [../../DEVELOPMENT_PLAN/phase-1-repository-and-control-plane-foundation.md](../../DEVELOPMENT_PLAN/phase-1-repository-and-control-plane-foundation.md)
+**Referenced by**: [../README.md](../README.md), [Bootstrap, Configuration and Control Plane](../../DEVELOPMENT_PLAN/phase-3-bootstrap-configuration-and-control-plane.md)
 
 > **Purpose**: Describe the supported local operator workflows for Apple host-native and
 > containerized Linux execution.

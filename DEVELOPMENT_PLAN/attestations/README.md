@@ -1,28 +1,31 @@
-# Cohort Validation Waves
+# Archived validation runs
 
-**Status**: Authoritative source
-**Referenced by**: [README.md](README.md), [00-overview.md](00-overview.md),
-[development_plan_standards.md](development_plan_standards.md),
-[phase-6-validation-and-e2e-hardening.md](phase-6-validation-and-e2e-hardening.md)
+**Status**: Non-normative
 
-> **Purpose**: Track outstanding hardware validation under
-> [Section Q](development_plan_standards.md#q-single-accelerator-phase-validation-and-forward-only-cohorts).
-> Queue work that needs a different host until the named wave boundary. Remove a wave when
-> its validation criteria are met.
+These records use the owners and fixture contracts in force when the runs took place.
+Phase numbers in this archive refer to the original plan. Compare with revision
+`dfdb7528fbc4bc4993e2eac1f999cee2167320c1` to reconstruct that numbering.
+Keep the four original JSON exports byte-for-byte. The catalog verdict allowed
+refusals for supported models and did not identify individual browsers.
 
-## Wave Table
+| Historical lane | Bound | Completed | Refused | Unbound |
+|---|---:|---:|---:|---:|
+| Apple Silicon | 16 | 5 | 11 | 3 |
+| Linux CPU arm64 | 12 | 4 | 8 | 7 |
+| Linux CPU amd64 | 12 | 4 | 8 | 7 |
+| Linux GPU amd64 | 16 | 4 | 12 | 3 |
 
-No hardware validation waves are open.
+SmolLM2, TinyLlama GGUF, Whisper.cpp and Demucs completed on all four lanes.
+Qwen MLX completed on Apple Silicon. Fourteen of nineteen rows lack a successful
+result here. Neither refusals nor a run on a different candidate establish present
+capability. Keep exports for a new comparison in a separate directory.
 
-| Wave | Phase | Chosen accelerator | Paired lane | Gate | State |
-|------|-------|--------------------|-------------|------|-------|
-
-### Release evidence
+## Original release evidence
 
 The tested Sprint 11.2 candidate is `d8df5b93c90c75771d78532283d2022bf33cc8c3a5e2704fd723df72992d7097`.
 CUDA, native amd64 Linux CPU, Apple Silicon and native arm64 Linux CPU passed on that candidate.
 The four models completed on every lane have matching weight hashes. Apple Silicon also
-completed Qwen on MLX. The optional exports in `attestations/` describe this tested source.
+completed Qwen on MLX. The optional exports in this directory describe this tested source.
 The candidate digest excludes `DEVELOPMENT_PLAN/` but includes other documentation and CLI
 sources. These results do not cover later changes to those inputs.
 
@@ -40,18 +43,6 @@ engine pod's pressure fixture alongside other cluster services.
 | 13 | `linux-cpu`, arm64 | Same launcher, isolated copies | Rejected 8/8 changes as expected. Missing lane, changed candidate, mandatory refusal, skipped row, missing wrong-device control, different weights, changed fixture version and missing catalog row. |
 | 13 | `linux-cpu`, arm64 | `run-UMs5YE` | PASS 10/10 lint checks. |
 
-### Shared closure runs
-
-Run the machine-independent checks in numerical order. One full-suite pair on the same
-source can cover several ready phases. Pair Apple Silicon with native arm64 Linux CPU or
-CUDA with native amd64 Linux CPU. Verify each receipt through the phase under review.
-Only checks owned by that phase or an earlier phase count toward its completion.
-A CPU-only aggregation can compare the results of both pairs without rerunning accelerators.
-
-## Recorded Attestations
-
-These historical results apply only to the listed sources and checks. Agents may summarize
-validation in the phase itself. Entries here and release exports are optional.
 
 | Phase | Accelerator | Gate | Tested source or build | Outcome |
 |-------|-------------|------|--------|---------|
@@ -91,28 +82,3 @@ validation in the phase itself. Entries here and release exports are optional.
 | 7 | `linux-gpu` | `infernix test all` + native amd64 `linux-cpu`, verified through Phase 7 | candidate SHA-256 `d8df5b93c90c75771d78532283d2022bf33cc8c3a5e2704fd723df72992d7097` | PASS through Phase 7. RTX 3090 `run-KsZxE0` 60/60, CPU `run-ggKP45` 59/59. All 13 browser conversation cases passed on each lane, including account deletion. |
 | 11 | `linux-gpu` | `infernix test all` + native amd64 `linux-cpu` + `internal export-release-attestation` | candidate SHA-256 `d8df5b93c90c75771d78532283d2022bf33cc8c3a5e2704fd723df72992d7097` | PASS. RTX 3090 `run-KsZxE0` 73/73, CPU `run-ggKP45` 72/72. Both exports verified. Each CUDA catalog has 4 completed, 12 refused and 3 unsupported rows. Each CPU catalog has 4 completed, 8 refused and 7 unsupported rows. Release controls CUDA 10/10, CPU 9/9. CPU lint `run-h8BPp9` 10/10, unit `run-EKNCEk` 31/31. |
 | 12 | `apple-silicon` | `infernix test all` + native arm64 `linux-cpu` + `internal export-release-attestation` | candidate SHA-256 `d8df5b93c90c75771d78532283d2022bf33cc8c3a5e2704fd723df72992d7097` | PASS. M1 `run-WDCQEJ` 72/72, 3 Metal and 2 MPS models, 10/10 controls. CPU `run-Wn9jLK` 72/72, 4 CPU models, 9/9 controls. Both exports verified. |
-
-## Cadence Rule
-
-After the implementation and machine-independent checks pass, a phase awaiting hardware
-validation remains `Active` with a named cohort gate. Agents can continue eligible work on
-the current host and carry uncommitted changes across phases. Agents decide when the
-required checks have passed and close the wave without waiting for an attestation or commit.
-
-## Phase Cohort Disposition Index
-
-The Wave Table is the sole open-cohort index. Phase 0 has no accelerator gate.
-Phase status remains in [README.md](README.md#current-phase-overview).
-
-The Phase 7 row for Apple run `run-o3gQ8b` and CPU run `run-JuzbKG` covers Sprints 7.30–7.34.
-Apple run `run-XjRVkr` and CPU run `run-XxWduu` cover recovery and generated results for 7.35–7.36.
-The native amd64 pairs cover history replay in 7.37 and account cleanup in 7.38.
-The [release results](#release-evidence) cover the two hardware pairs and their comparison
-on native arm64 Linux CPU.
-
-## Cross-References
-
-- [README.md](README.md)
-- [00-overview.md](00-overview.md)
-- [development_plan_standards.md](development_plan_standards.md)
-- [legacy-tracking-for-deletion.md](legacy-tracking-for-deletion.md)

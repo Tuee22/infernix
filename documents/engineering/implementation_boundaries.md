@@ -1,7 +1,7 @@
 # Implementation Boundaries
 
 **Status**: Authoritative source
-**Referenced by**: [../development/testing_strategy.md](../development/testing_strategy.md), [../../DEVELOPMENT_PLAN/phase-4-inference-service-and-durable-runtime.md](../../DEVELOPMENT_PLAN/phase-4-inference-service-and-durable-runtime.md)
+**Referenced by**: [../development/testing_strategy.md](../development/testing_strategy.md), [Haskell Foundation and Quality](../../DEVELOPMENT_PLAN/phase-1-haskell-foundation-and-quality.md)
 
 > **Purpose**: Define which repository surfaces are Haskell-owned, Python-owned, chart-owned, or generated-only.
 

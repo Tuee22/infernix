@@ -1,7 +1,7 @@
 # Build Artifacts
 
 **Status**: Authoritative source
-**Referenced by**: [../development/local_dev.md](../development/local_dev.md), [../../DEVELOPMENT_PLAN/phase-1-repository-and-control-plane-foundation.md](../../DEVELOPMENT_PLAN/phase-1-repository-and-control-plane-foundation.md)
+**Referenced by**: [../development/local_dev.md](../development/local_dev.md), [Haskell Foundation and Quality](../../DEVELOPMENT_PLAN/phase-1-haskell-foundation-and-quality.md), [Test Harness and Execution Evidence](../../DEVELOPMENT_PLAN/phase-2-test-harness-and-execution-evidence.md)
 
 > **Purpose**: Define where generated artifacts live and keep them out of tracked source paths.
 

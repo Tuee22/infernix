@@ -1,0 +1,48 @@
+{
+  "policy": "1.0.0",
+  "phase": 7,
+  "owner": "engine-admission",
+  "contract": "DEVELOPMENT_PLAN/phase-7-memory-admission-and-engine-execution.md",
+  "requires": [
+    6
+  ],
+  "inputs": [
+    "src/Infernix/ExecutionPlan.hs",
+    "src/Infernix/ExecutionPlan",
+    "src/Infernix/Models/Artifact.hs",
+    "src/Infernix/Runtime/Enforcer.hs",
+    "src/Infernix/Runtime/CappedEngine",
+    "src/Infernix/Runtime/Worker.hs",
+    "documents/architecture/bounded_inference_memory.md",
+    "proto/infernix/runtime/inference.proto",
+    "src/Infernix/Models/Requirement.hs",
+    "src/Infernix/Models/TorchZip.hs",
+    "src/Infernix/Models/TorchPickle.hs",
+    "src/Infernix/Objects/BoundedHttp.hs",
+    "src/Infernix/MachineContract.hs",
+    "src/Infernix/HostMemory.hs",
+    "test/execution-plan-internal/Spec.hs",
+    "src/Infernix/Runtime/CappedEngine.hs",
+    "src/Infernix/Validation/Deadline.hs",
+    "test/capped-engine-observer/Spec.hs",
+    "test/integration/Spec.hs",
+    "src/Infernix/Validation.hs",
+    "documents/architecture/model_catalog.md",
+    "documents/architecture/typed_execution_plan.md",
+    "documents/architecture/bounded_host_memory.md",
+    "documents/architecture/managed_state_transitions.md",
+    "documents/engineering/testing.md",
+    "documents/architecture/runtime_modes.md"
+  ],
+  "checks": [
+    "ExecutionPlanInternal",
+    "CompileFailRuntime",
+    "CappedEngineObserver"
+  ],
+  "mutations": [
+    "lost-shard",
+    "wrong-resource",
+    "unobserved-ceiling"
+  ],
+  "oracle": "Known tensor totals, live enforcer readback, refusal classification and launch authority."
+}

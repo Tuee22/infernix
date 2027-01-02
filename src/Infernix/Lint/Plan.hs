@@ -1,21 +1,11 @@
--- | Phase 0 Sprint 0.24 — the mechanical half of
--- @DEVELOPMENT_PLAN/development_plan_standards.md@.
---
--- The standards declare enforcement scans for exactly one of their twenty-two
--- sections, and even those two were prose instructions to whoever ran the
--- "maintenance pass" rather than code. The result is the shape this repository
--- already refuses everywhere else: the section the corpus violates most
--- severely — Section D, declarative language — is precisely the section with no
--- scan, no threshold, and no owner. A rule that is only prose is a rule that
--- decays.
---
--- Every scan below is a proxy for a rule rather than the rule itself. Where a
--- proxy can only approximate its section, the diagnostic and the comment say
--- so instead of implying the check is complete. What this module does not
--- claim: that a clean report means the plan is well written, that a phase's
--- recorded status is true, or that a receipt describes a run that happened.
+-- | Check the construction plan against the registered phase names.
+-- A consistent document never substitutes for running an acceptance gate.
 module Infernix.Lint.Plan
-  ( runPlanLint,
+  ( runPlanLintAt,
+    phaseDocs,
+    planSupportDocs,
+    phaseLayoutViolations,
+    phaseRecord,
     scanPlanViolations,
     backwardEdgeViolations,
     sprintBackwardEdgeViolations,
@@ -42,8 +32,12 @@ module Infernix.Lint.Plan
   )
 where
 
-import Control.Monad (unless)
-import Data.Char (isDigit, isSpace)
+import Control.Monad (forM_, unless, when)
+import Data.Aeson (Object, eitherDecodeFileStrict', (.:))
+import Data.Aeson.Key qualified as Key
+import Data.Aeson.KeyMap qualified as KeyMap
+import Data.Aeson.Types (Parser, parseEither)
+import Data.Char (isDigit, isSpace, toLower)
 import Data.List
   ( intercalate,
     isInfixOf,
@@ -51,21 +45,22 @@ import Data.List
     isSuffixOf,
     nub,
     sort,
+    stripPrefix,
+    (\\),
   )
-import Data.Maybe (fromMaybe)
-import Infernix.Config (Paths (..), discoverPaths)
-import System.Directory (listDirectory)
-import System.FilePath ((</>))
+import Data.Maybe (fromMaybe, listToMaybe)
+import Data.Time (Day, defaultTimeLocale, parseTimeM)
+import System.Directory (canonicalizePath, doesPathExist, listDirectory)
+import System.FilePath (isAbsolute, splitDirectories, takeFileName, (</>))
 
 -- | The plan directory every scan reads. Discovered rather than enumerated so
 -- a new plan document cannot be added outside the scans' view.
 planDirectory :: FilePath
 planDirectory = "DEVELOPMENT_PLAN"
 
--- | The cleanup ledger Section D designates as the home for supersession
--- history, and Section I as the removal ledger.
+-- | Only still-present unwanted implementation belongs in the ledger.
 legacyLedgerDocument :: FilePath
-legacyLedgerDocument = "DEVELOPMENT_PLAN/legacy-tracking-for-deletion.md"
+legacyLedgerDocument = "DEVELOPMENT_PLAN/legacy_tracking_for_deletion.md"
 
 -- | The one document allowed to spell the vocabulary the other scans reject:
 -- the standards define the rules and therefore have to quote them.
@@ -73,12 +68,83 @@ standardsDocument :: FilePath
 standardsDocument = "DEVELOPMENT_PLAN/development_plan_standards.md"
 
 -- | Run every scan and fail with the collected diagnostics.
-runPlanLint :: IO ()
-runPlanLint = do
-  paths <- discoverPaths
-  documents <- readPlanDocuments (repoRoot paths)
+runPlanLintAt :: FilePath -> IO ()
+runPlanLintAt root = do
+  checkPolicy root
+  documents <- readPlanDocuments root
   let failures = scanPlanViolations documents
   unless (null failures) (ioError (userError (unlines failures)))
+
+-- | Policy and scope files use the JSON subset of YAML. Paths identify owned
+-- inputs for review. This check neither compiles a component nor issues a receipt.
+checkPolicy :: FilePath -> IO ()
+checkPolicy root = do
+  let profilePath = "quality/profile.yaml"
+      version = "1.0.0"
+      versionField = "**Policy release**: " <> version
+  forM_ [standardsDocument, "documents/documentation_standards.md"] $ \path -> do
+    doc <- readFile (root </> path)
+    unless (filter (isPrefixOf "**Policy release**:") (lines doc) == [versionField]) $
+      ioError (userError (path <> ": POLICY01 expected a single " <> versionField))
+  topics <- readPolicyFile root profilePath $ \record -> do
+    exactly record ["policy", "root", "topics", "browsers", "lanes"]
+    expectField record "policy" version
+    expectField record "root" "infernix.cabal"
+    browsers <- strings record "browsers"
+    lanes <- strings record "lanes"
+    unless (browsers == ["chromium", "firefox", "webkit"] && lanes == ["linux-cpu/aarch64", "linux-cpu/x86_64", "apple-silicon/aarch64", "linux-gpu/x86_64"]) (fail "POLICY02 wrong browser or hardware inventory")
+    values <- strings record "topics"
+    unless (length values == length phaseDocs) (fail "POLICY03 incomplete owner inventory")
+    pure values
+  files <- listDirectory (root </> "quality/scopes")
+  unless (sort files == sort [show i <> ".yaml" | i <- [0 .. length phaseDocs - 1]]) $
+    ioError (userError "POLICY04 expected exactly one scope per phase")
+  forM_ (zip3 [0 :: Int ..] phaseDocs topics) $ \(n, contract, owner) -> do
+    let path = "quality/scopes/" <> show n <> ".yaml"
+    inputs <- readPolicyFile root path $ \record -> do
+      exactly record ["policy", "phase", "owner", "contract", "requires", "inputs", "checks", "mutations", "oracle"]
+      expectField record "policy" version
+      expectField record "contract" contract
+      expectField record "owner" owner
+      number <- record .: Key.fromString "phase"
+      requires <- record .: Key.fromString "requires"
+      unless (number == n && requires == predecessors n) (fail "POLICY05 inconsistent phase or prerequisites")
+      oracle <- record .: Key.fromString "oracle"
+      when (null (trim oracle)) (fail "POLICY06 missing oracle")
+      _ <- strings record "checks"
+      _ <- strings record "mutations"
+      strings record "inputs"
+    forM_ inputs $ \input -> do
+      let target = root </> input
+      exists <- doesPathExist target
+      when (isAbsolute input || any (`elem` [".", ".."]) (splitDirectories input) || not exists) $
+        ioError (userError (path <> ": POLICY07 missing or invalid input " <> input))
+      actual <- canonicalizePath target
+      base <- canonicalizePath root
+      unless (splitDirectories base `isPrefixOf` splitDirectories actual) $
+        ioError (userError (path <> ": POLICY07 input escapes the repository " <> input))
+  where
+    exactly record names = unless (sort (map Key.toString (KeyMap.keys record)) == sort names) (fail "missing or unknown policy fields")
+    expectField record key expected = do
+      actual <- record .: Key.fromString key
+      unless (actual == (expected :: String)) (fail ("unexpected " <> key))
+    strings :: Object -> String -> Parser [String]
+    strings record key = do
+      entries <- record .: Key.fromString key
+      when (null entries || any (null . trim) entries || nub entries /= entries) (fail ("missing, empty or duplicate " <> key))
+      pure entries
+
+readPolicyFile :: FilePath -> FilePath -> (Object -> Parser a) -> IO a
+readPolicyFile root path parser = do
+  decoded <- eitherDecodeFileStrict' (root </> path)
+  either (ioError . userError . ((path <> ": ") <>)) pure (decoded >>= parseEither parser)
+
+-- Apple and CUDA confirm the same portable implementation independently.
+predecessors :: Int -> [Int]
+predecessors 0 = []
+predecessors 14 = [12]
+predecessors 15 = [13, 14]
+predecessors n = [n - 1]
 
 -- | Read every Markdown document under the plan directory, paired with its
 -- repository-relative path.
@@ -98,7 +164,8 @@ readPlanDocument root entry = do
 scanPlanViolations :: [(FilePath, String)] -> [String]
 scanPlanViolations documents =
   concat
-    [ statusVocabularyViolations sprints,
+    [ phaseLayoutViolations documents,
+      statusVocabularyViolations sprints,
       remainingWorkViolations sprints,
       backwardEdgeViolations phaseDocuments,
       sprintBackwardEdgeViolations sprints,
@@ -113,8 +180,199 @@ scanPlanViolations documents =
     phaseDocuments = filter (isPhasePlanDocument . fst) documents
     sprints = concatMap (uncurry parseSprintBlocks) phaseDocuments
 
--- | @DEVELOPMENT_PLAN\/phase-<n>-*.md@, the documents Sections C, D, G and Q
--- govern.
+-- | The registry is shared with the documentation gate. A name identifies a
+-- contract, its position determines the number and canonical link.
+phaseNames :: [String]
+phaseNames =
+  [ "Governance and Documentation",
+    "Haskell Foundation and Quality",
+    "Test Harness and Execution Evidence",
+    "Bootstrap, Configuration and Control Plane",
+    "Cluster Lifecycle and Storage",
+    "Platform Services and Routing",
+    "Model Catalog and Artifact Integrity",
+    "Memory Admission and Engine Execution",
+    "Model Adapters and Semantic Correctness",
+    "Distributed Inference and Conversations",
+    "Web Application and Browser Acceptance",
+    "Access Control and Monitoring",
+    "Integrated Linux CPU Acceptance",
+    "Apple Silicon Acceptance",
+    "NVIDIA CUDA Acceptance",
+    "Cross-Platform Release Verification"
+  ]
+
+phaseDocs :: [FilePath]
+phaseDocs = zipWith file [0 :: Int ..] phaseNames
+  where
+    file n title = planDirectory <> "/phase-" <> show n <> "-" <> intercalate "-" (words (map toLower (filter (/= ',') title))) <> ".md"
+
+phaseLinks :: [String]
+phaseLinks = zipWith (\name file -> "[" <> name <> "](" <> takeFileName file <> ")") phaseNames phaseDocs
+
+planSupportDocs :: [FilePath]
+planSupportDocs = [planDirectory <> "/" <> name | name <- ["README.md", "00-overview.md", "system-components.md", "rationale.md"]] <> [standardsDocument, legacyLedgerDocument]
+
+indexFile :: FilePath
+indexFile = planDirectory <> "/README.md"
+
+phaseLayoutViolations :: [(FilePath, String)] -> [String]
+phaseLayoutViolations docs =
+  ["PLAN01 unexpected or missing plan documents: " <> show (missing, extra) | not (null missing && null extra)]
+    <> concat [phaseRecord n path title body | (n, (path, title)) <- zip [0 ..] (zip phaseDocs phaseNames), Just body <- [lookup path docs]]
+    <> ["PLAN02 index rows must agree with phase name, status, substrate and first open sprint" | actualRows /= expectedRows]
+    <> ledgerOwnership docs
+  where
+    expected = phaseDocs <> planSupportDocs
+    missing = expected \\ map fst docs
+    extra = map fst docs \\ expected
+    index = lines (fromMaybe "" (lookup indexFile docs))
+    actualRows = [map trim (splitTableCells row) | row <- index, "| " `isPrefixOf` row]
+    expectedRows =
+      ["#", "Phase", "Status", "Substrate", "Open"]
+        : [ [show n, link, fieldValue "Status" header, fieldValue "Substrates" header, openSprint path body]
+          | (n, (path, link)) <- zip [0 :: Int ..] (zip phaseDocs phaseLinks),
+            Just body <- [lookup path docs],
+            let header = phaseHeader body
+          ]
+    openSprint path body
+      | fieldValue "Status" (phaseHeader body) /= "Active" = "—"
+      | otherwise = fromMaybe "—" (listToMaybe [renderSprintIdentifier ident | sprint <- parseSprintBlocks path body, sprintDeclaredStatus sprint /= "Done", Just ident <- [sprintIdentifier sprint]])
+
+phaseHeader :: String -> [String]
+phaseHeader = takeWhile (not . isPrefixOf "## ") . lines
+
+fieldValue :: String -> [String] -> String
+fieldValue key header =
+  case [trim rest | line <- header, Just rest <- [stripPrefix ("**" <> key <> "**: ") line]] of
+    [value] -> value
+    _ -> ""
+
+fieldNames :: [String] -> [String]
+fieldNames header = [takeWhile (/= '*') rest | line <- header, Just rest <- [stripPrefix "**" line]]
+
+sectionText :: String -> [String] -> [String]
+sectionText name body = [trim line | (_, line) <- sectionLines name (zip [1 ..] body), not (null (trim line))]
+
+phaseRecord :: Int -> FilePath -> String -> String -> [String]
+phaseRecord n path name body =
+  [path <> ": " <> message | (ok, message) <- checks, not ok]
+    <> concat (zipWith (sprintRecord n substrate) [1 ..] sprints)
+  where
+    header = phaseHeader body
+    field key = fieldValue key header
+    status = field "Status"
+    substrate = field "Substrates"
+    headings = filter (isPrefixOf "## ") (lines body)
+    required = ["Status", "Depends on", "Substrates", "Gate", "Gate kind", "Gate evidence"] <> ["Evidence covers" | n /= 0]
+    sprints = parseSprintBlocks path body
+    statuses = map sprintDeclaredStatus sprints
+    expectedStatus
+      | all (== "Done") statuses = "Done"
+      | all (== "Planned") statuses = "Planned"
+      | otherwise = "Active"
+    remaining = sectionText "## Remaining Work" (lines body)
+    open = [renderSprintIdentifier ident | s <- sprints, sprintDeclaredStatus s /= "Done", Just ident <- [sprintIdentifier s]]
+    work = unwords remaining
+    dependencies = namedDependencies (field "Depends on")
+    dependenciesOK
+      | n == 0 = dependencies == ["None"]
+      | otherwise = dependencies == [link | (position, link) <- zip [0 ..] (take n phaseLinks), position `elem` predecessors n]
+    proof = field "Gate evidence"
+    expectedSubstrate = case n of
+      13 -> "linux-cpu, apple-silicon"
+      14 -> "linux-cpu, linux-gpu"
+      _ -> "linux-cpu"
+    checks =
+      [ (listToMaybe header == Just ("# Phase " <> show n <> " — " <> name), "PLAN03 title does not match registry"),
+        (fieldNames header == required && not (any (null . field) required) && any (isPrefixOf "> **Purpose**: ") header, "PLAN04 missing, extra or unordered header field"),
+        (dependenciesOK, "PLAN05 dependencies must be distinct named links to strictly earlier phases"),
+        (substrate == expectedSubstrate, "PLAN06 incorrect substrate or accelerator combination"),
+        (field "Gate kind" == (if n == 0 then "self-verifying" else "deferred") && (n == 0 || field "Evidence covers" == "`quality/scopes/" <> show n <> ".yaml`"), "PLAN07 incorrect gate kind or evidence scope"),
+        (status == expectedStatus && status `elem` declaredSprintStatuses && not (null sprints), "PLAN08 status does not follow sprint states"),
+        (validProof status proof, "PLAN09 expected Pending or dated passing gate evidence for a completed phase"),
+        (headings == ["## Phase Objective", "## Sprints", "## Remaining Work", "## Documentation Requirements"] && not (any (null . (`sectionText` lines body)) ["## Phase Objective", "## Documentation Requirements"]), "PLAN10 required phase sections missing or out of order"),
+        (if status == "Active" then all (\ident -> ("Sprint " <> ident) `elem` sprintReferencesIn work) open else remaining == ["None."], "PLAN11 Remaining Work must identify every open sprint of an active phase"),
+        (not (any (isInfixOf "**Blocked by**") (lines body)) && all (<= n) (referencedPhaseNumbers work), "PLAN12 invalid dependency in Remaining Work")
+      ]
+
+-- Check the form of the declaration. Authenticity and scope resolution
+-- require the independent observations described in the planning standard.
+validProof :: String -> String -> Bool
+validProof "Done" proof =
+  case words proof of
+    [date, "pass", "covers", digest] ->
+      length date == 10
+        && case parseTimeM True defaultTimeLocale "%F" date :: Maybe Day of
+          Just _ -> length digest == 64 && all (`elem` ("0123456789abcdef" :: String)) digest
+          Nothing -> False
+    _ -> False
+validProof _ proof = proof == "Pending"
+
+namedDependencies :: String -> [String]
+namedDependencies raw =
+  case break (== ')') raw of
+    (part, ')' : ',' : rest) -> (part <> ")") : namedDependencies (trim rest)
+    _ -> [raw]
+
+splitCommas :: String -> [String]
+splitCommas value = case break (== ',') value of
+  (part, []) -> [part]
+  (part, _ : rest) -> part : splitCommas rest
+
+sprintRecord :: Int -> String -> Int -> SprintBlock -> [String]
+sprintRecord n substrate number sprint =
+  [describeSprint sprint <> ": " <> message | (ok, message) <- checks, not ok]
+  where
+    body = map snd (sprintBodyLines sprint)
+    header = takeWhile (not . isPrefixOf "#") body
+    required = ["Status", "Implementation", "Substrates", "Contracts checked"]
+    sections = ["#### Objective", "#### Deliverables", "#### Validation", "#### Remaining Work"]
+    status = sprintDeclaredStatus sprint
+    remaining = sectionText "#### Remaining Work" body
+    deliverables = sectionText "#### Deliverables" body
+    checks =
+      [ (sprintIdentifier sprint == Just (n, number), "PLAN13 sprints must be contiguous from 1 and belong to their phase"),
+        (fieldNames header == required && all (\key -> not (null (fieldValue key header))) required && fieldValue "Status" header == status, "PLAN14 sprint fields or status mismatch"),
+        (fieldValue "Substrates" header `elem` [substrate, "linux-cpu"] <> map trim (splitCommas substrate), "PLAN15 sprint exceeds its phase substrate"),
+        (filter (isPrefixOf "#") body == sections && not (any (null . (`sectionText` body)) sections), "PLAN16 missing, empty or unordered sprint section"),
+        (length (filter (isPrefixOf "- ") deliverables) <= 8, "PLAN17 more than eight deliverable bullets"),
+        ((status == "Done") == (remaining == ["None."]) && all (<= n) (referencedPhaseNumbers (unwords remaining)), "PLAN18 unfinished or contradictory sprint work")
+      ]
+
+-- | The deleting sprint and its remaining work are the authority. The ledger
+-- cannot grant a waiver or schedule deletion on its own.
+ledgerOwnership :: [(FilePath, String)] -> [String]
+ledgerOwnership docs =
+  ["PLAN19 expected a single Pending Removal inventory with four columns" | not layoutOK]
+    <> ["PLAN19 ledger requires one open deleting sprint and a unique live surface: " <> row | row <- rows, not (valid row)]
+  where
+    content = lines (fromMaybe "" (lookup legacyLedgerDocument docs))
+    table = filter (isPrefixOf "|") (map trim content)
+    rows = drop 2 table
+    layoutOK =
+      filter (isPrefixOf "## ") content == ["## Pending Removal"]
+        && take 2 table == ["| Shape | Location | Reason | Deleted by |", "|---|---|---|---|"]
+        && table == filter (isPrefixOf "|") (sectionText "## Pending Removal" content)
+    owners =
+      [ "[Sprint " <> renderSprintIdentifier ident <> "](" <> takeFileName path <> ")"
+      | path <- phaseDocs,
+        Just contents <- [lookup path docs],
+        sprint <- parseSprintBlocks path contents,
+        sprintDeclaredStatus sprint `elem` ["Active", "Planned"],
+        not (null (remainingWorkBody sprint)),
+        Just ident <- [sprintIdentifier sprint]
+      ]
+    valid row = case map trim (splitTableCells row) of
+      [shape, location, reason, owner] ->
+        owner `elem` owners
+          && not (null shape)
+          && not (null reason)
+          && not (null location)
+          && length [() | other <- rows, (first : _) <- [splitTableCells other], trim first == shape] == 1
+      _ -> False
+
+-- | All numbered construction documents are in the plan root.
 isPhasePlanDocument :: FilePath -> Bool
 isPhasePlanDocument relativePath =
   isPrefixOf (planDirectory <> "/phase-") relativePath
@@ -127,7 +385,7 @@ phaseNumberOfDocument relativePath =
   where
     prefixLength = length (planDirectory <> "/phase-")
 
--- | One @## Sprint X.Y: Name [STATUS]@ block and the lines beneath it.
+-- | One @### Sprint X.Y: Name [STATUS]@ block and the lines beneath it.
 data SprintBlock = SprintBlock
   { sprintSourceFile :: !FilePath,
     sprintHeadingLineNumber :: !Int,
@@ -148,7 +406,7 @@ parseSprintBlocks relativePath contents =
       case dropWhile (not . isSprintHeading . snd) numberedLines of
         [] -> []
         ((headingNumber, headingValue) : rest) ->
-          let body = takeWhile (not . isSprintHeading . snd) rest
+          let body = takeWhile (\(_, line) -> not (isSprintHeading line || "## " `isPrefixOf` line)) rest
               remainder = dropWhile (not . isSprintHeading . snd) rest
               block =
                 SprintBlock
@@ -161,12 +419,12 @@ parseSprintBlocks relativePath contents =
            in block : buildBlocks remainder
 
 isSprintHeading :: String -> Bool
-isSprintHeading = isPrefixOf "## Sprint "
+isSprintHeading = isPrefixOf "### Sprint "
 
--- | @## Sprint 1.20: Name [Active]@ yields @Just (1, 20)@.
+-- | @### Sprint 1.20: Name [Active]@ yields @Just (1, 20)@.
 parseSprintIdentifier :: String -> Maybe (Int, Int)
 parseSprintIdentifier headingValue =
-  splitIdentifier (takeWhile (/= ':') (drop (length "## Sprint ") headingValue))
+  splitIdentifier (takeWhile (/= ':') (drop (length "### Sprint ") headingValue))
   where
     splitIdentifier text =
       let phaseText = takeWhile isDigit (dropWhile isSpace text)
@@ -190,13 +448,10 @@ lastOrNothing :: [a] -> Maybe a
 lastOrNothing [] = Nothing
 lastOrNothing values = Just (last values)
 
--- | Section C's four-value status vocabulary. Anything else — including the
--- @Active — Validation Only@ fifth value the corpus grew — is a violation,
--- because a status outside the table has no defined obligations.
+-- | One closed vocabulary for phase and sprint claims.
 declaredSprintStatuses :: [String]
-declaredSprintStatuses = ["Active", "Blocked", "Done", "Planned"]
+declaredSprintStatuses = ["Active", "Done", "Planned"]
 
--- | Section C: a sprint's status must be one of the four declared values.
 statusVocabularyViolations :: [SprintBlock] -> [String]
 statusVocabularyViolations sprints =
   [ describeSprint sprint
@@ -209,47 +464,20 @@ statusVocabularyViolations sprints =
     sprintDeclaredStatus sprint `notElem` declaredSprintStatuses
   ]
 
--- | Section C: @Active@ requires remaining work, @Blocked@ requires a named
--- blocker, and @Done@ requires that no remaining work is left.
+-- | The same remaining-work convention applies even to a planned slice.
 remainingWorkViolations :: [SprintBlock] -> [String]
-remainingWorkViolations = concatMap sprintViolations
-  where
-    sprintViolations sprint
-      | sprintDeclaredStatus sprint == "Done" = doneViolations sprint
-      | sprintDeclaredStatus sprint == "Active" = activeViolations sprint
-      | sprintDeclaredStatus sprint == "Blocked" = blockedViolations sprint
-      | otherwise = []
+remainingWorkViolations sprints =
+  [ describeSprint sprint <> ": " <> status <> " has inconsistent remaining work"
+  | sprint <- sprints,
+    let status = sprintDeclaredStatus sprint,
+    let work = remainingWorkBody sprint,
+    null work || (status == "Done") /= (work == ["None."]) || status `notElem` declaredSprintStatuses
+  ]
 
-    doneViolations sprint =
-      [ describeSprint sprint
-          <> ": `Done` carries "
-          <> show (length (remainingWorkBody sprint))
-          <> " lines of remaining work; Section C reserves `Done` for a sprint with none"
-      | not (isDischargedRemainingWork (remainingWorkBody sprint))
-      ]
-
-    activeViolations sprint =
-      [ describeSprint sprint
-          <> ": `Active` has no remaining work recorded; Section C requires a `Remaining Work` section that says what is open"
-      | isDischargedRemainingWork (remainingWorkBody sprint)
-      ]
-
-    blockedViolations sprint =
-      [ describeSprint sprint
-          <> ": `Blocked` names no blocker; Section C requires a `Blocked by` line"
-      | not (any (isInfixOf "Blocked by" . snd) (sprintBodyLines sprint))
-      ]
-
--- | The prose beneath a sprint's @### Remaining Work@ heading.
---
--- Blank lines and the horizontal rule that separates sprints carry no claim,
--- so they are dropped before the section is judged. Counting the rule would
--- report every correctly discharged sprint as carrying a line of open work,
--- which is the difference between a scan and a nuisance.
 remainingWorkBody :: SprintBlock -> [String]
 remainingWorkBody sprint =
   [ trimmed
-  | (_, lineValue) <- sectionLines "### Remaining Work" (sprintBodyLines sprint),
+  | (_, lineValue) <- sectionLines "#### Remaining Work" (sprintBodyLines sprint),
     let trimmed = trim lineValue,
     not (null trimmed),
     not (isHorizontalRule trimmed)
@@ -262,35 +490,6 @@ isHorizontalRule value = length value >= 3 && all (== '-') value
 -- | Whether a @Remaining Work@ body records that nothing is open. The corpus
 -- writes this several ways, and treating only a bare @None@ as discharged
 -- would manufacture violations out of a formatting choice.
-isDischargedRemainingWork :: [String] -> Bool
-isDischargedRemainingWork [] = True
-isDischargedRemainingWork [single] = isDischargedRemainingWorkLine single
-isDischargedRemainingWork _ = False
-
--- | Whether one line declares nothing open.
---
--- The corpus writes discharge as @None@ plus, often, a clause naming where the
--- closure was recorded; that is still a discharge. A clause naming a residual
--- is not: Section C is explicit that a sprint whose code-side work is complete
--- but whose cohort gate is pending stays @Active@ with that residual named, so
--- "None (code-side); the cohort rebuild is the residual" on a @Done@ sprint is
--- the violation rather than a wording variant of none.
-isDischargedRemainingWorkLine :: String -> Bool
-isDischargedRemainingWorkLine value =
-  isPrefixOf "None" stripped && not (namesPendingResidual stripped)
-  where
-    stripped = trim (dropBulletMarker (trim value))
-
-dropBulletMarker :: String -> String
-dropBulletMarker value
-  | "- " `isPrefixOf` value = drop 2 value
-  | "**" `isPrefixOf` value = filter (/= '*') value
-  | otherwise = value
-
-namesPendingResidual :: String -> Bool
-namesPendingResidual value =
-  any (`isInfixOf` value) ["residual", "tracked with", "cohort gate", "remains open", "still pending"]
-
 -- | Lines beneath a @###@ heading, up to the next heading of any depth.
 sectionLines :: String -> [(Int, String)] -> [(Int, String)]
 sectionLines heading numberedLines =
@@ -299,7 +498,7 @@ sectionLines heading numberedLines =
     isWantedHeading lineValue = trim lineValue == heading
     isAnyHeading = isPrefixOf "#"
 
--- | Section Q invariant 1: every dependency edge points at an
+-- | Section A invariant 1: every dependency edge points at an
 -- equal-or-lower-numbered phase and sprint.
 --
 -- The declared scan reads forward edges from the blocked party's own
@@ -348,7 +547,7 @@ backwardEdgeViolations = concatMap documentViolations
           <> show owningPhase
           <> " document is blocked by phase "
           <> show referenced
-          <> "; Section Q requires every edge to reference an equal-or-lower-numbered phase"
+          <> "; Section A requires every edge to reference an equal-or-lower-numbered phase"
       | owningPhase <- maybeToList maybeOwningPhase,
         referenced <- nub (referencedPhaseNumbers lineValue),
         referenced > owningPhase
@@ -358,7 +557,7 @@ backwardEdgeViolations = concatMap documentViolations
       [ relativePath
           <> ":"
           <> show lineNumber
-          <> ": backward dependency edge stated from the dependee's side — this blocker line says a lower-numbered sprint cannot close until this one lands, which Section Q's forward-edge scan cannot see"
+          <> ": backward dependency edge stated from the dependee's side — this blocker line says a lower-numbered sprint cannot close until this one lands, which Section A's forward-edge scan cannot see"
       | "before Sprint " `isInfixOf` lineValue
       ]
 
@@ -387,7 +586,7 @@ referencedPhaseNumbers lineValue =
         number <- maybeToList (readNumber (takeWhile isDigit dotted))
       ]
 
--- | Section Q invariant 1 at sprint granularity.
+-- | Section A invariant 1 at sprint granularity.
 --
 -- The invariant is stated over phases /and sprints/, but comparing only the
 -- owning document's phase number lets a within-phase backward edge through: a
@@ -413,7 +612,7 @@ sprintBackwardEdgeViolations = concatMap sprintViolations
       [ describeSprint sprint
           <> ": blocked by the higher-numbered Sprint "
           <> renderSprintIdentifier referenced
-          <> "; Section Q requires every dependency edge to reference an equal-or-lower-numbered sprint"
+          <> "; Section A requires every dependency edge to reference an equal-or-lower-numbered sprint"
       | (_, statement) <- blockerStatements (sprintBodyLines sprint),
         referenced <- nub (referencedSprintIdentifiers statement),
         referenced > identifier
@@ -427,7 +626,7 @@ sprintBackwardEdgeViolations = concatMap sprintViolations
       [ describeSprint sprint
           <> ": closure depends on the higher-numbered Sprint "
           <> renderSprintIdentifier referenced
-          <> "; the edge is recorded in `Remaining Work` rather than a blocker line, but Section Q's forward-only rule applies to the dependency, not to where it is written"
+          <> "; the edge is recorded in `Remaining Work` rather than a blocker line, but Section A's forward-only rule applies to the dependency, not to where it is written"
       | lineValue <- remainingWorkBody sprint,
         namesLaterClosure lineValue,
         referenced <- nub (referencedSprintIdentifiers lineValue),
@@ -481,7 +680,7 @@ parseDottedIdentifier dotted =
 renderSprintIdentifier :: (Int, Int) -> String
 renderSprintIdentifier (phase, sprint) = show phase <> "." <> show sprint
 
--- | Section Q invariant 2: no single @### Validation@ gate spans both
+-- | Section A invariant 2: no single @### Validation@ gate spans both
 -- accelerators.
 --
 -- The declared scan names @--apple-silicon@ \/ @apple-silicon.sh@ against
@@ -502,7 +701,7 @@ dualAcceleratorGateViolations = concatMap documentViolations
       [ relativePath
           <> ":"
           <> show headingNumber
-          <> ": validation gate names an apple-silicon invocation and a linux-gpu invocation together; Section Q requires one accelerator plus `linux-cpu`"
+          <> ": validation gate names an apple-silicon invocation and a linux-gpu invocation together; Section A requires one accelerator plus `linux-cpu`"
       | any (containsAnyToken appleInvocationTokens) blockLines,
         any (containsAnyToken linuxGpuInvocationTokens) blockLines
       ]
@@ -526,7 +725,7 @@ validationSections numberedLines =
        in (headingNumber, body) : validationSections remainder
 
 isValidationHeading :: String -> Bool
-isValidationHeading lineValue = trim lineValue == "### Validation"
+isValidationHeading lineValue = trim lineValue == "#### Validation"
 
 -- | Section D: phase documents are declarative descriptions of a target, not
 -- migration diaries.
@@ -783,7 +982,7 @@ backtickedTokens = collect
 --
 -- Duplicated status tables do not merely repeat; they diverge, and a reader
 -- has no way to tell which copy is current.
--- | Section Q scan 8 — zero forward ownership.
+-- | Section A scan 8 — zero forward ownership.
 --
 -- Scan 1 reads @Blocked by@ statements, which is the form a dependency takes
 -- when someone writes it down as one. The form it takes in practice is a
@@ -876,7 +1075,7 @@ isPhaseStatusTableHeader lineValue =
   case splitTableCells lineValue of
     [] -> False
     (firstCell : remainingCells) ->
-      trim firstCell == "Phase" && any (isInfixOf "status") remainingCells
+      trim firstCell `elem` ["Phase", "#"] && any (isInfixOf "status" . map toLower) remainingCells
 
 describeSprint :: SprintBlock -> String
 describeSprint sprint =

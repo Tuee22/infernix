@@ -3,11 +3,8 @@
 {-# LANGUAGE OverloadedStrings #-}
 {-# LANGUAGE TypeApplications #-}
 
--- | Phase 4 Sprint 4.13 — typed Haskell record for the
--- @dhall/InfernixCluster.dhall@ manifest. The supported contract is
--- declared in Phase 0 Sprint 0.9
--- (`DEVELOPMENT_PLAN/development_plan_standards.md` Sections T+U) and
--- detailed in `documents/engineering/cluster_config_manifest.md`.
+-- | Typed cluster manifest. See `documents/engineering/cluster_config_manifest.md`
+-- and the planning standard's configuration and tools contract.
 --
 -- The chart renders this Dhall record into
 -- `ConfigMap/infernix-cluster-config` and mounts it read-only at

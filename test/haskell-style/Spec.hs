@@ -55,7 +55,7 @@ main :: IO ()
 main = do
   assertRetiredDoctrineBoundary
   assertGovernedSuiteFileTypes
-  assertFrozenGovernanceMembership
+  assertGovernanceInventory
   assertAppleArtifactProvisioningBoundary
   assertAppleClosureFixtureOwnership
   assertAppleMaterializationTransactionOwnership
@@ -93,11 +93,11 @@ assertGovernedSuiteFileTypes =
     )
     (ioError (userError "governed-suite file-type check does not reject a non-Markdown file under documents/"))
 
--- | Section Q names exactly the checks reached by each lint entrypoint.
+-- | Section H names exactly the checks reached by each lint entrypoint.
 -- This source-level regression follows local dispatch helpers, stopping at a
 -- named check boundary; implementation helpers inside a check are not members.
-assertFrozenGovernanceMembership :: IO ()
-assertFrozenGovernanceMembership = do
+assertGovernanceInventory :: IO ()
+assertGovernanceInventory = do
   paths <- discoverPathsWithHostManifest Nothing
   standards <- readFile (repoRoot paths </> "DEVELOPMENT_PLAN/development_plan_standards.md")
   forM_ [("Plan", "scanPlanViolations"), ("Docs", "runDocsLint")] $ \(component, entrypoint) -> do
@@ -110,7 +110,7 @@ assertFrozenGovernanceMembership = do
           && sort declared == dispatched
       )
       ( fail
-          ( "Section Q governance membership differs for "
+          ( "Section H governance membership differs for "
               <> component
               <> ": declared "
               <> show declared

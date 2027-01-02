@@ -11,16 +11,15 @@
 ## TL;DR
 
 The execution-related portion of this manifest is governed by
-[Typed Execution Plan](../architecture/typed_execution_plan.md). Startup compiles the hidden raw
-decode into an opaque `CompiledRuntimePlan`;
-coordinator routing projects only compiled placements and daemon capabilities, while engine startup
-pairs live enforcer observations with the grants compilation minted — one per physical resource the
-placement consumes, from a requirement derived from the model's own artifact rather than from any
-field of this record — to refine a `RuntimePlan` of `ExecutableModel` capabilities that carry the
-execution shape the engine is started with. Raw decoded records do not flow directly into routing or
-process launch, and no mounted value can raise the ceiling an execution runs under; that contract is
-owned by [Bounded Inference Memory](../architecture/bounded_inference_memory.md). The wire schema
-uses proper Dhall unions and `Natural` quantities.
+[Typed Execution Plan](../architecture/typed_execution_plan.md). `compileRuntimePlan` validates
+the graph and supplies the coordinator with placements and daemon capabilities through an opaque
+`CompiledRuntimePlan`. Each engine calls `refineRuntimePlan` on its own machine to admit
+artifact-derived requirements, create resource-indexed grants and verify the matching enforcers.
+On success, `RuntimePlan` separates unavailable models from the `ExecutableModel` capabilities
+that carry the admitted execution shape into launch. This manifest provides wiring and cannot
+grant execution authority or override the effective ceiling. See
+[Bounded Inference Memory](../architecture/bounded_inference_memory.md). The wire schema uses
+proper Dhall unions and `Natural` quantities.
 
 - The `ClusterConfig` Haskell type (rendered by the binary at `cluster up` from
   `defaultClusterConfig`) is the typed source of truth for every in-cluster wiring value that

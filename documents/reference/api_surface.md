@@ -1,7 +1,7 @@
 # API Surface
 
 **Status**: Authoritative source
-**Referenced by**: [cli_reference.md](cli_reference.md), [../../DEVELOPMENT_PLAN/phase-4-inference-service-and-durable-runtime.md](../../DEVELOPMENT_PLAN/phase-4-inference-service-and-durable-runtime.md)
+**Referenced by**: [cli_reference.md](cli_reference.md), [Distributed Inference and Conversations](../../DEVELOPMENT_PLAN/phase-9-distributed-inference-and-conversations.md)
 
 > **Purpose**: Define the demo-only routed HTTP surface consumed by the demo browser and demo
 > validation flows.

@@ -1,7 +1,7 @@
 # PureScript Policy
 
 **Status**: Authoritative source
-**Referenced by**: [../architecture/web_ui_architecture.md](../architecture/web_ui_architecture.md), [frontend_contracts.md](frontend_contracts.md), [../../DEVELOPMENT_PLAN/00-overview.md](../../DEVELOPMENT_PLAN/00-overview.md), [../../DEVELOPMENT_PLAN/phase-5-web-ui-and-shared-types.md](../../DEVELOPMENT_PLAN/phase-5-web-ui-and-shared-types.md)
+**Referenced by**: [../architecture/web_ui_architecture.md](../architecture/web_ui_architecture.md), [frontend_contracts.md](frontend_contracts.md), [../../DEVELOPMENT_PLAN/00-overview.md](../../DEVELOPMENT_PLAN/00-overview.md), [Web Application and Browser Acceptance](../../DEVELOPMENT_PLAN/phase-10-web-application-and-browser-acceptance.md)
 
 > **Purpose**: Define the PureScript toolchain, the test framework, and the contract derivation
 > model that govern the demo UI in this repository.

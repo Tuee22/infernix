@@ -1,0 +1,47 @@
+{
+  "policy": "1.0.0",
+  "phase": 8,
+  "owner": "model-correctness",
+  "contract": "DEVELOPMENT_PLAN/phase-8-model-adapters-and-semantic-correctness.md",
+  "requires": [
+    7
+  ],
+  "inputs": [
+    "src/Infernix/Runtime/Realness.hs",
+    "src/Infernix/Engines",
+    "python/adapters",
+    "python/engines",
+    "test/integration",
+    "test/fixtures",
+    "documents/architecture/realness_contract.md",
+    "src/Infernix/Runtime/Worker.hs",
+    "proto/infernix/runtime/inference.proto",
+    "src/Infernix/Validation.hs",
+    "documents/architecture/model_catalog.md",
+    "documents/development/python_policy.md",
+    "documents/development/testing_strategy.md",
+    "documents/engineering/testing.md",
+    "documents/architecture/runtime_modes.md",
+    "documents/engineering/model_lifecycle.md",
+    "python/native-runners",
+    "test/unit/Spec.hs"
+  ],
+  "checks": [
+    "PythonQuality",
+    "IntegrationEngineCalibration",
+    "IntegrationCatalogRows",
+    "UnitRuntime",
+    "PythonRuntimeUnit",
+    "IntegrationRuntime"
+  ],
+  "mutations": [
+    "refusal-as-success",
+    "missing-invocation",
+    "wrong-weights",
+    "negated-answer",
+    "replayed-artifact",
+    "duplicate-stems",
+    "conflicting-worker-output"
+  ],
+  "oracle": "Independent family decoders and reviewed inputs, matched trial identities and output semantics."
+}

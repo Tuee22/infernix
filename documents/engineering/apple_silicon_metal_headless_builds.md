@@ -1,7 +1,7 @@
 # Apple Silicon Metal Headless Builds
 
 **Status**: Authoritative source
-**Referenced by**: [build_artifacts.md](build_artifacts.md), [../operations/apple_silicon_runbook.md](../operations/apple_silicon_runbook.md), [../../DEVELOPMENT_PLAN/phase-1-repository-and-control-plane-foundation.md](../../DEVELOPMENT_PLAN/phase-1-repository-and-control-plane-foundation.md)
+**Referenced by**: [build_artifacts.md](build_artifacts.md), [../operations/apple_silicon_runbook.md](../operations/apple_silicon_runbook.md), [Apple Silicon Acceptance](../../DEVELOPMENT_PLAN/phase-13-apple-silicon-acceptance.md)
 
 > **Purpose**: Define the target Apple Silicon Metal and Core ML engine materialization model that
 > stays headless without Tart, user keychain state, Xcode UI flows, or per-request toolchain work.
@@ -173,5 +173,5 @@ Materialization evidence covers focused gates, real Apple rematerialization, ins
 - [host_tools_manifest.md](host_tools_manifest.md)
 - [object_storage.md](object_storage.md)
 - [../operations/apple_silicon_runbook.md](../operations/apple_silicon_runbook.md)
-- [../../DEVELOPMENT_PLAN/phase-1-repository-and-control-plane-foundation.md](../../DEVELOPMENT_PLAN/phase-1-repository-and-control-plane-foundation.md)
-- [../../DEVELOPMENT_PLAN/legacy-tracking-for-deletion.md](../../DEVELOPMENT_PLAN/legacy-tracking-for-deletion.md)
+- [Apple Silicon Acceptance](../../DEVELOPMENT_PLAN/phase-13-apple-silicon-acceptance.md)
+- [../../DEVELOPMENT_PLAN/legacy_tracking_for_deletion.md](../../DEVELOPMENT_PLAN/legacy_tracking_for_deletion.md)

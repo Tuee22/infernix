@@ -1,7 +1,7 @@
 # Bounded Inference Memory
 
 **Status**: Authoritative source
-**Referenced by**: [../../AGENTS.md](../../AGENTS.md), [../../CLAUDE.md](../../CLAUDE.md), [bounded_host_memory.md](bounded_host_memory.md), [realness_contract.md](realness_contract.md), [managed_state_transitions.md](managed_state_transitions.md), [runtime_modes.md](runtime_modes.md), [daemon_topology.md](daemon_topology.md), [typed_execution_plan.md](typed_execution_plan.md), [model_catalog.md](model_catalog.md), [../engineering/host_tools_manifest.md](../engineering/host_tools_manifest.md), [../development/python_policy.md](../development/python_policy.md)
+**Referenced by**: [../../AGENTS.md](../../AGENTS.md), [../../CLAUDE.md](../../CLAUDE.md), [bounded_host_memory.md](bounded_host_memory.md), [realness_contract.md](realness_contract.md), [managed_state_transitions.md](managed_state_transitions.md), [runtime_modes.md](runtime_modes.md), [daemon_topology.md](daemon_topology.md), [typed_execution_plan.md](typed_execution_plan.md), [model_catalog.md](model_catalog.md), [../engineering/host_tools_manifest.md](../engineering/host_tools_manifest.md), [../development/python_policy.md](../development/python_policy.md), [Memory Admission and Engine Execution](../../DEVELOPMENT_PLAN/phase-7-memory-admission-and-engine-execution.md)
 
 > **Purpose**: Define the code-level "memory-safety by construction" invariant for the inference row
 > of the host-memory capacity ledger — an inference engine subprocess cannot run without typed
@@ -24,13 +24,13 @@
   claimant only to the strength each lane/resource mechanism supplies. Detection can miss a
   transient peak and cannot prevent every host exhaustion; the full residual account is in
   [bounded_host_memory.md](bounded_host_memory.md).
-- The invariant, the memory analog of the bounded-command kernel
-  ([managed_state_transitions.md](managed_state_transitions.md): `runBoundedCommand` under a required
-  `Timeout`): compilation mints a resource-indexed grant from a **derived** requirement, live
-  refinement pairs it with the matching enforcer for the same resource, and engine launch **requires**
-  the resulting opaque executable capability. Running an engine from raw configuration or a bare grant
-  does not typecheck. The analogy is exact where the ceiling is a process limit installed before the
-  first allocation, because such a limit is as intrinsic to a process as a deadline is.
+- This boundary mirrors the [bounded-command kernel](managed_state_transitions.md), where
+  `runBoundedCommand` requires a `Timeout`. Compilation validates the placement graph.
+  Engine-side refinement admits a **derived** requirement, creates a grant for each resource
+  and pairs each grant with its matching live enforcer. Launch **requires** the resulting
+  opaque executable capability. Running an engine from raw configuration or a bare grant
+  does not typecheck. Where supported, the launch path installs the process limit before
+  the first allocation.
 - **A requirement is derived, never authored.** A model's memory requirement is computed from the
   artifact's own bytes. Safetensors and GGUF expose a prefix-indexed tensor table that gives exact
   weight bytes; supported PyTorch ZIP checkpoints declare storage sizes in pickle metadata, which
@@ -88,25 +88,23 @@
 
 ## The invariant
 
-For every compiled placement there is a resource-indexed grant per physical resource that placement
-consumes; every executable placement pairs each grant with a live enforcer for the same resource, and
-therefore carries the declared prevention or detection mechanism for every resource it consumes.
-A detection threshold is not a kernel-enforced ceiling. A placement that names a device but carries
-no device grant is not a constructible term.
+Each executable placement carries one resource-indexed grant paired with a live enforcer per
+physical resource it consumes. Every device-using `ExecutableModel` therefore carries a device
+grant. A detection threshold records the point where sampling triggers action. Only an installed
+kernel limit can prevent allocations within its scope.
 
-- **Compilation mints positive evidence, on the machine that will execute.** `compileRuntimePlan`
-  validates the model footprint against **the executing machine's own observed capacity** and
-  constructs `MemoryGrant resource` only inside a `CompiledPlacement`. Admission is an observation of
-  the admitting process's own machine, which is the same argument that scopes *refinement* to the
-  engine role: a coordinator that admitted against its own pod limit would either veto a model a
-  larger machine could run, or mint a grant no inference will ever run under.
-  `MemoryGrant` and `MemoryCeiling` have hidden constructors and nominal resource roles. An
-  over-capacity configured model is retained as `UnavailableModel` with its typed
-  `ModelMemoryLimitExceeded`; it is not silently filtered out.
-- **Refinement installs the matching enforcer.** Package-owned live observations refine
-  `CompiledRuntimePlan` into `RuntimePlan`. `EnforcedGrant resource` can pair only
-  `Enforcer resource` with `MemoryGrant resource`, and only this refined value can inhabit an
-  `ExecutableModel`.
+- **Compilation validates routing.** `compileRuntimePlan` constructs a `CompiledPlacement`
+  containing the descriptor, engine binding and routes. The coordinator can route configured
+  work without assessing the worker's capacity. This graph carries no memory grants.
+- **The engine admits the work.** `refineRuntimePlan` consumes the compiled graph and the
+  executing machine's `RuntimeObservation`. It compares derived requirements with the configured
+  budget, creates a `MemoryGrant resource` for each fitting resource and checks live enforcement
+  observations. `EnforcedGrant resource` pairs the grant with an `Enforcer resource` at the same
+  nominal index. The capped launch path installs the applicable limit before executing the child.
+- **Refinement accounts for every model.** A successful `RuntimePlan` separates executable
+  models from `UnavailableModel` entries with typed reasons such as `ModelMemoryLimitExceeded`
+  and `ModelRequirementUnderivable`. A nonempty graph with no admissible placement fails
+  refinement with `NoAdmissiblePlacement`. Invalid enforcement observations also fail refinement.
 - **Execution requires the executable capability.** The public daemon/worker launch surface accepts
   `ExecutableModel`, never a bare grant, enforcer, model descriptor, command override, or raw process
   specification. The package-internal capped-engine kernel owns the only inference spawn and a
@@ -186,9 +184,9 @@ derived rather than authored, so the related unmanaged states are also unbuildab
   it belongs there rather than here. `apple-silicon` is host-enforced by the grant plus the
   watchdog; `linux-cpu` is enforced by its process-group RSS watchdog under a verified outer pod
   envelope; `linux-gpu` carries the dual arm, whose pod RAM limit comes first and whose NVIDIA VRAM
-  limit comes second. Both halves of a dual budget are required and independently enforced: the
-  compiler mints one resource-indexed grant per limit and the capped-engine kernel runs one watchdog
-  per grant, so a GPU model can never be admitted against RAM alone or VRAM alone. A `linux-gpu`
+  limit comes second. For a device-using placement, engine refinement creates independently indexed
+  grants for both limits. The capped-engine kernel runs one watchdog per grant. A CPU-only placement
+  on that lane uses its pod RAM grant alone. A `linux-gpu`
   budget that names only one resource is a hard config error (`GpuDualResourceBudgetRequired`), and a
   dual budget whose halves name the wrong resources is rejected by `InvalidMemoryEnforcer`.
 - **Linux launch rechecks live cgroup headroom without turning capacity into a retry loop.** Immediately
@@ -236,18 +234,19 @@ derived rather than authored, so the related unmanaged states are also unbuildab
   host offsets, and refuses metadata arrays nested beyond 32 levels. This bounds the reader's input
   and nesting; it does not establish the identity of the unread weight payload. The
   resulting quantity is resource-indexed and its constructor is hidden, so a host
-  quantity cannot be admitted against a device limit; a requirement that is absent, zero, or built from
-  anything but a verified artifact is unrepresentable.
-- **Checkpoint selection is complete and cache-independent.** Local and remote paths apply the
-  same inventory and integrity rules. A sharded model requires every referenced shard, validated
-  extents, consistent geometry, and aggregate weight accounting; enumeration order and a warm
-  cache cannot reduce its requirement to one shard. A backend without complete sharded-model
-  accounting refuses that artifact explicitly on both paths.
+  quantity cannot be admitted against a device limit. Smart constructors reject nonpositive
+  quantities. The engine's requirement observer supplies the artifact evidence and reports
+  missing derivations to refinement.
+- **Checkpoint selection limits admission.** The local and staged selectors currently accept a
+  single recognized checkpoint and refuse multiple recognized candidates. Full multi-file
+  accounting requires a complete inventory, validated extents, consistent geometry and an
+  aggregate charge for every loaded component. A verified inventory by itself establishes
+  file identity only.
 - **The execution shape is one value with two consumers.** The context length, batch, generation bound,
   and load strategy that the cache term is computed from are the same values the engine is started
   with, carried to it rather than restated in it. Generation shape is part of a model's bounded
   execution kernel, not an unaccounted caller choice: an engine free to choose its own arena from the
-  size of the device it happens to find is not bounded by anything the compiler reasoned about.
+  size of the device it happens to find could exceed the shape admitted during refinement.
 - **KV validity names real engine state.** A conversation hash identifies a verified input prefix;
   validity additionally requires successful backend state construction with matching model,
   tokenizer/template, execution shape, and tenant/context identity. Cache loss or divergence
@@ -259,10 +258,9 @@ Because admission is against the model footprint and the partition reserves real
 whose pledged co-tenant reserve leaves less inference capacity than a model's footprint
 **fail-closes that model cleanly at admission** rather than admitting it and racing the watchdog — the
 type makes the capacity tradeoff explicit (running an oversized model requires a machine with more
-headroom, or a smaller co-tenant pledge, not silently over-committing physical RAM). A partition that
-leaves *no* inference capacity is rejected outright rather than compiled into a plan with no
-admissible placement: a daemon that starts and answers nothing is a worse failure than one that
-refuses to start.
+headroom, or a smaller co-tenant pledge, not silently over-committing physical RAM). The partition constructor rejects a partition
+that leaves *no* inference capacity. A separate engine refinement check rejects a nonempty
+graph in which no model fits.
 
 **The asymmetry is the whole doctrine in one line: what a model requires is derived from the model and
 agreed fleet-wide; what a machine can offer is observed locally and never travels — and the two are
@@ -273,7 +271,7 @@ with different drivers.**
 
 | Surface | Mechanism | Forbids |
 |---|---|---|
-| Types | GHC module export lists and nominal resource roles over the opaque plan, executable, requirement, and grant/enforcer types, under `-Wall -Werror` | constructing or relabeling a grant; admitting a host quantity against a device limit; refining from caller-fabricated observations; launching from a raw model/config record; a requirement built from anything but a verified artifact; a budget with no named enforcer; a device-using placement carrying no device grant |
+| Types | GHC module export lists and nominal resource roles over the opaque plan, executable, requirement, and grant/enforcer types, under `-Wall -Werror` | constructing or relabeling a grant; admitting a host quantity against a device limit; refining from caller-fabricated observations; launching from a raw model/config record; a nonpositive requirement passed through the smart constructors; a budget with no named enforcer; an executable device placement carrying no device grant |
 | Region | closed package-internal capped-engine operations with nominal region indices, `bracket` teardown and owned child joining, entered through an `ExecutableModel`-gated worker | protected operations escaping their enforced lifetime; an unrestricted rank-2 `IO` callback alone cannot prove closure or thread containment |
 | Serialization | one opaque process-local execution authority owned inside the engine API | concurrent reuse of independently admitted footprints that collectively exceed the host/pod partition |
 | OS (prevention) | a fixed public-tool launch prefix lowering the soft and hard data-segment limit, then replacing itself with the engine image, at the greater of the artifact-derived requirement and the engine's own bounded pre-flight projection, or at the admitted lane budget when no trustworthy projection exists | one process of an admitted engine allocating private writable memory beyond its installed ceiling. Bounds neither shared mappings nor device memory, and bounds a tree only per process |
@@ -282,8 +280,8 @@ with different drivers.**
 | Partition | `HostMemoryPartition` smart constructor over one checked `HostClaimablePool` | a VM reserve that empties the pool; a pool too small to retain its derived co-tenant headroom plus positive inference capacity; independently authored headroom or toolchain residuals |
 | Haskell (lint) | `Infernix.Lint.HaskellStyle` `unboundedEngineSpawnViolations`, and the sibling rule that an engine spawn is reached only through the installation region | raw `readCreateProcessWithExitCode` / `createProcess` / `withCreateProcess` / `waitForProcess` engine spawn outside the capped-engine kernel — the raw primitives that have no type-level chokepoint. `withCreateProcess` is included because whole-token matching alone lets a bracketed unbounded spawn through. The sibling rule keeps a new spawn surface from skipping the ceiling installation the way one could once skip the descriptor-space bound |
 
-The residual review obligations are deliberately explicit: **compiler honesty** (one grant mint,
-comparing a derived requirement against an observed capacity), **derivation honesty** (a requirement
+Review **admission** (the engine creates grants from derived requirements and checks the
+configured budget against machine observations), **derivation honesty** (a requirement
 comes from a verified artifact and a declared execution shape, never from a constant), **refinement
 honesty** (only live package-owned observations mint enforcers), **serialization containment** (the
 single-flight authority remains inside the opaque execution API), **retry containment** (a measured
@@ -389,8 +387,8 @@ a fabricated pass.
 - `cabal test infernix-haskell-style` (`infernix test lint`) runs the capability-gating lints and keeps
   the style gate clean; `cabal test infernix-unit` covers the partition oversubscription rejection, the
   derivation's refusals against a malformed artifact header, the closed cache-size function against a
-  pinned artifact fixture, exhaustive compiler placement-or-unavailable accounting, and
-  live-refinement failures.
+  pinned artifact fixture, complete compiled placement coverage, the executable and unavailable
+  maps returned by refinement, and live-refinement failures.
 - The installed ceiling is proved by **reading it back inside the process it binds**, after the image
   is replaced and before any weight is loaded, and comparing both the soft and the hard value against
   the quantity the plan installed. A limit that was set is not the same claim as a limit the running

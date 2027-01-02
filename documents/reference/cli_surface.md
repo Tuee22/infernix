@@ -1,7 +1,7 @@
 # CLI Surface
 
 **Status**: Authoritative source
-**Referenced by**: [cli_reference.md](cli_reference.md), [../../DEVELOPMENT_PLAN/phase-1-repository-and-control-plane-foundation.md](../../DEVELOPMENT_PLAN/phase-1-repository-and-control-plane-foundation.md)
+**Referenced by**: [cli_reference.md](cli_reference.md), [Bootstrap, Configuration and Control Plane](../../DEVELOPMENT_PLAN/phase-3-bootstrap-configuration-and-control-plane.md)
 
 > **Purpose**: Provide the short-form overview of the supported `infernix` command families.
 

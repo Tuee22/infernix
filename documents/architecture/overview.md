@@ -29,7 +29,7 @@ governed documentation suite.
   stateless frontend and coordinator Deployments plus engine pools — is codified in
   [daemon_topology.md](daemon_topology.md) and [engine_pool_routing.md](engine_pool_routing.md).
   All three are built out through
-  [../../DEVELOPMENT_PLAN/phase-7-demo-app-durable-context.md](../../DEVELOPMENT_PLAN/phase-7-demo-app-durable-context.md)
+  [Distributed Inference and Conversations](../../DEVELOPMENT_PLAN/phase-9-distributed-inference-and-conversations.md)
 - the runtime executor dispatches to real engine entrypoints: the engine worker invokes the selected
   Python adapter or native runner, streams model weights from the eagerly pre-staged `infernix-models` MinIO
   bucket, and publishes the typed per-family result surface. A support claim for real output requires

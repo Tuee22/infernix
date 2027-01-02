@@ -32,6 +32,7 @@ import Infernix.DhallSchema
     dhallSchemaName,
     renderDhallSchema,
   )
+import Infernix.Lint.Plan (phaseDocs, planSupportDocs)
 import Infernix.Models (catalogForMode, matrixRowReadmeKeys, residualMatrixRowIdsForMode)
 import Infernix.Routes
   ( renderClusterBootstrapRouteChecksSection,
@@ -150,41 +151,6 @@ forbiddenPhrases =
     "remains Active"
   ]
 
-phaseDocs :: [FilePath]
-phaseDocs =
-  [ "DEVELOPMENT_PLAN/phase-0-documentation-and-governance.md",
-    "DEVELOPMENT_PLAN/phase-1-repository-and-control-plane-foundation.md",
-    "DEVELOPMENT_PLAN/phase-2-kind-cluster-storage-and-lifecycle.md",
-    "DEVELOPMENT_PLAN/phase-3-platform-services-and-edge-routing.md",
-    "DEVELOPMENT_PLAN/phase-4-inference-service-and-durable-runtime.md",
-    "DEVELOPMENT_PLAN/phase-5-web-ui-and-shared-types.md",
-    "DEVELOPMENT_PLAN/phase-6-validation-and-e2e-hardening.md",
-    "DEVELOPMENT_PLAN/phase-7-demo-app-durable-context.md",
-    "DEVELOPMENT_PLAN/phase-8-zero-tracked-dhall-config-and-eager-model-cache.md",
-    "DEVELOPMENT_PLAN/phase-9-access-control-and-monitoring.md",
-    "DEVELOPMENT_PLAN/phase-10-cuda-conformance.md",
-    "DEVELOPMENT_PLAN/phase-11-release-evidence.md",
-    "DEVELOPMENT_PLAN/phase-12-apple-release-evidence.md",
-    "DEVELOPMENT_PLAN/phase-13-arm64-release-verification.md"
-  ]
-
--- | The non-phase plan documents whose relative links are validated.
---
--- 'validateRelativeLinks' previously ran only over 'requiredDocs',
--- 'rootDocRules', and 'phaseDocs', so links from these six files were never
--- checked. Every one of them links to phase documents by path, which made a
--- phase rename silently green: the rename would resolve everywhere the linter
--- looked and dangle everywhere it did not. Registering them closes that gap.
-planSupportDocs :: [FilePath]
-planSupportDocs =
-  [ "DEVELOPMENT_PLAN/README.md",
-    "DEVELOPMENT_PLAN/00-overview.md",
-    "DEVELOPMENT_PLAN/system-components.md",
-    "DEVELOPMENT_PLAN/cohort-validation-waves.md",
-    "DEVELOPMENT_PLAN/development_plan_standards.md",
-    "DEVELOPMENT_PLAN/legacy-tracking-for-deletion.md"
-  ]
-
 -- | Recursively list markdown files under a repo-relative directory, returning
 -- repo-relative paths in the same forward-slash form as 'requiredDocs' /
 -- 'phaseDocs'. Used by the coverage-completeness drift guard in 'runDocsLint'.
@@ -233,11 +199,6 @@ governedSuiteFileTypeViolations discovered =
   | relativePath <- discovered,
     not (".md" `isSuffixOf` relativePath)
   ]
-
--- | Whether a discovered @DEVELOPMENT_PLAN/@ path is a numbered phase plan.
-isPhasePlanDoc :: FilePath -> Bool
-isPhasePlanDoc relativePath =
-  "DEVELOPMENT_PLAN/phase-" `isPrefixOf` relativePath && ".md" `isSuffixOf` relativePath
 
 data RootDocRule = RootDocRule
   { rootDocPath :: FilePath,
@@ -484,7 +445,7 @@ monitoringStancePaths =
     "DEVELOPMENT_PLAN/README.md",
     "DEVELOPMENT_PLAN/00-overview.md",
     "DEVELOPMENT_PLAN/system-components.md",
-    "DEVELOPMENT_PLAN/phase-6-validation-and-e2e-hardening.md"
+    "DEVELOPMENT_PLAN/phase-11-access-control-and-monitoring.md"
   ]
 
 runDocsLint :: IO ()
@@ -509,9 +470,9 @@ runDocsLint = do
     unless (relativePath `elem` requiredDocs) $
       ioError (userError ("governed document not registered in requiredDocs (add it there): " <> relativePath))
   discoveredPlanDocs <- listMarkdownFilesUnder (repoRoot paths) "DEVELOPMENT_PLAN"
-  forM_ (filter isPhasePlanDoc discoveredPlanDocs) $ \relativePath ->
-    unless (relativePath `elem` phaseDocs) $
-      ioError (userError ("phase plan not registered in phaseDocs (add it there): " <> relativePath))
+  forM_ discoveredPlanDocs $ \relativePath ->
+    unless (relativePath `elem` (phaseDocs <> planSupportDocs) || relativePath == "DEVELOPMENT_PLAN/attestations/README.md") $
+      ioError (userError ("unregistered plan document: " <> relativePath))
   readmeContents <- readFile (repoRoot paths </> "README.md")
   unless ("documents/" `isInfixOf` readmeContents && "DEVELOPMENT_PLAN/" `isInfixOf` readmeContents) $
     ioError (userError "README.md must reference documents/ and DEVELOPMENT_PLAN/")
@@ -1229,8 +1190,7 @@ validateUnsupportedMonitoringStance paths = do
     -- readFile here turns a stale monitoringStancePaths entry -- a renamed
     -- phase document, say -- into an uncaught `openFile: does not exist`
     -- rather than the named diagnostic every other check in this module
-    -- produces, and the phase-plan drift guard cannot catch it because
-    -- isPhasePlanDoc accepts any DEVELOPMENT_PLAN/phase-*.md name.
+    -- produces.
     exists <- doesFileExist (repoRoot paths </> relativePath)
     unless exists $
       ioError
@@ -1263,18 +1223,18 @@ validatePhaseDoc :: FilePath -> String -> IO ()
 validatePhaseDoc relativePath contents = do
   unless ("## Documentation Requirements" `isInfixOf` contents) $
     ioError (userError (relativePath <> " is missing the Documentation Requirements section"))
-  let sprintBlocks = splitOn "\n## Sprint " contents
+  let sprintBlocks = splitOn "\n### Sprint " contents
       normalizedBlocks =
         case sprintBlocks of
           [] -> []
-          firstBlock : remainingBlocks -> firstBlock : map ("## Sprint " <>) remainingBlocks
+          firstBlock : remainingBlocks -> firstBlock : map ("### Sprint " <>) remainingBlocks
   when (length normalizedBlocks <= 1) $
     ioError (userError (relativePath <> " must contain at least one sprint section"))
   forM_ (drop 1 normalizedBlocks) $ \block -> do
     unless ("**Status**:" `isInfixOf` block) $
       ioError (userError (relativePath <> " has a sprint without a status line"))
-    unless ("**Docs to update**:" `isInfixOf` block) $
-      ioError (userError (relativePath <> " has a sprint without a docs line"))
+    unless ("**Contracts checked**:" `isInfixOf` block) $
+      ioError (userError (relativePath <> " has a sprint without a contracts line"))
     unless ("### Objective" `isInfixOf` block && "### Deliverables" `isInfixOf` block && "### Validation" `isInfixOf` block && "### Remaining Work" `isInfixOf` block) $
       ioError (userError (relativePath <> " has a sprint missing one of the required sections"))
 

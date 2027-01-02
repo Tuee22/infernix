@@ -1,7 +1,7 @@
 # Object Storage
 
 **Status**: Authoritative source
-**Referenced by**: [model_lifecycle.md](model_lifecycle.md), [../architecture/runtime_modes.md](../architecture/runtime_modes.md), [../architecture/daemon_topology.md](../architecture/daemon_topology.md), [../../DEVELOPMENT_PLAN/phase-4-inference-service-and-durable-runtime.md](../../DEVELOPMENT_PLAN/phase-4-inference-service-and-durable-runtime.md), [../../DEVELOPMENT_PLAN/phase-7-demo-app-durable-context.md](../../DEVELOPMENT_PLAN/phase-7-demo-app-durable-context.md)
+**Referenced by**: [model_lifecycle.md](model_lifecycle.md), [../architecture/runtime_modes.md](../architecture/runtime_modes.md), [../architecture/daemon_topology.md](../architecture/daemon_topology.md), [Platform Services and Routing](../../DEVELOPMENT_PLAN/phase-5-platform-services-and-routing.md), [Model Catalog and Artifact Integrity](../../DEVELOPMENT_PLAN/phase-6-model-catalog-and-artifact-integrity.md)
 
 > **Purpose**: Define the supported object-storage contract: which MinIO
 > buckets exist, what they hold, who reads and writes them, and how the
@@ -12,11 +12,15 @@
 
 ## Bucket Contract
 
-The object-storage contract uses three MinIO buckets:
-`infernix-models` for platform model weights, `infernix-engine-artifacts` for immutable
-content-addressed engine software payloads, and `infernix-demo-objects` for user uploads and
-engine-generated demo artifacts. Engine software payloads are distinct from model weights and
-from user-visible generated artifacts.
+MinIO holds up to three application buckets. The platform uses `infernix-models` for model
+weights and `infernix-engine-artifacts` for immutable engine software. The demo also uses
+`infernix-demo-objects` for user uploads and engine-generated artifacts.
+
+The [image registry](../tools/registry.md) uses a separate internal bucket,
+`infernix-registry`, to serve image blobs. Its rebuildable publication data follows the
+[registry cleanup rules](../tools/minio.md). Those rules grant no authority to delete
+application data.
+
 `src/Infernix/Runtime/Cache.hs` is structured around
 `modelCacheRoot/<runtimeMode>/<modelId>/manifest.pb` so manifests sit
 beside the cached weights, and the durable-source URI shape used by
@@ -26,13 +30,13 @@ no on-host filesystem path pretends to be S3.
 
 ## Bucket Inventory
 
-The supported shape uses three MinIO buckets and nothing else:
+The application bucket inventory depends on whether the demo is enabled.
 
 | Bucket | Gating | Key layout | Purpose |
 |---|---|---|---|
 | `infernix-models` | Always-on (not demo-gated) | `<modelId>/<filename>` plus a per-model `<modelId>/.ready` sentinel object | Platform-owned model weights, tokenizers, and configs. Eagerly staged by the coordinator on startup from the mounted `infernix.dhall` model set (a `warm-model-cache` cluster-up barrier blocks until every model is `.ready`). Read by Linux engine pods and by Apple host engine members. |
 | `infernix-engine-artifacts` | Always-on (not demo-gated) | `sha256/<digest>` plus optional adapter pointers such as `<substrate>/<adapterId>/<version>/manifest.pb` | Immutable engine software payloads: wheelhouses, native binaries, Core ML compiled models, JVM tools, and reusable Apple or Linux materialization payloads. Model weights never live here. |
-| `infernix-demo-objects` | Demo-gated (absent when `demo_ui = false`) | `users/<userId>/contexts/<contextId>/uploads/<objectKey>` and `users/<userId>/contexts/<contextId>/generated/<objectKey>` | User uploads and non-text INPUTS — audio and image references (browser → webapp object proxy) on the `uploads/` prefix — plus real per-family engine-generated ARTIFACT results (source-separation stems, audio-to-MIDI / music-transcription MIDI and MusicXML, generated images, video, and audio) written server-side to the `generated/` prefix. Read by the browser only through `/api/objects`; the browser never receives a presigned MinIO URL. This is the only demo/user artifact bucket; `infernix-runtime` and `infernix-results` are not part of the contract. |
+| `infernix-demo-objects` | Provision only when `demo_ui = true` | `users/<userId>/contexts/<contextId>/uploads/<objectKey>` and `users/<userId>/contexts/<contextId>/generated/<objectKey>` | The webapp mediates user uploads and input references under `uploads/`. Engines write generated audio, MIDI, MusicXML, image and video artifacts under `generated/`. Browsers read these objects only through `/api/objects` and never receive a presigned MinIO URL. |
 
 ## Bucket Scope Policies
 
@@ -336,9 +340,10 @@ Keycloak users with the same context id and display name.
   and proves active use prevents destructive replacement. A webapp-local directory cannot satisfy
   this test. Large/chunked object tests separately measure bounded preview reads and full streamed
   download equality.
-- Production-shape validation (`demo_ui =
-false`) confirms `infernix-models` and `infernix-engine-artifacts` are present,
-`infernix-demo-objects` is absent, and no daemon has a PVC.
+- With clean storage and `demo_ui = false`, require the two platform buckets and the
+  internal registry bucket. Verify that provisioning omits `infernix-demo-objects` and
+  that no daemon has a PVC. When a retained store already contains demo objects, verify
+  that disabling the demo neither provisions the bucket nor removes saved user data.
 
 ## Cross-References
 

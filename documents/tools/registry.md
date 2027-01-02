@@ -1,7 +1,7 @@
 # In-Cluster Registry
 
 **Status**: Authoritative source
-**Referenced by**: [../engineering/edge_routing.md](../engineering/edge_routing.md), [../../DEVELOPMENT_PLAN/phase-3-platform-services-and-edge-routing.md](../../DEVELOPMENT_PLAN/phase-3-platform-services-and-edge-routing.md)
+**Referenced by**: [../engineering/edge_routing.md](../engineering/edge_routing.md), [Cluster Lifecycle and Storage](../../DEVELOPMENT_PLAN/phase-4-cluster-lifecycle-and-storage.md), [Platform Services and Routing](../../DEVELOPMENT_PLAN/phase-5-platform-services-and-routing.md)
 
 > **Purpose**: Record the supported in-cluster image-registry role in the local platform.
 

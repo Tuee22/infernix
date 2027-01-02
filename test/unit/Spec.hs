@@ -4311,13 +4311,13 @@ runReleaseEvidenceAssertions = do
   assert (verdict conversationRows == Right ()) "the complete conversation report is accepted"
   assert (isLeft (verdict (map retarget conversationRows))) "a chat turn answered by another model's target refuses"
   assert
-    (Validation.parseOwnerPhase "10" == Just Validation.Phase10)
+    (Validation.parseOwnerPhase "12" == Just Validation.Phase12)
     "the release phase is an addressable owner"
   assert
     ( all
         (\scope -> Validation.IntegrationReleaseEvidence `elem` Validation.requiredChecks scope)
         [Validation.AllScope, Validation.GpuAllScope]
-        && Validation.checkOwner Validation.IntegrationReleaseEvidence == Validation.Phase10
+        && Validation.checkOwner Validation.IntegrationReleaseEvidence == Validation.Phase12
     )
     "the release phase owns a mandatory inventory on every aggregate lane"
 
@@ -4347,6 +4347,7 @@ runReleaseAggregateAssertions = do
             control identifier = Validation.ReleaseControl identifier "boundary" "expected" "observed" "unaffected"
             scope = if lane == LinuxGpu then Validation.GpuAllScope else Validation.AllScope
          in Attestation.LaneAttestation
+              Validation.validationReceiptVersion
               lane
               architecture
               candidate
@@ -4381,6 +4382,7 @@ runReleaseAggregateAssertions = do
   assert (verdict complete == Right ()) ("the four compatible lanes are accepted: " <> show (verdict complete))
   refuse (drop 1 complete) "a missing lane refuses"
   refuse (complete <> take 1 complete) "a repeated lane refuses"
+  refuse (onCuda (\entry -> entry {Attestation.attestationReceiptVersion = 2})) "a result from the previous ownership graph refuses"
   refuse (onCuda (\entry -> entry {Attestation.attestationArchitecture = "aarch64"})) "an unexpected lane refuses"
   refuse (onCuda (\entry -> entry {Attestation.attestationCandidate = "other"})) "a mismatched candidate refuses"
   assert (isLeft (Attestation.validateReleaseAggregate "newer-source" complete)) "stale evidence refuses"
@@ -4400,10 +4402,10 @@ runReleaseAggregateAssertions = do
     (Attestation.candidateDigest [codePath] /= Attestation.candidateDigest [])
     "a source change is a different candidate"
   assert
-    ( Validation.parseOwnerPhase "11" == Just Validation.Phase11
-        && Validation.checkOwner (Validation.HaskellUnitCheck UnitAttestation) == Validation.Phase11
+    ( Validation.parseOwnerPhase "15" == Just Validation.Phase15
+        && Validation.checkOwner (Validation.HaskellUnitCheck UnitAttestation) == Validation.Phase15
     )
-    "the aggregation phase owns a mandatory inventory"
+    "the aggregate verifier has a mandatory unit group"
 
 runCatalogEvidenceAssertions :: IO ()
 runCatalogEvidenceAssertions =

@@ -4,10 +4,8 @@
 {-# LANGUAGE ScopedTypeVariables #-}
 {-# LANGUAGE TypeApplications #-}
 
--- | Phase 1 Sprint 1.11 — typed Haskell record for the
--- @dhall/InfernixHost.dhall@ manifest. The supported contract is
--- declared in Phase 0 Sprint 0.9
--- (`DEVELOPMENT_PLAN/development_plan_standards.md` Sections T+U); this
+-- | Typed host manifest. See `documents/engineering/host_tools_manifest.md`
+-- and the planning standard's configuration and tools contract. This
 -- module is the in-process surface that lets every Haskell entry point
 -- thread typed tool paths + filesystem conventions down its call tree
 -- without ever consulting @lookupEnv@ or @\$PATH@.

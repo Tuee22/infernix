@@ -1,0 +1,44 @@
+{
+  "policy": "1.0.0",
+  "phase": 13,
+  "owner": "apple-silicon",
+  "contract": "DEVELOPMENT_PLAN/phase-13-apple-silicon-acceptance.md",
+  "requires": [
+    12
+  ],
+  "inputs": [
+    "bootstrap/apple-silicon.sh",
+    "src/Infernix/Engines/AppleSilicon.hs",
+    "test/apple-materializer",
+    "src/Infernix/Validation.hs",
+    "documents/operations/apple_silicon_runbook.md",
+    "src/Infernix/Engines/AppleSilicon/Internal.hs",
+    "src/Infernix/Runtime/Worker.hs",
+    "test/integration/Spec.hs",
+    "src/Infernix/CLI.hs",
+    "web/playwright/inference.spec.js",
+    "bootstrap/linux-cpu.sh",
+    "docker/Dockerfile",
+    "src/Infernix/Validation/Attestation.hs",
+    "test/unit/Spec.hs",
+    "documents/engineering/apple_silicon_metal_headless_builds.md",
+    "documents/architecture/realness_contract.md",
+    "DEVELOPMENT_PLAN/phase-8-model-adapters-and-semantic-correctness.md",
+    "DEVELOPMENT_PLAN/phase-10-web-application-and-browser-acceptance.md",
+    "DEVELOPMENT_PLAN/phase-12-integrated-linux-cpu-acceptance.md",
+    "documents/engineering/portability.md",
+    "documents/engineering/testing.md",
+    "documents/architecture/model_catalog.md"
+  ],
+  "checks": [
+    "AppleMaterializer",
+    "IntegrationReleaseEvidence"
+  ],
+  "mutations": [
+    "metal-fallback",
+    "mps-loss",
+    "arm64-partner-missing",
+    "generic-mps-label"
+  ],
+  "oracle": "Apple backend observations and a separate native arm64 Linux CPU run on the same candidate."
+}

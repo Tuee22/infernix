@@ -1,0 +1,39 @@
+{
+  "policy": "1.0.0",
+  "phase": 2,
+  "owner": "test-harness",
+  "contract": "DEVELOPMENT_PLAN/phase-2-test-harness-and-execution-evidence.md",
+  "requires": [
+    1
+  ],
+  "inputs": [
+    "src/Infernix/Validation.hs",
+    "src/Infernix/Validation",
+    "test/validation-schedule",
+    "test/foundation",
+    "documents/engineering/testing.md",
+    "src/Infernix/CLI.hs",
+    "src/Infernix/Cluster/ImageFingerprint.hs",
+    "test/unit/Spec.hs",
+    "src/Infernix/BuildMemory.hs",
+    "test/compile-fail/Main.hs",
+    "documents/development/testing_strategy.md",
+    "documents/engineering/docker_policy.md",
+    "documents/development/assistant_workflow.md",
+    "documents/engineering/build_artifacts.md",
+    "DEVELOPMENT_PLAN/phase-1-haskell-foundation-and-quality.md",
+    "documents/architecture/bounded_host_memory.md"
+  ],
+  "checks": [
+    "ValidationSchedule",
+    "UnitValidation"
+  ],
+  "mutations": [
+    "unlisted-case",
+    "stale-attempt",
+    "wrong-kill",
+    "premature-confirmation",
+    "missing-teardown"
+  ],
+  "oracle": "Compare expected and observed IDs, candidate bytes, supervisor events and cleanup."
+}

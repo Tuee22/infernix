@@ -1074,7 +1074,7 @@ contracts.
   substrate-specific engine pools) lives in
   [documents/architecture/daemon_topology.md](documents/architecture/daemon_topology.md);
   and the execution-ordered build out lives in
-  [DEVELOPMENT_PLAN/phase-7-demo-app-durable-context.md](DEVELOPMENT_PLAN/phase-7-demo-app-durable-context.md)
+  [Distributed Inference and Conversations](DEVELOPMENT_PLAN/phase-9-distributed-inference-and-conversations.md)
 
 ## Comprehensive Model / Format / Engine Matrix
 

@@ -1,7 +1,7 @@
 # Testing Strategy
 
 **Status**: Supporting reference
-**Referenced by**: [local_dev.md](local_dev.md), [../../DEVELOPMENT_PLAN/phase-6-validation-and-e2e-hardening.md](../../DEVELOPMENT_PLAN/phase-6-validation-and-e2e-hardening.md)
+**Referenced by**: [local_dev.md](local_dev.md), [Test Harness and Execution Evidence](../../DEVELOPMENT_PLAN/phase-2-test-harness-and-execution-evidence.md)
 
 > **Purpose**: Describe operator-facing validation-lane detail and matrix coverage that support the canonical testing doctrine.
 
@@ -17,10 +17,12 @@ mode-specific coverage, matrix behavior, and operator detail behind those canoni
   or native Linux arm64 hosts, never from cross-architecture emulation
 - the initialized repo-root runtime config remains the source of truth for validation scope,
   generated catalog selection, and routed demo-surface expectations
-- each validation gate selects one accelerator (`apple-silicon` or `linux-gpu`) plus `linux-cpu`;
-  a cross-accelerator claim requires corresponding evidence from both accelerators
-- the auxiliary routed-prefix checks require the live registry, MinIO, and Pulsar upstream
-  responses on the shared edge
+- exercise every binding on the selected lane through integration and through the routed
+  web application in Chromium, Firefox and WebKit
+- judge portable checks on their declared inputs. Pair Apple Silicon with native arm64
+  Linux CPU and CUDA with native amd64 Linux CPU for hardware acceptance
+- exercise the routed registry and Pulsar prefixes against live upstreams. Verify MinIO
+  through the authenticated webapp object proxy
 
 The integration receipt has distinct owner groups for the control plane, storage, platform services
 and routing, inference and cache lifecycle, routed static content, durable conversation, generated
@@ -38,15 +40,13 @@ comparisons follow [the testing doctrine](../engineering/testing.md#cost-deadlin
 
 ## Lane Ownership
 
-The validation surface is split by what only a real machine can prove:
-
-- machine-independent gates — build, unit, style, lint, docs, the web unit suite, and the Python
-  quality gate — run on whichever machine is present and gate ordinary work;
-- hardware-specific full-suite runs are the gate for claims about that accelerator;
-- resource-safety governance is not a testing-strategy concern: the memory contract's enforcement
-  points are owned by [../architecture/bounded_inference_memory.md](../architecture/bounded_inference_memory.md)
-  and [../architecture/bounded_host_memory.md](../architecture/bounded_host_memory.md), and this
-  document defers to them rather than restating their gates.
+- Run portable build, style, lint, documentation, unit and Python quality checks in the
+  supported execution context on the available machine.
+- Include the binary-owned NVIDIA checks when running the GPU unit suite. Require
+  live full-suite execution for each hardware acceptance claim.
+- Follow the resource contracts for
+  [inference memory](../architecture/bounded_inference_memory.md) and
+  [host memory](../architecture/bounded_host_memory.md).
 
 This document is a supporting reference. It narrows and operationalizes the canonical testing
 doctrine in [../engineering/testing.md](../engineering/testing.md); it does not duplicate it.
@@ -120,18 +120,16 @@ doctrine in [../engineering/testing.md](../engineering/testing.md); it does not 
   prove arbitrary ordinary-`IO` callbacks cannot escape through closures or existential values;
   domain-owned authority and runtime lifetime tests follow
   [managed-state doctrine](../architecture/managed_state_transitions.md)
-- `infernix test integration` validates cluster lifecycle for the active initialized substrate,
+- `infernix test integration` must validate cluster lifecycle for the active substrate,
   generated demo-config publication, routed demo or tool surfaces, routed inference plus cache
   endpoints, service-path request or result publication through the active topic contract,
   `cluster status`, every generated active-mode catalog entry from the mounted demo config,
   demo-ui disablement on the `linux-cpu` lane via
   `infernix internal materialize-substrate linux-cpu --demo-ui false`, and edge-port rediscovery
-  on the host-native `apple-silicon` lane. This per-model catalog traversal is bounded by the
-  resource-admission doctrine: a full run completes rows that fit the active budget and fails closed
-  per row with typed `ModelMemoryLimitExceeded`, the breached resource, and explicit MiB quantities
-  when admission refuses the row or a watchdog measures an overrun. A plain engine exit stays a
-  diagnosable engine failure rather than being inferred as a ceiling refusal (see
-  `## Resource Memory-Bounded Validation`). On Apple, the harness completes intentional
+  on the host-native `apple-silicon` lane. Follow
+  [resource memory-bounded validation](#resource-memory-bounded-validation) to separate
+  an underivable requirement, insufficient capacity, an observed breach and an engine
+  failure. Require independent evidence of success for each binding. On Apple, complete
   broker-reconciling lifecycle checks before starting the host engine daemon. Loss of that daemon's
   exclusive engine-member claim remains fatal; validation starts a post-reconcile daemon instead
   of waiting for inference from a correctly exited pre-reconcile child.
@@ -144,9 +142,8 @@ doctrine in [../engineering/testing.md](../engineering/testing.md); it does not 
   missing manual PV exercises the pending-claim failure. The production routing check queries the
   live Gateway with the demo disabled. A separate setup check enables the demo for inference and
   demo route checks. The browser harness starts from its own generated test configuration.
-- `infernix test e2e` validates the routed browser surface through the full durable-context
-  Playwright flow alongside the SPA root, the `Infernix` heading, and the published platform-state
-  JSON endpoints
+- `infernix test e2e` must validate the routed durable-context flows in Chromium,
+  Firefox and WebKit alongside the SPA root, heading and published platform-state JSON.
 - `infernix test all` runs lint, unit, integration, and E2E in sequence as the complete supported
   suite for the active substrate
 - the supported real-cluster `linux-gpu` integration and `test all` lanes also depend on enough
@@ -156,11 +153,30 @@ doctrine in [../engineering/testing.md](../engineering/testing.md); it does not 
 
 ## Evidence Preconditions
 
-Every lane records build identity and actual check execution under
-[the testing doctrine](../engineering/testing.md#execution-evidence-and-trust-boundary).
-Agents rebuild packages and images as appropriate before testing. A missing required result during the run, skipped required fixture, directory marker, or DOM mount node does not demonstrate the requested behavior. Memory probes fail closed when required
-usage observations are unavailable. Local and remote artifact accounting exercise the same complete
-supported layout and explicitly refuse unsupported shards.
+Identify the source, build, configuration, substrate, architecture and check execution
+under [the testing doctrine](../engineering/testing.md#execution-evidence-and-trust-boundary).
+Rebuild affected packages and images before testing. Compare actual checks with a reviewed
+inventory independent of test discovery. Account for every skipped or interrupted case and
+its cause. Neither a directory marker nor a DOM mount establishes behavior. Require actual
+memory observations and verify the supported artifact layout locally and remotely.
+
+For a production-source mutation, declare the target, unique edit, expected assertion and
+failure reason in advance. Build the healthy and altered sources in separate owned roots.
+Check that only the intended source changed and that the correct binaries or images ran.
+Keep the inputs, tests, verifier and limits identical. Require the healthy case and an
+independent control to pass, then require the same control to pass in the altered run.
+
+| Observation | Decision |
+|---|---|
+| Healthy case passes and the altered build fails at the named assertion for the expected reason | Detection demonstrated if the controls and provenance checks pass |
+| Altered build passes | Mutation survived. Investigate and repeat after correcting the test or refining the mutation. |
+| Baseline or independent control fails | Invalid comparison |
+| Wrong assertion, unrelated failure, build failure or timeout | Detection unproven. Record the actual cause. |
+| Unavailable prerequisite, skipped invocation, stale image or ambiguous change | No valid trial |
+
+Retain the two outcomes separately. Remove owned test copies on every exit and confirm that
+the original inputs are unchanged. A fabricated receipt rejected in a unit test exercises the
+verifier. Demonstrating detection in production code requires the paired execution above.
 
 Inference waits follow [cost, deadlines, and liveness](../engineering/testing.md#cost-deadlines-and-liveness):
 each deadline derives from the measured engine envelope and the request shape, and each wait
@@ -178,11 +194,11 @@ remain in their architecture homes and [the demo test plan](demo_app_test_plan.m
 
 The validation plan minimizes switching between the Apple Silicon and CUDA-capable Linux hosts.
 
-The machine-independent gate set runs through `infernix test lint`, `infernix test unit`, and
-`infernix docs check`. Those closed entrypoints own the bounded root build, all focused Haskell
-suites, the solver-isolated Cabal-format package, `infernix lint files/docs/chart/proto`, the web
-unit suite, and `poetry run check-code`; no bare Cabal command is an operator validation
-instruction. The gate runs on whichever machine is present and has two declared prerequisites.
+Run the portable checks with `infernix test lint`, `infernix test unit` and
+`infernix docs check`. These entrypoints own the bounded root build, focused Haskell
+suites, solver-isolated Cabal-format package, focused lint commands, web unit suite and
+`poetry run check-code`. Use the supported launcher. On `linux-gpu`, unit and full-suite
+runs also require a verified child run with NVIDIA access. Check two prerequisites.
 First, `infernix init` must have written the repo-root
 `./infernix-host.dhall` host manifest. Second, the toolchain runs under a declared memory ceiling
 ([bounded_host_memory.md](../architecture/bounded_host_memory.md)), which owns what that ceiling
@@ -190,12 +206,11 @@ covers, what admits it, and what it leaves unbounded; this document does not res
 
 Hardware-specific validation runs on the machine that owns the changed path.
 
-- A must-pass gate selects one accelerator plus `linux-cpu`.
-- Compare results from sibling accelerator phases directly or in a `linux-cpu`-only
-  aggregation. Agents can use local results without exporting attestations or committing files.
-- `linux-cpu` remains a portable check and a fallback substrate on native Linux amd64 or native
-  Linux arm64, but it is not the CUDA Linux lane for GPU-sensitive work and is not exercised
-  through Apple Silicon emulation.
+- Verify Apple Silicon and CUDA independently. Each hardware claim includes a separate
+  `infernix test all` result from its native Linux CPU partner for the same candidate.
+- For aggregate verification compare all four results. A single receipt or a successful
+  owner selection cannot establish the aggregate. Exported attestations are optional.
+- Neither emulation nor a CPU result demonstrates accelerator behavior.
 
 ## Lifecycle Interpretation
 
@@ -229,12 +244,10 @@ Hardware-specific validation runs on the machine that owns the changed path.
 - unit coverage proves generated catalog shape, selected engine metadata, request-shape helpers,
   publication-summary rendering, and object-reference result formatting for the active generated
   contract module
-- `infernix test integration` projects the active initialized runtime config into the generated demo
-  config and publication state, then validates the routed demo API, auxiliary routed prefixes, every
-  generated active-mode catalog entry, cache mutation endpoints, and the daemon request or result
-  loop for the active substrate. This per-model traversal is bounded by runtime memory admission and
-  by the ceiling the lane installs, so every row lands in exactly one of the three typed per-row
-  outcomes (see `## Resource Memory-Bounded Validation`)
+- `infernix test integration` must check the generated demo config and publication state
+  against the initialized runtime config. Exercise the routed demo API, auxiliary routed
+  prefixes, cache mutations and daemon request and result loop for every selected binding.
+  Classify each row under [resource memory-bounded validation](#resource-memory-bounded-validation).
 - `infernix test integration` also validates `cluster status`, `cluster down`, and repeated
   `cluster up` behavior for the active substrate
 - `infernix test integration` also validates the routed `GET /api/cache`,
@@ -265,10 +278,10 @@ Hardware-specific validation runs on the machine that owns the changed path.
   PostgreSQL PV inventory and host-path mapping across `cluster down` plus `cluster up`; platform
   services are single-instance and recover through their ordinary restart or restore contracts,
   not standby-promotion failure injection
-- `infernix test e2e` loads the routed SPA root, checks the `Infernix` heading, and validates
-  platform-state JSON parity (`/api/publication`, `/api/demo-config`, `/api/models`); inference
-  correctness is covered by the integration layer's per-model Pulsar roundtrip. The routed
-  Playwright suite also covers the Keycloak self-registration auth-code smoke, routed WebSocket
+- `infernix test e2e` must load the routed SPA root, check the `Infernix` heading and
+  validate platform-state JSON parity (`/api/publication`, `/api/demo-config`, `/api/models`).
+  Require fresh browser submissions and real execution for each binding in each browser.
+  Verify the Keycloak self-registration auth-code smoke, routed WebSocket
   valid/malformed-token handshake validation, expired-token rejection, typed malformed-frame
   error validation, real-Keycloak-JWT `/api/objects` grant validation, same-user webapp
   `/api/objects` proxy upload/download byte equality (no presigned MinIO URL),
@@ -308,94 +321,74 @@ Hardware-specific validation runs on the machine that owns the changed path.
 
 ## Per-Family Result Contract
 
-The per-family result contract is the canonical substrate-aware integration plus
-substrate-agnostic browser layer that asserts the real-output surface for every demo-visible row. The
-model-to-`ResultFamily` and inline-vs-object-ref mapping lives at
-[../architecture/model_catalog.md](../architecture/model_catalog.md); this section is the canonical
-home for the test contract itself.
+Use the [model catalog](../architecture/model_catalog.md) for the mapping from models
+to result families and payloads. Require input-sensitive behavior for every bound model
+both in integration and through the routed browser. Each positive trial must complete.
+Preserve a refusal, breach or failure as its own observation even when other rows succeed.
+Changing a binding requires rerunning the affected matrices.
 
-The coordinator eagerly stages the configured model set in the `infernix-models` MinIO bucket
-behind the `warm-model-cache` barrier. The runtime worker dispatches through the selected engine
-binding, hydrates its derived local cache from those staged objects via
-`adapters.model_cache.get_model_path`, and publishes the typed per-family result surface. Tests require input-sensitive real model behavior and reject controlled constant-output and
-missing-engine substitutions; static AST checks cannot prove arbitrary adapter realness. Each case
-states its expected outcome. Typed admission refusals and measured breaches pass only their own
-negative assertions, never a required successful-inference assertion. An unexpected `status=failed`
-fails the gate. Over-budget requests publish typed `ModelMemoryLimitExceeded` before launch while
-rows that fit the active budget still run; an all-refused catalog is not real-output evidence. Runnable rows require real-output
-evidence on each claimed accelerator, and rows without that evidence are explicit residuals. Adding
-a catalog row requires rerunning the catalog-driven integration and browser matrices before making
-a support claim for that row.
+Verify that the worker loads the staged weights from the configured cache after the
+`warm-model-cache` barrier. Identify the actual adapter, loader, backend and device.
+Match an independent engine observation to the request and output. A cache hit, artifact
+digest or static analysis of adapter source alone cannot establish invocation.
 
 ### One DRY substrate-aware suite
 
-There is exactly one DRY substrate-aware integration suite — never per-substrate suites. It reads
-the active substrate `.dhall`, traverses the README matrix rows that substrate selects, and asserts
-a per-family result contract by **shape and type, never golden strings**. A closed `ResultFamily`
-sum type is resolved from `family` + `artifactType` +
-`matrixRowId`; the coarse `family` field collapses source-separation, audio-to-MIDI, and
-audio-generation under `audio`, so `ResultFamily` is the authoritative discriminator. One
-substrate-agnostic Playwright suite asserts the rendered side of the same contract.
+Drive one integration suite from the initialized substrate. Compare its generated catalog
+with the reviewed matrix of supported bindings. Use `ResultFamily` to distinguish rows that
+share the coarse `audio` family. For each family, declare paired contrasting inputs and a
+held-out variant, expected properties, tolerances and trial counts before execution. Check
+each trial independently of the producer. Require valid payload shape and meaning. Calibrate
+the checks on genuine responses and plausible wrong answers under the
+[realness contract](../architecture/realness_contract.md).
 
 ### Per-family ResultFamily dispatch table
 
-The integration suite dispatches each row to its `ResultFamily` assertion:
+The integration and browser checks must evaluate the actual answer or authorized bytes.
 
-- **LLM** (SmolLM2 safetensors, qwen2.5 AWQ, tinyllama GPTQ/GGUF, qwen1.5 MLX): text prompt -> non-empty
-  continuation; `inline_output`.
-- **Speech transcription** (whisper.cpp, faster-whisper CT2): audio input -> transcript text;
-  `inline_output`.
-- **Source separation** (Demucs, Open-Unmix): audio -> `>= 2` stem object refs; `object_ref`.
-- **Audio-to-MIDI** (basic-pitch Core ML/ONNX; TensorFlow remains a named residual): audio -> valid
-  MIDI bytes; `object_ref`.
-- **Music transcription** (MT3-PyTorch and MR-MT3 through `mt3-infer`, plus the maintained
-  ByteDance PyTorch piano row): audio -> MIDI or MusicXML; `object_ref`.
-- **Image generation** (SDXL-Turbo, Apple SD Core ML): text -> valid image (magic + dims);
-  `object_ref`.
-- **Video generation** (Wan2.1 on CUDA; Apple MPS remains a named residual): text -> valid video
-  container; `object_ref`.
-- **Audio generation / TTS** (bark): text -> valid audio; `object_ref`.
-- **OMR tool** (Audiveris): image/PDF -> MusicXML; `object_ref`.
+| Result family | Output | Required observation |
+|---|---|---|
+| Language model | Inline text | Direct answer appropriate to the question, with prompt echoes rejected |
+| Speech transcription | Inline text | Ordered transcript anchors from the uploaded speech |
+| Source separation | Stem archive | Decode distinct stems and check their frequency gains against the mixture |
+| Audio-to-MIDI | MIDI | Parse complete events and compare pitches, timing and durations |
+| Music transcription | MIDI or MusicXML | Check note order and rhythm against the supplied performance |
+| Image generation | Image | Decode pixels and verify the requested color property |
+| Video generation | Video | Decode successive frames and measure the requested movement |
+| Audio generation or TTS | WAV | Check duration and signal, then verify words with an independent transcriber |
+| Optical music recognition | MusicXML or compressed score | Parse the notation and check ordered notes and rhythm against the input score |
 
-`ResultPayload` carries successful payloads as `inline_output` or `object_ref` and failed payloads
-as a typed `InferenceError` branch. `buildPayload` routes LLM and speech successes to inline output
-while artifact successes return object references. Runtime admission failures use
-`InferenceError.ModelMemoryLimitExceeded` with explicit `required_mib` and `available_mib`
-quantities plus budget resource/source; tests must assert those fields directly rather than parsing
-human text. The newer proto fields are a non-text **input** object-ref on `InferenceRequest` /
-`WorkerRequest` and an object-ref **output** on `WorkerResponse` for artifact adapters. Artifact
-results always use the always-on infernix-demo-objects bucket, never the retired infernix-runtime /
-infernix-results buckets.
+Check `ResultPayload` directly. Language and speech transcription use `inline_output`.
+Artifacts use `object_ref` in the `infernix-demo-objects` bucket. Assert typed errors
+and their fields separately. Never infer an error constructor from diagnostic text.
 
 ### Substrate-agnostic Playwright layer
 
-The Playwright suite source is identical across `apple-silicon`, `linux-cpu`, and `linux-gpu`. The
-infernix-demo app chooses the engine binding from the active `.dhall`; the browser does not branch
-on substrate or engine. The browser layer asserts the per-family rendered result for every
-demo-visible row — inline text for LLM and speech, an audio player for audio-generation and
-playable-stem output, an image for image generation, a video for video generation, and a
-MIDI playback or MusicXML score rendering for transcription and OMR, with a separate download
-action. A mount node or disposition attribute alone is insufficient: tests verify decoded samples
-and rendered audio, or nonempty score content, and require visible load/render errors.
+Use the same suite on all substrates. The application chooses the engine binding. Exercise
+every required case independently in Chromium, Firefox and WebKit. For each browser and
+binding, match the catalog and conversation observations to the same UI submission and
+worker execution. Verify the displayed text or generated message's authorized output.
+Capture actual media decoding, playback, score rendering or download as appropriate. Include
+visible failure cases. A preview mount or disposition attribute cannot establish delivery.
+See the [demo app test plan](demo_app_test_plan.md#per-model-smoke-matrix).
 
 ### Union-coverage invariant
 
-The active substrate's runnable catalog is traversed with `Not recommended` and named-residual rows
-omitted, so the runnable per-substrate counts are apple 16, cpu 12, and gpu 16. Coverage is enforced
-as a mechanical invariant: `allMatrixRowIds` is exported from `Models.hs`, the union of
-`catalogForMode` over the three substrates plus `residualMatrixRowIdsForMode` equals the full
-19-row README matrix, and a README-to-matrix cross-check runs under `infernix lint docs`. The
-invariant proves no row is omitted from catalogs or residual accounting; it does not replace the
-real-output gates required for newly added runnable rows.
+Derive the expected bindings per lane from the reviewed README matrix. Reconcile
+`allMatrixRowIds`, `catalogForMode` and `residualMatrixRowIdsForMode` against it.
+Account for every unbound cell explicitly. Validate the generated catalog and picker against
+the independent inventory so simultaneous omissions fail. A bound row stays in scope after
+a capacity refusal, an unavailable device or an interrupted run. Check each lane separately
+before computing the union. Matching cardinalities alone cannot establish coverage.
 
 ## Resource Memory-Bounded Validation
 
 For Apple and Linux CPU, per-model integration traversal must exercise the compiled/refined
-execution plan. Every model's requirement is derived from its own artifact, once per physical
-resource, so the traversal exercises a derivation as well as a comparison; compilation retains both
-available and unavailable rows, refinement promotes only grant/enforcer pairs naming the same
-resource to `ExecutableModel`, and the normal coordinator path rejects an unavailable request
-without engine launch. Empty, unknown, wrong-route, and malformed coordinator/engine inputs also
+execution plan. Test requirement derivation from each model's artifact, once per physical
+resource. Check the refusal path when derivation fails. Compilation retains both
+available and unavailable rows. Refinement must promote only grant and enforcer pairs for
+the same resource to `ExecutableModel`. Assert that rejection of an unavailable request
+precedes engine launch. Empty, unknown, wrong-route and malformed coordinator or engine inputs
 have terminal failed-result paths before source removal/acknowledgement. The single-flight
 authority remains inside the opaque
 engine capability, and Apple/Linux CPU adversarial breaches must leave the daemon alive.
@@ -405,24 +398,24 @@ that names only one resource still fails plan compilation closed with
 `GpuDualResourceBudgetRequired`, and a dual budget whose halves name the wrong physical resources is
 rejected by `InvalidMemoryEnforcer`.
 
-A per-model row lands in one of these supported outcomes:
+Classify each observation by the boundary reached.
 
-- **completes** — the model fits the active enforced budget, runs, and honors its per-family
-  real-output contract
-- **fails closed at admission** — the model's derived requirement exceeds the active budget for one
-  of the resources it names, so the row is a clean per-row `status=failed` with typed
-  `ModelMemoryLimitExceeded`, the breached resource, and explicit MiB quantities, and no engine
-  starts
-- **measured breach in run** — the engine starts, a sampled resource footprint exceeds its ceiling,
-  and the watchdog publishes a clean per-row `status=failed` naming the resource and observation
-- **engine failure** — the engine exits non-zero without explicit enforcement evidence. This includes
-  a kernel-refused allocation the engine does not report; the last sampled peak cannot distinguish it
-  from an ordinary post-load fault, so the result keeps the engine's bounded diagnostics
+- **Completed.** The model ran and its output passed the independent family checks.
+- **Requirement underivable.** `ModelRequirementUnderivable` must identify the model,
+  artifact type and cause. Verify that the engine did not launch.
+- **Capacity refusal.** Before launch, require `ModelMemoryLimitExceeded` with the model,
+  resource, source and required MiB greater than available MiB.
+- **Measured breach.** Require an in-run watchdog observation above the ceiling, the
+  named resource, terminal failure and cleanup.
+- **Engine failure.** Keep bounded diagnostics when an engine exits without enforcement
+  evidence. A nearby sampled peak cannot establish why the process exited.
 
-The Linux pre-launch headroom control is distinct from all four in-run classifications. A fixture
-drives every typed cgroup observation constructor without depending on the validation host's cgroup:
-finite headroom below the installed ceiling must preserve the exact quantities as a pod-RAM
-`ModelMemoryLimitExceeded` sourced from `cgroup-memory-headroom`; unreadable, invalid, and
+A missing terminal, invalid output or unexecuted request fails its positive case. Only a
+case explicitly designed for a particular refusal or breach can pass on that observation.
+
+Exercise the Linux pre-launch headroom check independently with scripted cgroup observations.
+For finite headroom below the installed ceiling, preserve the exact quantities in a pod-RAM
+`ModelMemoryLimitExceeded` sourced from `cgroup-memory-headroom`. Unreadable, invalid and
 usage-greater-than-maximum evidence must preserve the exact observer diagnosis as
 `engine_memory_enforcer_unavailable`. The worker boundary catches only that typed exception.
 An unrelated `IOException` must still escape, and an ordinary successful result must pass through
@@ -515,10 +508,9 @@ relationship to the existing entrypoints.
   (including two-in-a-row and cancel), drafts, artifact upload/download plus render, preview,
   document handling, or download-only behavior per supported artifact class, generated-artifact
   lifecycle, multi-tab convergence, client reconstitution via Browser Context storage-clear,
-  forced WebSocket disconnect/reconnect, plus the **per-model smoke matrix** driven by the active
-  substrate's generated `.dhall` catalog (every non-`Not recommended` row gets one passing
-  flow). The Playwright suite source is identical across `apple-silicon`, `linux-cpu`, and
-  `linux-gpu`; substrate selection lives only in the generated `.dhall`. The routed suite
+  forced WebSocket disconnect/reconnect, plus the **per-model smoke matrix**.
+  Require every selected model in each of Chromium, Firefox and WebKit. Use one
+  substrate-independent suite with the generated `.dhall` binding. The routed suite
   covers browser socket-close reconnect by force-closing the live WebSocket and verifying
   re-hello, active-context re-subscribe, a fresh snapshot, and a post-reconnect prompt submit.
   It also covers the browser cancel lifecycle by sending `ClientCancelPrompt` for the latest
@@ -558,7 +550,20 @@ group against a declared per-lane total. An overrun is reported by name and chan
 
 ## Ownership of test groups
 
-Compile and execute groups with their own prerequisites. Account for setup, teardown and skipped cases in the receipt. Exercise component rendering with explicit test data; production inference credit requires a real result through the supported entry point. See [mutation controls](../engineering/testing.md#mutation-controls-and-release-evidence).
+Compile and execute groups with their own prerequisites. Account for setup, teardown and
+skipped cases. Keep `BrowserCatalogRows` and `BrowserConversationRows` under the browser
+application owner. Check each report independently and reconcile their request identities.
+Separate access controls from browser application results. Exercise component rendering
+with explicit test data. Production inference credit requires real execution through
+the supported entry point.
+
+## Validation
+
+Run the relevant supported suites and review the selected and excluded checks under the
+[receipt rules](../engineering/testing.md#execution-evidence-and-trust-boundary). Inspect
+missing or mismatched rows, family evidence and
+[mutation controls](../engineering/testing.md#mutation-controls-and-release-evidence)
+before making a support claim. A passing summary cannot replace those observations.
 
 ## Cross-References
 

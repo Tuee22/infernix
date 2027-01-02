@@ -1,7 +1,7 @@
 # PostgreSQL
 
 **Status**: Authoritative source
-**Referenced by**: [registry.md](registry.md), [../../DEVELOPMENT_PLAN/phase-3-platform-services-and-edge-routing.md](../../DEVELOPMENT_PLAN/phase-3-platform-services-and-edge-routing.md)
+**Referenced by**: [registry.md](registry.md), [Platform Services and Routing](../../DEVELOPMENT_PLAN/phase-5-platform-services-and-routing.md)
 
 > **Purpose**: Record the supported operator-managed PostgreSQL contract for the local platform.
 

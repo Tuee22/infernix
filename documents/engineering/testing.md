@@ -1,7 +1,7 @@
 # Testing Doctrine
 
 **Status**: Authoritative source
-**Referenced by**: [../development/testing_strategy.md](../development/testing_strategy.md), [../../DEVELOPMENT_PLAN/phase-6-validation-and-e2e-hardening.md](../../DEVELOPMENT_PLAN/phase-6-validation-and-e2e-hardening.md)
+**Referenced by**: [Testing strategy](../development/testing_strategy.md), [Test Harness and Execution Evidence](../../DEVELOPMENT_PLAN/phase-2-test-harness-and-execution-evidence.md)
 
 > **Purpose**: Define the canonical testing entrypoints, fail-fast behavior, and supported validation boundaries.
 
@@ -17,12 +17,13 @@
   which classifies an over-budget request as typed `InferenceError.ModelMemoryLimitExceeded` and does
   not fail the whole daemon — see the resource-exhaustion classification under Lifecycle Failure
   Classification.
-- Integration and routed E2E coverage derive their exercised set from the active generated catalog,
-  so changing the initialized runtime config changes the exercised entries automatically.
-- A validation gate selects one accelerator (`apple-silicon` or `linux-gpu`) plus `linux-cpu`.
-  A cross-accelerator claim additionally requires the corresponding evidence from each accelerator.
-- Monitoring is not a supported first-class surface, so no validation entrypoint claims to gate
-  dashboards, scrape config, or alerting behavior.
+- Every model bound on the selected lane must produce real output in integration and in
+  separate routed Playwright runs for Chromium, Firefox and WebKit. Reconcile the generated
+  catalog with the reviewed matrix before executing it.
+- Verify a portable check on its declared host. Evaluate Apple Silicon and CUDA independently,
+  each with the native Linux CPU result for the same architecture.
+- Exercise the application's user and admin dashboards. An external monitoring stack,
+  scrape configuration and alerting behavior remain outside this validation contract.
 
 ## Preflight Expectations
 
@@ -59,33 +60,47 @@ the plan. Agents can carry local changes across phases without staging or commit
 Release attestations, archived receipts and logs are optional. [Docker policy](docker_policy.md#source-and-image-identity)
 describes the launcher handoff.
 
-The required-check inventory is owner-scoped. Every independently failing check, including build, setup, teardown, Haskell unit, web unit, integration and browser groups, declares its owner: the development-plan phase that
-introduced the behavior it proves. A closure for a phase consults only the inventory entries owned by
-that phase or an earlier one. Entries owned by later phases still execute and are reported with their
-own outcomes, but an earlier phase's closure never reads them, so a defect in newer behavior cannot
-prevent an earlier phase from passing. Groups execute in ascending owner order inside one
-cluster lifetime, and a failed group is recorded while every group that does not name it as a
-prerequisite continues, so a failure in later-owned behavior cannot hide an earlier-owned group from
-the run. A zero aggregate exit remains a claim about the whole inventory; a scoped closure is a claim
-about the inventory subset it names.
+Give every check an owner, including setup, shutdown, build and fixture checks. A reusable
+component must pass on its own inputs. Its consumers must also exercise it through their
+production paths. Record prerequisites explicitly. Continue independent checks after a failure
+and record why each dependent check could not run.
 
-Verify a completed run with `infernix internal verify-validation-receipt all PATH --through-phase N`,
-where `N` is a phase number from 0 to 10. The receipt retains each check's typed owner, outcome,
-and elapsed nanoseconds. Verification checks owner tags against the inventory and compares each
-in-scope check with its retained artifact. It reports later-owned outcomes without requiring those
-checks to pass. The same option verifies the owner prefix of a `lint` or `unit` receipt.
-A failure in shared setup or cleanup invalidates every scope that depends on it. Feature-specific
-setup and cleanup carry that feature’s owner. Omitting `--through-phase` requires the complete
-receipt and a successful aggregate outcome.
+Use `infernix internal verify-validation-receipt SCOPE PATH` for the complete selected suite.
+This requires a successful terminal result and the full mandatory inventory. Receipt schema
+`3` binds checks to the ownership map. Repeat the suite for an incompatible schema. Rewriting
+version numbers or owner tags cannot renew evidence.
 
-The integration and browser catalog checks retain per-row outcomes in their check artifacts. Each report
-identifies its source inventory, lane, fixture version and oracle for every runnable row. The
-verifier derives the expected rows from the source catalog, including rows unavailable on the
-lane. A report distinguishes completed inference, typed admission refusal, an in-run breach,
-unsupported placement, failed assertions and unexecuted rows. Mandatory models must complete,
-and the verifier rejects a missing row or a changed source, lane, fixture version or oracle ID.
-Browser text rows submit a factual question. Each row binds the submission to its own context and
-the terminal result to the model and assigned prompt message ID.
+Adding `--through-phase N` selects earlier shared checks and the requested owner within
+the retained receipt. Look up the numeric owner in the
+[development plan](../../DEVELOPMENT_PLAN/README.md). This selector leaves the build
+and execution unchanged. The scope must contain checks for that owner. A scoped pass
+requires a settled receipt, successful harness action and successful selected checks.
+Verify owner tags, configuration, source and build identity, and retained artifacts.
+Report excluded outcomes separately. They do not acquire a passing verdict.
+
+| Selected owner | Required receipt |
+|---|---|
+| Governance | `lint` or `all`, including file, documentation and plan checks |
+| Other portable checks | `lint`, `unit` or `all` with checks for that owner |
+| Browser application and access | `unit` for the selected logic or `all` for the corresponding live checks |
+| Controlled admin failure | Verify the base UI subset of `browser-admin-control` and require the access selection and whole receipt to fail on the deliberate admin response |
+| Integrated CPU | `all` on native Linux CPU, arm64 or amd64 |
+| Apple acceptance | `all` on Apple Silicon, with the arm64 CPU receipt verified separately |
+| CUDA acceptance | `all` on native amd64 Linux GPU, including the NVIDIA child receipt, with the amd64 CPU receipt verified separately |
+| Aggregate verification | Compare all four lane results. A single receipt cannot establish this claim. |
+
+A focused integration or E2E run can supply direct observations. Its receipt cannot
+support `--through-phase`. Each accelerator selection includes the shared inventory
+and its own hardware checks. A CPU receipt provides no evidence of accelerator execution.
+For a full-suite claim verify the complete receipt on each named lane without an owner
+filter.
+
+Require a per-row report for integration, browser inference and conversation delivery.
+Identify the source, lane, fixture version, row, model, result family and oracle. For the
+browser reports also identify the project. Distinguish successful execution, typed refusal,
+measured breach, unbound cell, unexpected failure and unexecuted work. A missing result
+for even one bound model leaves the positive matrix incomplete. Review individual rows and
+independent execution observations before making a model support claim.
 
 Integration renders and compiles a fresh control-plane configuration before the routed harness
 acquires the cluster slot. The renderer reads the launcher configuration through the bootstrap
@@ -100,13 +115,16 @@ inventories. These targets compile without the later Haskell unit fixture source
 The Python runtime and verified-cache groups consume the same declared adapter setup. Each group
 selects its test modules explicitly, so one group can execute after another group fails.
 
-The browser inventory requires stable case tags. The runner compares the set of executed cases
-with the manifest for each browser group and requires exactly one passing attempt per case. Missing,
-duplicate, skipped, and expected-failure cases cannot supply passing evidence. Browser fixture
-setup records its own outcome, and the runner skips only the groups that require that setup.
-The base browser spec loads independently of the conversation, model matrix, and access assertions.
+Require the exact product of case tags and browser projects. Check the project name and ID,
+one owned tag, a single successful first attempt per positive case and no unexpected errors.
+Missing or duplicated entries, retries, skips and expected failures cannot establish success.
+Keep fixture setup separate so failures remain attributable.
 
-Report executed successes, expected refusals or breaches, failures, skips, and not-applicable checks separately. Missing required interpreter/device/allocation prerequisites, timeouts, missing required results during the run, and skipped mandatory assertions fail closure even when a process returns zero. An all-refused catalog cannot prove inference support; designated real-output cases must execute successfully.
+For each submission, match the authenticated user, context, prompt, model and selected engine
+to the routed result and the worker's observation. Match the returned text or object reference
+and verify the rendered answer or authorized artifact bytes separately. A typed refusal or
+measured breach can pass only a dedicated negative case. Missing prerequisites, stale evidence,
+timeouts and skipped mandatory assertions leave the affected check unproven.
 
 GPU parser/arithmetic checks are machine-independent. Live GPU observations and CUDA allocation
 checks are mandatory for the selected GPU lane in an explicitly device-capable, binary-owned
@@ -114,9 +132,9 @@ validation context, without requiring NVIDIA access in the ordinary outer launch
 runs can record those device checks as not-applicable, never as GPU PASS. Every spawned fixture
 retains its exact process handle and owns termination and reaping on all exits.
 
-Negative controls demonstrate that altered/missing
-receipt artifacts, skipped required checks, constant-output adapters, marker-only caches, and empty
-renderers cannot satisfy their gates. Static lint, compile-fail fixtures, and successful process
+Use negative controls to check that altered or missing receipt artifacts, skipped required
+checks, constant-output adapters, marker-only caches and empty renderers cannot satisfy
+their gates. Static lint, compile-fail fixtures and successful process
 exits prove only their actual checked properties. Domain-owned lifetime tests include delayed
 effects, marker reminting, existential escape, and child-thread cleanup; ordinary rank-2 `IO`
 does not prove all such programs impossible.
@@ -189,17 +207,12 @@ Time is evidence about the engine and never a substitute for a property.
   failure. `ClusterLifecycle` persists `ClusterMutating`; `cluster status` reports
   mutation-incomplete rather than `steady-state`; and the next `cluster up` reconciles drained nodes
   and deployment scale.
-- Resource exhaustion is distinct from both stall and clean lifecycle failure. Every active model's
-  memory requirement is derived from its own artifact rather than authored — weight bytes from the
-  tensor table in a bounded header read, cache bytes from the declared geometry plus the execution
-  shape the engine will run under — and it is derived once per physical resource, because host
-  residency and device residency are different formulas rather than one scalar reused. Each
-  substrate resolves a typed `InferenceMemoryBudget` naming an enforcer per resource before launch.
-  Compilation mints a resource-indexed grant only for a fitting model and retains an oversized row
-  as `UnavailableModel`; live refinement must pair each grant with the enforcer for the same
-  resource before producing `ExecutableModel`. An artifact that misdescribes itself yields no
-  requirement rather than a small one, so a derivation refusal is a capacity refusal and never a
-  quiet admission.
+- Test memory derivation and capacity separately. Derive each requirement from the
+  artifact and execution shape for the physical resource. Pair each grant with the
+  enforcer for that resource before producing `ExecutableModel`. Retain unavailable
+  rows. A missing or invalid derivation must cause `ModelRequirementUnderivable`
+  before launch. Assert its model, artifact type and cause. This establishes no numeric
+  capacity comparison.
 - A Linux GPU plan without independent host-RAM and GPU-VRAM enforcement fails compilation with
   `GpuDualResourceBudgetRequired`. An over-budget model publishes a real terminal `status=failed`
   `InferenceResult` carrying
@@ -225,12 +238,12 @@ Time is evidence about the engine and never a substitute for a property.
 | `infernix lint docs` | run the governed documentation validator directly |
 | `infernix lint proto` | validate schema/package/symbol shape plus the exact two-schema/four-module Haskell binding snapshot inventory and hashes, without invoking a generator |
 | `infernix lint chart` | validate Helm chart ownership and route-registry alignment |
-| `infernix lint plan` | validate the development plan's status vocabulary, remaining-work agreement, forward-only dependency edges, single-accelerator validation gates, declarative language, removal-ledger exclusivity, and single current-state table |
+| `infernix lint plan` | check the development plan against its structural rules, including phase ownership, remaining work and dependencies |
 | `infernix docs check` | validate the governed docs suite, metadata, required doctrine structure, generated sections, phase-plan shape, and monitoring-stance alignment |
 | `infernix test lint` | run repo hygiene, chart, docs, proto, plan-standards, Haskell style, build, and Python quality checks |
 | `infernix test unit` | run Haskell, Python and PureScript unit checks, including generated-catalog logic and the protobuf-over-stdio worker boundary |
-| `infernix test integration` | validate cluster lifecycle, publication state, routed auxiliary surfaces, cache flows, service-loop behavior, and every generated active-mode catalog entry — the per-model traversal is bounded by substrate-specific resource admission, classifying an over-budget model as typed `ModelMemoryLimitExceeded` (see Lifecycle Failure Classification) |
-| `infernix test e2e` | validate the routed browser surface and every demo-visible generated catalog entry through Playwright |
+| `infernix test integration` | exercise lifecycle, publication, routed auxiliary services, cache and inference for every binding. Check successful inference and admission controls separately. |
+| `infernix test e2e` | exercise the routed browser surface and every supported binding in Chromium, Firefox and WebKit |
 | `infernix test all` | run every supported validation layer in order for the active initialized substrate. The layers are ordered, not mutually isolated: the cluster-owned validation encloses the toolchain-authority stage, so the toolchain account and the inference partition are claimed within one bracket and the exclusive host claim owned by [../architecture/bounded_host_memory.md](../architecture/bounded_host_memory.md) is what keeps them from being resident together |
 
 ## Validation Obligations
@@ -246,41 +259,20 @@ Time is evidence about the engine and never a substitute for a property.
 - `infernix test unit` proves the typed control-plane and browser-contract logic that should not
   require a live cluster, and keeps the Node-based PureScript runner on maintained
   `purescript-spec` entrypoints.
-- `infernix test integration` proves the active initialized substrate's generated catalog, routed surfaces,
-  publication state, cache contract, and the real cluster's lifecycle assertions.
-- One DRY substrate-aware integration suite plus one substrate-agnostic Playwright suite assert a
-  per-family real-output result contract — asserting shape and type per closed `ResultFamily`, never
-  golden strings. Shape alone is insufficient: tests require input-sensitive model behavior and
-  reject controlled constant-output or missing-engine substitutions. Static realness checks are
-  heuristics. An expected typed refusal or measured breach may pass its own assertion, but does not
-  count as successful inference; unexpected failures fail the suite and required real-output cases
-  must complete. Check real output on the selected accelerator. Each of the
-  nine families has a result surface:
-  LLM and speech yield inline text; source separation, audio-to-MIDI, music transcription, image,
-  video, audio generation, and OMR yield a typed `infernix-demo-objects` object reference. Each
-  suite traverses the active substrate's catalog, and the UNION across the three substrate catalogs
-  covers every README matrix row, enforced as a mechanical union-coverage invariant plus a
-  README-to-matrix check under `infernix lint docs`. The canonical detail home for this contract is
-  [../development/testing_strategy.md](../development/testing_strategy.md).
-- `infernix test e2e` proves that the demo SPA can exercise every demo-visible generated
-  catalog entry through the shared routed surface, with supported Playwright launchers sanitizing
-  conflicting `NO_COLOR` and `FORCE_COLOR` pairs before the child process starts. The routed browser
-  matrix asserts real inline text for text families through the `data-inline-output="present"` marker
-  on the result message body — rejecting the `No inline output.` placeholder so a fallback cannot
-  pass — and a catalog-completeness guard asserts the model-picker option set equals the published
-  demo-config catalog (README matrix rows minus active-mode residuals).
-- `infernix test e2e` also proves the admin-vs-user access-control contract at the browser
-  edge: an admin session sees the operator ribbon, cluster-wide monitoring panel, and cluster summary
-  cells; a non-admin is denied the four operator routes (403) and sees only its own personal
-  dashboard; and the account lifecycle (sign-in, wrong-password rejection, self-service deletion,
-  post-deletion auth loop) runs end-to-end. The per-spec detail lives in
-  [../development/demo_app_test_plan.md](../development/demo_app_test_plan.md).
-- `infernix test all` proves that the repository passes the supported aggregate validation flow for
-  the active initialized substrate without dropping any layer.
-- validation closure follows the single-accelerator rule in
-  [development-plan standards](../../DEVELOPMENT_PLAN/development_plan_standards.md): one selected
-  accelerator (`apple-silicon` or `linux-gpu`) plus `linux-cpu`, never both in one must-pass gate.
-  Compare results across sibling phases directly or in a `linux-cpu`-only aggregation.
+- `infernix test integration` must exercise the deployed cluster, cache, publication,
+  broker and real model pipelines. Require input-sensitive output for each selected binding.
+  Static matrix coverage, a schema match or an exit code alone cannot prove execution.
+  [Testing strategy](../development/testing_strategy.md) defines the family-specific checks.
+- `infernix test e2e` must exercise every selected binding in Chromium, Firefox and WebKit
+  through the published SPA, including sign-in, upload, conversation, generated results,
+  authorized downloads and tenant isolation. Check the admin ribbon, cluster summary, user
+  dashboard and operator-route denials in each project. See the
+  [demo app test plan](../development/demo_app_test_plan.md).
+- `infernix test all` must account for every required layer on the initialized substrate.
+  Verify case and model inventories independently of the aggregate outcome.
+- The [development-plan standards](../../DEVELOPMENT_PLAN/development_plan_standards.md)
+  define which portable and live checks each gate requires. Compare accelerator results only
+  after checking each accelerator and its CPU partner separately.
 
 ## Unsupported Paths
 
@@ -302,32 +294,48 @@ Time is evidence about the engine and never a substitute for a property.
 
 ## Mutation controls and release evidence
 
-1. **Establish a positive baseline.** Run the normal entry point on an identified build and real weights, with production routing, collector, verifier and browser assertions intact. Record successful designated rows before interpreting any negative result.
-2. **Inject one controlled fault at a named boundary.** In isolated test builds exercise a missing model call, missing weights, masked engine failure, text echo, unrelated varying text, fixed artifact, duplicate stems, wrong device, wrong request/model correlation, removed catalog row, broken chat target and universal typed refusal. Keep the same collector and assertions. Production packages and normal harness runs must have no selectable substitute model.
-3. **Require an intended kill.** Record mutant ID, changed boundary, baseline, expected check and reason, observed failure, and unaffected control. A startup failure, timeout, malformed test double, or different rejecting check cannot discharge a semantic negative control. A valid substitute artifact should reach the semantic gate. Restore the baseline and verify isolation between mutations.
-4. **Test evidence and scheduling independently.** Retain unit mutations of evidence fields. Add missing/duplicate owner entries, incorrect owner, omitted mandatory case, stale source, wrong lane, one failed later fixture, and one skipped earlier positive. Assert both the through-phase verdict and the aggregate verdict. Require zero survivors for the enumerated mandatory controls. Investigate equivalent or unreachable mutants individually and document their disposition.
-5. **State the assurance boundary.** “Passed” means that the named real baseline passed and the enumerated controls failed for their intended reasons under a trusted runner. Mutation testing cannot prove absence of every possible fabrication or protect against an actor controlling execution and evidence together. Keep source-level fabrication checks, compile-fail tests and runtime mutation tests as distinct layers. Never report a mutation run as a genuine model success.
+1. **Establish a positive baseline.** Run the normal entry point with identified builds
+   and real weights. Keep production routing, the collector, verifier and browser assertions
+   intact. Record successful designated rows before interpreting negative results.
+2. **Inject one controlled fault.** Identify the source change before execution. Compare
+   isolated builds with the same tests and configuration under the
+   [paired execution procedure](../development/testing_strategy.md#evidence-preconditions).
+   Production packages and ordinary runs must have no selectable substitute model.
+3. **Check the failure reason.** Record the changed boundary, expected assertion, observed
+   rejection, baseline and unaffected control. A valid substitute artifact must reach the
+   semantic check. A startup failure or timeout cannot demonstrate that check. Restore and
+   verify the healthy state between mutations.
+4. **Test evidence independently.** Change an owner, omit a case, swap two runs, reuse an
+   older schema, change the source or lane, skip a required positive or fail a later fixture.
+   Compare scoped and whole-run decisions. Reject stale project reports and swapped request
+   identities even when the set of model IDs is unchanged.
+5. **Report the limits.** Require the intended rejection for every mandatory control.
+   Record surviving, inconclusive and unexecuted trials. Keep static heuristics, compile-fail
+   fixtures, verifier tests and live production mutations distinct. No mutation run counts
+   as a successful model execution.
 
 For a release claim, compare the tested source, builds, weights, fixture and oracle versions,
 lanes, devices, required checks, row outcomes and mutation controls across the four lanes.
-Rebuild and rerun affected checks when relevant inputs change. Agents may use the results
-directly. The suite's release evidence check runs regardless of whether anyone exports a file.
+Rebuild and rerun affected checks when relevant inputs change. Review the observations
+whether or not an attestation is exported.
 
 ### Release candidate evidence
 
-Every aggregate suite ends with a mandatory release evidence check. It binds each completed catalog
-row to the request, adapter, weight identity, worker process and backend of its engine placement
-record. A CUDA row also requires a device residency that the watchdog sampled for that worker's
-process group; a row on any other backend carries none. The check requires each control below to
-have been rejected for its intended reason beside an unaffected request: missing invocation,
-withheld weights, masked failure, prompt echo, constant artifact, wrong association, unrelated text,
-duplicate stems, wrong device and, on an accelerator lane, loss of that accelerator. The verifier
-derives the expected rows from the same run's catalog evidence.
+Require each completed row to identify the request, actual adapter, staged weight inventory,
+worker process and observed backend. For a CUDA worker require positive device residency
+from the same process group and launch. A process ID can recur in another pod or after a
+restart. An unrelated sample must fail correlation.
 
-A cluster lane delivers a control by mounting one changed adapter file over the image's copy in the
-engine deployment that serves the target model, with that engine stopped across the change, and
-restores the deployment afterwards. Production images and ordinary runs have no selectable
-substitute.
+Check the intended rejection and an unaffected success for every control. Cover missing
+invocation, withheld weights, masked failure, prompt echo, constant artifact, wrong association,
+unrelated text, duplicate stems, wrong device and loss of the selected accelerator. Inspect the
+actual rejection against the expected failure. A populated reason field cannot establish that
+the intended assertion fired.
+
+For a cluster control delivered through an adapter file, stop the target engine across
+the change and restore the deployment after the trial. Check that the engine loaded the
+intended file. A file substitution alone cannot establish that an isolated production
+source mutation was rebuilt and executed.
 
 ### Release evidence aggregation
 
@@ -335,18 +343,16 @@ A release claim covers Apple Silicon with native arm64 Linux CPU and native amd6
 with native amd64 Linux CPU. The following commands are optional tools for sharing and
 comparing results. Neither command requires Git membership for its inputs.
 
-`infernix internal export-release-attestation` writes one lane's record
-only from a receipt that verifies in full. The record carries the candidate identity, the complete
-check inventory, the three catalog reports and the release evidence. The candidate identity is the
-source inventory without `DEVELOPMENT_PLAN/`, so recording an attestation does not change what it
-attests. Changes to other documentation or CLI help can change the digest. Keep any
-historical export tied to the source it describes.
+`infernix internal export-release-attestation RECEIPT DIRECTORY` exports one fully verified
+lane. The record includes its receipt schema, candidate, check outcomes, catalog reports and
+release evidence. The candidate digest excludes `DEVELOPMENT_PLAN/` and includes other
+documentation and CLI changes. Keep exports tied to their source, schema and original scope.
 
-`infernix internal verify-release-attestations`, run on native Linux CPU, rejects a missing,
-repeated or unexpected lane, a candidate that differs from the source it runs from, a check that did
-not execute successfully, a catalog report with a different fixture version, row inventory or
-outcome, a surviving control, and two lanes that ran different weights for one downloaded artifact.
-Build artifacts may differ between lanes. An attestation is not independent proof of execution.
+Use `infernix internal verify-release-attestations DIRECTORY` on native Linux CPU to compare
+four compatible exports. Check exact lane membership, source identity, successful check
+outcomes, row inventories, fixture versions and shared weight identities. Builds can differ
+between lanes. Inspect raw model, browser and mutation evidence for any claim beyond the
+exported fields. A compatible set of summaries alone cannot authenticate a run.
 
 ## Cross-References
 
@@ -367,8 +373,8 @@ Build artifacts may differ between lanes. An attestation is not independent proo
   starts style-tool child processes at test runtime
 - runtime-mode-specific tests fail when required platform preflights are absent rather than
   quietly switching to another mode
-- an owner-scoped closure reads only the inventory entries owned by its phase or an earlier one,
-  reports later-owned entries separately, and fails when an entry it names is absent or skipped
+- verify the selected owners and common prerequisites, report other outcomes separately,
+  and reject missing, duplicated or skipped in-scope checks
 - CPU execution conformance, matched-workload performance evidence, and deadline calibration have
   distinct outcomes. Missing or mismatched evidence cannot support a comparison or mint a deadline.
   Every inference wait stays below the broker acknowledgement window.
@@ -389,6 +395,5 @@ Build artifacts may differ between lanes. An attestation is not independent proo
 - `infernix test e2e` requires Docker on Linux substrates and has no host-native npm fallback
   path there; Apple host-native routed E2E uses host `npm exec` with the same typed fixture
   and is covered by the Apple selected-accelerator gate
-- full cross-hardware validation is complete only when the Apple Silicon host-native lane and the
-  CUDA Linux `linux-gpu` lane have both run their relevant closure gates; `linux-cpu` is an
-  additional portable lane when CPU-specific behavior changes
+- a cross-hardware claim requires matching results from both accelerators and their native
+  CPU partners on the same candidate

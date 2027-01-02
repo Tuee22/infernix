@@ -1,7 +1,7 @@
 # Keycloak
 
 **Status**: Authoritative source
-**Referenced by**: [../architecture/demo_app_design.md](../architecture/demo_app_design.md), [postgresql.md](postgresql.md), [../reference/web_portal_surface.md](../reference/web_portal_surface.md), [../operations/cluster_bootstrap_runbook.md](../operations/cluster_bootstrap_runbook.md), [../../DEVELOPMENT_PLAN/phase-7-demo-app-durable-context.md](../../DEVELOPMENT_PLAN/phase-7-demo-app-durable-context.md)
+**Referenced by**: [../architecture/demo_app_design.md](../architecture/demo_app_design.md), [postgresql.md](postgresql.md), [../reference/web_portal_surface.md](../reference/web_portal_surface.md), [../operations/cluster_bootstrap_runbook.md](../operations/cluster_bootstrap_runbook.md), [Platform Services and Routing](../../DEVELOPMENT_PLAN/phase-5-platform-services-and-routing.md)
 
 > **Purpose**: Record the supported Keycloak deployment, realm pre-seed contract, JWT
 > validation surface, and demo-gated lifecycle for the multi-user demo application.
@@ -133,5 +133,5 @@ reconstitution sequence.
 - [postgresql.md](postgresql.md)
 - [../reference/web_portal_surface.md](../reference/web_portal_surface.md)
 - [../operations/cluster_bootstrap_runbook.md](../operations/cluster_bootstrap_runbook.md)
-- [../../DEVELOPMENT_PLAN/phase-7-demo-app-durable-context.md](../../DEVELOPMENT_PLAN/phase-7-demo-app-durable-context.md)
+- [Distributed Inference and Conversations](../../DEVELOPMENT_PLAN/phase-9-distributed-inference-and-conversations.md)
 - [Managed State Transitions](../architecture/managed_state_transitions.md)

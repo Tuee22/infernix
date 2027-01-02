@@ -1,7 +1,7 @@
 # Apple Silicon Runbook
 
 **Status**: Authoritative source
-**Referenced by**: [../development/local_dev.md](../development/local_dev.md), [../architecture/daemon_topology.md](../architecture/daemon_topology.md), [../../DEVELOPMENT_PLAN/phase-3-platform-services-and-edge-routing.md](../../DEVELOPMENT_PLAN/phase-3-platform-services-and-edge-routing.md)
+**Referenced by**: [../development/local_dev.md](../development/local_dev.md), [../architecture/daemon_topology.md](../architecture/daemon_topology.md), [Apple Silicon Acceptance](../../DEVELOPMENT_PLAN/phase-13-apple-silicon-acceptance.md)
 
 > **Purpose**: Describe the supported Apple host-native operator workflow.
 

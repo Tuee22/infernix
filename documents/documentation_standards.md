@@ -1,6 +1,7 @@
 # Documentation Standards
 
 **Status**: Authoritative source
+**Policy release**: 1.0.0
 **Referenced by**: [README.md](README.md), [../DEVELOPMENT_PLAN/development_plan_standards.md](../DEVELOPMENT_PLAN/development_plan_standards.md)
 
 > **Purpose**: Define how the governed `documents/` suite is structured and updated as the
@@ -15,6 +16,28 @@
 - Broad doctrine docs use stronger structure: summary first, and validation sections naming the
   gates that enforce the contract.
 - `src/Infernix/Lint/Docs.hs` is the mechanical enforcement point for the governed docs suite.
+
+## Policy and responsibility
+
+Version this standard and the [planning standard](../DEVELOPMENT_PLAN/development_plan_standards.md)
+as one local policy release. Give each standard exactly one matching policy release line.
+Keep the [profile](../quality/profile.yaml), validation scopes and quality rules on that
+release. A change in meaning requires a compatibility review and a new policy version.
+Change the requirement, its owner, executable checks, passing and rejecting examples,
+and the relevant mutation obligations together. Record adoption and results in the plan.
+
+Give each concept a canonical page. State its preconditions, guarantee, failure or
+refusal, recovery and limits. Distinguish a type guarantee, a launch-time decision and
+a measured runtime property. Describe each interface from the caller's perspective.
+Link to the defining page instead of copying its rules. Use named phase links for
+ownership so that renumbering does not change the meaning of a reference.
+
+Review a claim against its source and a counterexample. Mark where human review is
+required. The documentation checks can verify structure, inventory, links and selected
+contract comparisons. A valid link cannot establish semantic correctness. Keep design
+decisions in the [rationale](../DEVELOPMENT_PLAN/rationale.md) and unwanted implementation
+shapes in the [deletion ledger](../DEVELOPMENT_PLAN/legacy_tracking_for_deletion.md).
+Neither file supplies a second normative rule or status table.
 
 ## Metadata Block
 
@@ -211,7 +234,7 @@ status exception.
   document is exempt, and the validator carries no allowlist: a document that must quote a
   third-party upstream environment contract reintroduces a narrow, occupied exemption in the
   validator rather than inheriting a standing one. Mentions in
-  [DEVELOPMENT_PLAN/legacy-tracking-for-deletion.md](../DEVELOPMENT_PLAN/legacy-tracking-for-deletion.md)
+  [DEVELOPMENT_PLAN/legacy_tracking_for_deletion.md](../DEVELOPMENT_PLAN/legacy_tracking_for_deletion.md)
   sit outside the governed suite the validator scans.
 - the Linux launcher image selector is a narrow Compose invocation detail documented in
   [engineering/docker_policy.md](engineering/docker_policy.md), not an operator configuration

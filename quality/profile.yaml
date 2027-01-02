@@ -1,0 +1,33 @@
+{
+  "policy": "1.0.0",
+  "root": "infernix.cabal",
+  "topics": [
+    "governance",
+    "haskell-quality",
+    "test-harness",
+    "control-plane",
+    "cluster-lifecycle",
+    "platform-services",
+    "model-integrity",
+    "engine-admission",
+    "model-correctness",
+    "conversations",
+    "browser-acceptance",
+    "access-control",
+    "linux-cpu",
+    "apple-silicon",
+    "nvidia-cuda",
+    "release-verification"
+  ],
+  "browsers": [
+    "chromium",
+    "firefox",
+    "webkit"
+  ],
+  "lanes": [
+    "linux-cpu/aarch64",
+    "linux-cpu/x86_64",
+    "apple-silicon/aarch64",
+    "linux-gpu/x86_64"
+  ]
+}

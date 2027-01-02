@@ -1,0 +1,57 @@
+{
+  "policy": "1.0.0",
+  "phase": 11,
+  "owner": "access-control",
+  "contract": "DEVELOPMENT_PLAN/phase-11-access-control-and-monitoring.md",
+  "requires": [
+    10
+  ],
+  "inputs": [
+    "src/Infernix/Web",
+    "src/Infernix/Routes.hs",
+    "web/playwright/access.spec.js",
+    "test/integration/Spec.hs",
+    "documents/architecture/access_control_doctrine.md",
+    "chart/templates/keycloak/configmap-realm-import.yaml",
+    "chart/templates/securitypolicy-operator-routes.yaml",
+    "chart/templates/httproutes.yaml",
+    "src/Infernix/Auth/Jwt.hs",
+    "src/Infernix/Demo/Api.hs",
+    "src/Infernix/Lint/Chart.hs",
+    "src/Infernix/Objects/Sts.hs",
+    "src/Infernix/Objects/Presigned.hs",
+    "src/Infernix/Objects/Layout.hs",
+    "src/Infernix/Demo/Auth.hs",
+    "src/Infernix/Demo/WebSocket.hs",
+    "web/src/Infernix/Web/Auth.purs",
+    "src/Infernix/Runtime/CacheClient.hs",
+    "src/Infernix/Runtime/CacheControl.hs",
+    "web/src/Main.purs",
+    "web/src/Infernix/Web/DashboardTransport.purs",
+    "src/Infernix/CLI.hs",
+    "src/Infernix/Validation.hs",
+    "documents/engineering/edge_routing.md",
+    "documents/architecture/tenant_isolation_doctrine.md",
+    "documents/architecture/object_access_doctrine.md",
+    "documents/architecture/demo_app_design.md",
+    "documents/engineering/model_lifecycle.md",
+    "documents/development/demo_app_test_plan.md",
+    "documents/development/testing_strategy.md",
+    "web/test-packages/access",
+    "src/Infernix/Demo"
+  ],
+  "checks": [
+    "IntegrationAccess",
+    "BrowserAccessIsolation",
+    "UnitAccess",
+    "WebUnitAccess",
+    "BrowserAccess"
+  ],
+  "mutations": [
+    "wrong-tenant",
+    "lost-admin-check",
+    "expired-session",
+    "misattributed-denial"
+  ],
+  "oracle": "Use independent authenticated contexts, denied effects and direct state readback."
+}

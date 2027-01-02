@@ -101,7 +101,7 @@ import Infernix.HostTools qualified as HostTools
 import Infernix.Lint.Chart (runChartLint)
 import Infernix.Lint.Docs (runDocsLint)
 import Infernix.Lint.Files (runFilesLint)
-import Infernix.Lint.Plan (runPlanLint)
+import Infernix.Lint.Plan (runPlanLintAt)
 import Infernix.Lint.Proto (runProtoLint)
 import Infernix.Models
   ( catalogForMode,
@@ -456,6 +456,9 @@ ensureActiveSubstrateFile = do
 
 configuredRuntimeMode :: Paths -> IO RuntimeMode
 configuredRuntimeMode = targetRuntimeModeForExecutionContext
+
+runPlanLint :: IO ()
+runPlanLint = discoverPaths >>= runPlanLintAt . repoRoot
 
 runLint :: (Validation.RequiredCheck -> IO () -> IO ()) -> Maybe RuntimeMode -> IO ()
 runLint check maybeRuntimeMode = do

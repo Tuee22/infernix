@@ -1,7 +1,7 @@
 # Object Access Doctrine
 
 **Status**: Authoritative source
-**Referenced by**: [demo_app_design.md](demo_app_design.md), [daemon_topology.md](daemon_topology.md), [tenant_isolation_doctrine.md](tenant_isolation_doctrine.md), [../engineering/object_storage.md](../engineering/object_storage.md), [../engineering/edge_routing.md](../engineering/edge_routing.md), [../tools/minio.md](../tools/minio.md), [../../DEVELOPMENT_PLAN/phase-7-demo-app-durable-context.md](../../DEVELOPMENT_PLAN/phase-7-demo-app-durable-context.md), [../../DEVELOPMENT_PLAN/phase-3-platform-services-and-edge-routing.md](../../DEVELOPMENT_PLAN/phase-3-platform-services-and-edge-routing.md)
+**Referenced by**: [demo_app_design.md](demo_app_design.md), [daemon_topology.md](daemon_topology.md), [tenant_isolation_doctrine.md](tenant_isolation_doctrine.md), [../engineering/object_storage.md](../engineering/object_storage.md), [../engineering/edge_routing.md](../engineering/edge_routing.md), [../tools/minio.md](../tools/minio.md), [Distributed Inference and Conversations](../../DEVELOPMENT_PLAN/phase-9-distributed-inference-and-conversations.md), [Access Control and Monitoring](../../DEVELOPMENT_PLAN/phase-11-access-control-and-monitoring.md)
 
 > **Purpose**: Define the rule that the `infernix-demo` webapp is the single mediator for every browser
 > artifact upload and download — the browser never holds a MinIO credential, never receives a presigned

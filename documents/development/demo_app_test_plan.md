@@ -1,7 +1,7 @@
 # Demo App Test Plan
 
 **Status**: Authoritative source
-**Referenced by**: [testing_strategy.md](testing_strategy.md), [../architecture/demo_app_design.md](../architecture/demo_app_design.md), [../architecture/daemon_topology.md](../architecture/daemon_topology.md), [../../DEVELOPMENT_PLAN/phase-7-demo-app-durable-context.md](../../DEVELOPMENT_PLAN/phase-7-demo-app-durable-context.md)
+**Referenced by**: [testing_strategy.md](testing_strategy.md), [../architecture/demo_app_design.md](../architecture/demo_app_design.md), [../architecture/daemon_topology.md](../architecture/daemon_topology.md), [Web Application and Browser Acceptance](../../DEVELOPMENT_PLAN/phase-10-web-application-and-browser-acceptance.md)
 
 > **Purpose**: Define the unit, integration, and end-to-end validation surface for the
 > multi-user durable-context demo application, including the per-model smoke matrix and the
@@ -21,12 +21,10 @@ separately. Their outcomes remain visible when verifying an earlier phase's clos
   complete dispatcher reconstruction before stable Failover resubscription, real multi-turn context,
   engine cancellation/cleanup, and a multi-user throughput test. Process restart tests exercise the
   owning process without assuming a standby role or service instance.
-- E2E covers Playwright flows through the routed demo surface for every primary lifecycle, the
-  pre-auth landing entry points, and a per-model smoke matrix driven by the active substrate's
-  generated demo catalog. The browser layer asserts the per-family rendered result for every
-  demo-visible row — inline text, audio player, image, video, or MIDI/MusicXML rendering — and
-  stays substrate-agnostic, with the demo app selecting the engine binding from the active
-  `.dhall`. The `ResultFamily` and inline-vs-object-ref mapping lives in the model catalog.
+- Exercise every routed journey in Chromium, Firefox and WebKit, including pre-auth
+  landing paths and the per-model smoke matrix. Require a real execution and a verified
+  rendered result for each browser and supported model binding. The application selects
+  the binding from the active `.dhall`. See the [model catalog](../architecture/model_catalog.md).
 - The reducer lives only in Haskell; PureScript tests cover patch application and rendering,
   not reducer logic.
 - The Playwright source is identical across `apple-silicon`, `linux-cpu`, and `linux-gpu`;
@@ -68,11 +66,10 @@ The suite must prove, per layer:
   streamed conversation patches, artifact upload and download through the webapp proxy, per-user
   isolation, and the admin-versus-user split.
 
-Every layer fails closed. Required successful-inference cases require actual execution and validated
-output; expected typed refusals are separate cases and never fill a successful-inference slot.
-Reports distinguish those counts and fail on a skipped mandatory check or an all-refused catalog.
-Static realness checks are heuristics; behavior and independent negative mutation controls follow
-[../architecture/realness_contract.md](../architecture/realness_contract.md).
+Require a positive result for every supported binding. Missing or skipped cases, capacity
+refusals and failures leave positive coverage incomplete even if all other bindings succeed.
+Exercise typed refusals independently. Review behavioral evidence and negative controls
+under the [realness contract](../architecture/realness_contract.md).
 
 ## Unit Layer
 
@@ -207,15 +204,12 @@ Linux Playwright suites run inside the substrate image with
 `npm --prefix web exec -- playwright test`; Apple host-native E2E uses host `npm exec` with the
 same typed fixture.
 
-`web/src/Main.purs` and `web/src/index.html` mount the durable-context Chat and Artifacts panes.
-`infernix test e2e` runs a routed smoke that checks the typed Playwright fixture,
-`/api/publication`, `/api/demo-config`, `/api/models` parity, and the routed SPA root heading.
-The same Playwright file verifies the anonymous landing card exposes exactly the `Sign in` and
-`Create account` buttons, keeps the summary grid and Chat / Artifacts shell hidden before auth,
-routes `Sign in` to the Keycloak login form, and routes `Create account` directly to the
-Keycloak registration form through `kc_action=register`. The same assertions check that the
-repo-owned Keycloak theme is active by looking for the Infernix-specific login and registration
-titles.
+Exercise the following journeys independently in each required browser. Validate the
+typed Playwright fixture, `/api/publication`, `/api/demo-config`, `/api/models` parity
+and routed SPA root heading. Check the anonymous landing card exposes exactly `Sign in`
+and `Create account`, hides the summary grid and Chat and Artifacts shell and directs the
+two actions to the Keycloak login and registration forms. Check `kc_action=register`
+and the Infernix-specific titles on the themed forms.
 After login, the auth lifecycle smoke checks the operator ribbon links to `/registry` and
 `/pulsar/admin/admin/v2/clusters` (and asserts no `/minio/s3` ribbon link exists); it also verifies
 the same access token is written to the `infernix_operator_token` cookie on login/refresh and
@@ -286,9 +280,9 @@ the textarea value.
 - **Conversation lifecycle.** Submit; see response; two-prompts-in-a-row "queued" state;
   cancel-mid-inference; order preservation across reload. The browser gate covers submitted prompt
   visibility, the two-prompt queued indicator, and cancel request visibility through routed
-  WebSocket frames, patches, and the rendered Chat DOM. Completed response rendering is covered by
-  the per-model smoke matrix; reload coverage is scoped to active-context resubscribe and durable
-  draft restoration in the validation gate.
+  WebSocket frames, patches and the rendered Chat DOM. Verify the completed response in
+  the per-model matrix. After reload, require active-context resubscription, restored
+  draft and preserved order of the durable conversation.
 - **Draft lifecycle.** Type draft; refresh page; draft restored per context; submit clears
   draft. Browser draft upsert, submit-clear, forced-reconnect restore, and page-reload restore
   are covered through routed WebSocket frames and broker-backed draft patches.
@@ -296,8 +290,8 @@ the textarea value.
   authenticated shell mounted, resends `ClientHello` and active `ClientSubscribeContext`,
   receives a fresh `ServerConversationSnapshot`, and submits another prompt through the
   reconnected socket. It also preserves the active context id/model id across reload login so the
-  active context can be resubscribed and its draft restored. Full storage-clear reconstitution is a
-  a separate browser-matrix validation surface.
+  active context can be resubscribed and its draft restored. Exercise full storage-clear
+  reconstitution separately.
 - **Artifact upload lifecycle** per supported artifact class (image, playable audio, video,
   text/JSON, PDF, MIDI, MusicXML/MXL notation, generic binary): open upload, select file,
   observe progress, see artifact appear in Artifacts view AND in the per-context conversation
@@ -330,7 +324,7 @@ the textarea value.
   nonempty notation or archive entries.
 - **Generated artifact lifecycle.** Prompt a model that generates a non-text artifact
   (e.g., SDXL Turbo for an image, bark-small for audio, Basic Pitch for MIDI, Audiveris for
-  MusicXML/PDF notation); confirm the artifact appears in the conversation AND in the
+  MusicXML notation). Confirm the artifact appears in the conversation and in the
   Artifacts view; render or download succeeds according to artifact class.
 - **Multi-tab convergence.** Open two tabs on the same account; send
   from one, see in the other.
@@ -344,62 +338,56 @@ the textarea value.
 
 ## Per-Model Smoke Matrix
 
-The per-model smoke matrix is a parameterized Playwright flow.
+Start with the reviewed lane inventory before discovering tests or reading the deployed
+catalog. For each supported binding require independent submissions in **Chromium, Firefox
+and WebKit**. With `N` supported bindings this requires `3 × N` browser and model pairs
+in each of the catalog and conversation reports. Identify additional fixture variants and
+trials separately. Count each pair only once when comparing coverage across those reports.
 
-- Reads the active substrate's generated `.dhall` catalog — the same source the SPA uses.
-- Iterates every catalog entry whose engine cell for the active substrate is not
-  `Not recommended`.
-  - For each entry:
-  - Creates a fresh context pinned to that model.
-  - Submits a family-appropriate canonical input from `web/test/fixtures/`:
-    - text-family LLMs → canonical text prompt
-    - speech transcription → upload `audio/short-speech.wav`; submit transcription request
-    - source separation → upload `audio/short-mix.wav`; submit
-    - audio-to-MIDI / MIR → upload `audio/short-pitch.wav`; submit
-    - image generation → canonical text prompt
-    - video generation → canonical text prompt
-    - audio generation / TTS → canonical text prompt
-    - OMR / notation extraction → upload `image/score-page.png`; submit
-  - Waits for `InferenceResult` with `status = Completed`.
-  - Asserts the per-family rendered result. Inline-text families (LLM, speech transcription)
-    render the `inline_output` continuation or transcript directly in the Chat thread; artifact
-    families render or download from the typed `object_ref` into infernix-demo-objects. The
-    generated artifact (if any) appears in the conversation thread AND in the Artifacts view, and
-    the expected handler succeeds: inline rendering for image/playable-audio/video, bounded
-    preview for text/JSON, browser-native handling for PDF, MIDI playback, MusicXML/MXL notation,
-    ZIP listing, and download handling for unknown or generic binary artifacts. The browser asserts useful rendered output,
-    never a golden string, and the demo app — not the browser — selects the engine binding from
-    the active `.dhall`.
-- **Closure rule.** Across the active substrate's catalog, every non-`Not recommended` row in
-  the README "Comprehensive Model / Format / Engine Matrix" has one terminal smoke flow.
-  Required successful-inference rows must complete; a capacity refusal cannot silently replace
-  their expected result. Separately declared capacity cases assert the exact typed
-  `ModelMemoryLimitExceeded` constructor and MiB quantities for the active budget. Reports name the
-  substrate, source/image identity, catalog entry, expected outcome, actual outcome, and whether the
-  check executed. Coverage, refusal, and successful-inference counts remain separate.
-- Canonical fixtures are checked into the repo under `web/test/fixtures/` and held under a
-  strict size cap; large outputs derive from these via the engines under test rather than
-  being checked in.
+1. Declare distinct projects `chromium`, `firefox` and `webkit` with matching project
+   IDs and engine names. Verify launch, actual browser identity and version, navigation
+   and shutdown. Isolate credentials, requests, files, traces and reports by run, project
+   and case. Retain failure screenshots, video and traces.
+2. Compare the reviewed inventory against the generated catalog, API and picker. Record
+   unsupported cells with their declared reason. Keep every selected binding in scope
+   even if an engine, browser capability or prerequisite is unavailable.
+3. Authenticate and create a fresh conversation context pinned to the model through the
+   picker. Confirm the broker-backed context and subscription. Submit the reviewed text
+   prompt and any required upload through the UI. Assert the sent prompt and input bytes.
+4. Verify progress, exactly one matching terminal result with `status = completed`,
+   the worker invocation, the rendered message and any generated artifact. Reopen the
+   result after reconnect. See [acceptance of generated results](#acceptance-of-generated-results).
+5. Reconcile `BrowserCatalogRows` and `BrowserConversationRows` independently against
+   the reviewed inventory. Match both observations to the **same** submission by run,
+   project, fixture, trial, model, user, context and request. Never reuse an execution
+   across projects or take a successful rerun as evidence for a failed trial.
+
+Use bounded fixtures from `web/test/fixtures/artifactSamples.js`. Record the variant and
+input digest, including the exact uploaded bytes. Keep large generated outputs out of the
+fixture set.
+
+| Input family | Browser submission |
+|---|---|
+| Language, image generation, video generation and speech generation | Family-specific text prompt |
+| Speech transcription | Upload the spoken WAV from `speechWavBuffer` |
+| Source separation | Upload the mixture from `separationMixtureWavBuffer` |
+| Audio-to-MIDI and music transcription | Upload the performance from `instrumentArpeggioWavBuffer` |
+| Optical music recognition | Upload the score PNG from `scoreImagePngBuffer` |
 
 ### Real-Inline-Output and Catalog-Completeness Guards
 
-The routed browser matrix uses independent guards for output presence and catalog coverage; these
-guards complement, but do not replace, semantic realness tests:
-
-- **Real inline text for text-family rows.** The Chat result renderer
-  (`web/src/Infernix/Web/Chat.purs`) tags each result-message body with
-  `data-inline-output="present"` when it carries real inline output and
-  `data-inline-output="absent"` when it renders the `No inline output.` placeholder. For the
-  text families (LLM continuation, speech transcription) the routed matrix
-  (`web/playwright/inference.spec.js`) requires `data-inline-output="present"` and rejects the
-  placeholder, so a row cannot pass on absent inline output. A nonempty fabricated string can
-  satisfy that presence assertion; input-sensitive behavior and the literal-prose/echo/constant-output
-  negative controls from the realness contract must reject it independently.
-- **Catalog-completeness guard.** The matrix asserts the model-picker option set equals the
-  published demo-config catalog — the README "Comprehensive Model / Format / Engine Matrix" rows
-  minus the active mode's residual rows — so a catalog row silently dropped from the picker (and
-  therefore never exercised by the smoke iteration) fails the guard rather than shrinking
-  coverage undetected.
+- **Inline output.** Require `data-inline-output="present"` on the matching Chat message
+  and reject the `No inline output.` placeholder. Compare the exact displayed answer to
+  the terminal output. Check its meaning independently. Prompt echoes, fixed prose and
+  unrelated but varying answers must fail.
+- **Catalog completeness.** Check exact identities and binding metadata, including the
+  output family. Reject simultaneous omissions from the picker and published catalog,
+  duplicate IDs, unknown rows and changes to the reviewed binding.
+- **Project completeness.** Compare the expected cases with the Playwright report.
+  Require each declared case exactly once per project, one owned tag, matching project
+  name and ID, expected success and a single successful first attempt with no errors.
+  Reject skipped, missing, duplicated, retried, flaky or expected-failure cases and
+  unexpected setup or report errors. Check deliberate failures separately.
 
 ## Multi-User Throughput / Fan-In Batching / Fan-Out Test
 
@@ -447,74 +435,82 @@ substrate but the test code is one suite parameterized on the active runtime con
 
 ## Substrate-Agnostic E2E
 
-The Playwright suite source is identical across `apple-silicon`, `linux-cpu`, and
-`linux-gpu`. The active substrate's generated `.dhall` chooses engine bindings; the test
-driver iterates the catalog rows from that file and skips any row whose engine cell for the
-active substrate is `Not recommended`. No substrate-specific branching lives in browser test
-code.
+Use one suite for `apple-silicon`, `linux-cpu` and `linux-gpu`. The application owns
+engine selection. Compare the binding against the [model catalog](../architecture/model_catalog.md).
+Apply the [family-specific semantic checks](testing_strategy.md#per-family-resultfamily-dispatch-table)
+to what the user actually receives.
 
-The infernix-demo app — not the browser — chooses the engine binding from the active `.dhall`.
-The browser asserts the per-family result by reading the rendered answer or opening the artifact
-control on the corresponding message. The `ResultFamily` mapping and inline-vs-object-ref result surface for each row live at
-[../architecture/model_catalog.md](../architecture/model_catalog.md); the canonical per-family
-test contract lives at [testing_strategy.md](testing_strategy.md). For every demo-visible row the
-e2e/browser layer asserts the family-appropriate rendered surface:
+| Result family | Browser observations |
+|---|---|
+| Language model | Read the inline continuation in Chat and check the answer to the question. |
+| Speech transcription | Read the inline transcript and check the expected spoken content. |
+| Source separation | Download the ZIP, decode distinct WAV stems and verify playable output for each. |
+| Audio-to-MIDI | Parse notes and timing, exercise MIDI playback and verify the download. |
+| Music transcription | Check playable MIDI or rendered notation and verify the download. |
+| Image generation | Decode the inline image and verify the requested visual property. |
+| Video generation | Decode video frames, exercise playback and verify the requested motion. |
+| Audio generation or TTS | Decode the audio, exercise playback and check the speech. |
+| Optical music recognition | Parse the score, verify visible pitched notation and check the download. |
 
-- **LLM** (qwen2.5 safetensors/AWQ, tinyllama GPTQ/GGUF, qwen1.5 MLX) — rendered inline text
-  continuation in the Chat thread.
-- **Speech transcription** (whisper.cpp, faster-whisper CT2) — rendered inline transcript text.
-- **Source separation** (Demucs, Open-Unmix) — playable audio players for the stem object refs.
-- **Audio-to-MIDI** (basic-pitch Core ML/ONNX) — playable MIDI with a download action.
-- **Music transcription** (MT3-PyTorch, MR-MT3, ByteDance Piano Transcription) — playable MIDI or rendered MusicXML with a download action.
-- **Image generation** (SDXL-Turbo, Apple SD Core ML) — an inline `<img>` render.
-- **Video generation** (Wan2.1) — an inline `<video>` render.
-- **Audio generation / TTS** (bark) — an inline `<audio>` player.
-- **OMR tool** (Audiveris) — rendered MusicXML notation with a download action.
-
-The routed inventory checks the result surface. The conversation check reads inline output and
-decodes authorized audio, images, video, MIDI, and MusicXML using the generated message's control.
-Inline-text rows render directly from
-`inline_output`; artifact rows render or download from a typed `object_ref` into the demo-gated
-infernix-demo-objects bucket. Realness requires fail-closed engine code, behavioral assertions, and
-negative mutation controls; static lints and a rendered container are not a semantic proof.
-Required successful cases fail on `status=failed`; independently expected capacity cases surface through
-typed `InferenceError.ModelMemoryLimitExceeded`, not through successful inline output (canonical home:
-[../architecture/bounded_inference_memory.md](../architecture/bounded_inference_memory.md)). Real
-output is checked on each selected accelerator, and the union across the three substrate catalogs covers every
-README matrix
-row even though no single substrate carries all 19 rows.
+Language and transcription of speech use `inline_output`. For other families, inspect the
+typed `object_ref` and require the generated object in both Chat and Artifacts. Test
+rendering errors and unsupported media explicitly. A container, MIME type or download
+button alone cannot establish the result.
 
 ## Validation
 
-- `infernix test unit` includes every unit-layer suite named here.
-- `infernix test integration` includes every integration-layer suite named here, including the
-  throughput test.
-- `infernix test e2e` runs the Playwright suite including the per-model smoke matrix.
-- `infernix test all` aggregates lint, unit, integration, and E2E. Validation requires `infernix test
-all` on the selected accelerator plus `linux-cpu` with `demo_ui = true`.
-- `infernix lint docs` must remain clean as suites and fixtures are added.
+- Use `infernix test unit` for isolated logic, view models and component behavior.
+- Use `infernix test integration` for live service, inference, replay and throughput checks.
+- Use `infernix test e2e` with `demo_ui = true` for routed browser acceptance.
+- Use `infernix test all` for the integrated lane. Review the underlying case inventories,
+  model results and failures using the [testing doctrine](../engineering/testing.md).
+- Run `infernix lint docs` as the contracts and fixtures change.
 
 ## Acceptance of generated results
 
-Drive the supported web entry through the published gateway using the normal Playwright fixture. Enumerate expected model IDs, residuals and mandatory completions from the reviewed lane inventory **before** querying the deployed catalog. Compare the inventory with both the API and picker. Run independently named row cases, or report individually attributable row outcomes inside the bounded cluster run. An interrupted run retains explicit unexecuted rows.
+Use the published gateway, normal fixture and actual user session. Preserve login, draft
+replacement, upload, cancellation, reconnect and MIDI scheduling checks. Keep isolated
+component tests separate. Positive cases must reject intercepted model responses, seeded
+terminal results and substitute adapters.
 
-For each required conversation row, authenticate, create/select the context, upload the correct input where needed, submit via the UI, observe progress, and tie the terminal frame and rendered message to the same prompt, model, context and user. For text, assert the family property on the displayed answer. For binary output, operate the control in that **generated chat message**. Observe an authorized successful byte response for its key, decode/load the media or capture the actual download, and apply the family oracle to that result. Where the browser requires authenticated fetching, expose a usable scoped media URL or managed object URL and release it at the appropriate lifecycle boundary. Exercise an expired grant and a different tenant’s request. Keep multi-user denial in its own phase group.
+For each submission, tie the authenticated identity, context, model, prompt, input bytes
+and WebSocket frames to an independent observation of the real engine invocation. Identify
+the actual adapter, loaded weights, backend, process and device. Match placement and device
+observations to that launch even across pods and process restarts. For CUDA require
+positive residency for the same process group. Verify the SHA-256 digest of the exact UTF-8
+worker text or object reference against the routed result. An object reference alone says
+nothing about the contents of the object.
 
-The progress frames mark durable prompt admission and terminal result delivery. The conversation
-report records byte and rendering outcomes under its own check, after the routed catalog report has
-recorded inference outcomes. The text-generation case requires Paris in the displayed answer to the
-capital-city question. Reject expired preview grants before requesting bytes. Delay the MusicXML
-byte response while redrawing Artifacts. Require the matching preview mount to survive and render
-a pitched note and visible notation from the authorized response.
+Read inline text from the corresponding generated Chat message. For the capital-city
+fixture check for Paris in the answer. For artifacts operate the control in that message.
+Verify an authorized successful response for its key, compare the downloaded bytes with
+the generated object independently of the reference digest and apply the family checks.
+Release scoped media URLs at the appropriate lifecycle boundary. Reject expired preview
+grants before requesting bytes. Delay a MusicXML response across an Artifacts redraw and
+require the preview to survive and render a pitched note from the authorized response.
 
-The privileged browser group exercises operator routes and cache mutations with an admin session,
-and denial with separate user sessions. Check that the second user cannot read, list, or delete
-the first user's engine-generated object, then read the same bytes with the owner's session.
-Run the controlled admin cache failure alongside a fresh base UI run inside the same browser
-cluster. The retained `browser-admin-control` receipt fails full verification and passes scoped
-verification through the base UI. Only the deliberate admin response failure satisfies the control.
+Keep the access group separate. Verify admin routes and cache actions, user denials and
+tenant isolation in each project. A second user must fail to list, read or delete the first
+user's generated object. Verify the original owner can still read the same bytes.
 
-Preserve login, draft replacement, object upload, reconnect, cancellation, MIDI scheduling and failure trace coverage. Label isolated DOM tests as component behavior. Prohibit model-response interception, seeded terminal results and success-producing fixtures in positive end-to-end cases. Record successful inference, expected typed refusal, observed breach, declared residual, unexpected failure and unexecuted row separately. Mandatory successes are explicit IDs per lane. A refusal of any such ID fails even if another model succeeded. Every supported row needs at least one successful execution on each lane for which successful execution is claimed; where the available device cannot fund it, name the remaining evidence obligation.
+Run the controlled admin cache rebuild failure once per project alongside a fresh base UI
+case. Require the exact admin request and HTTP 503 to trigger the intended assertion.
+Verify that the base subset of the `browser-admin-control` receipt passes and that the
+access selection and full receipt fail. Check recovery and cleanup. An unrelated failure,
+timeout or missing project invalidates the control.
+
+Exercise [mutation controls](../engineering/testing.md#mutation-controls-and-release-evidence)
+against a healthy run. Omit a project or model, alias one browser under another project's
+name, swap observations between contexts, merge stale reports, suppress a worker and return
+a plausible substitute, or direct Chat to the wrong artifact. Change one condition at a
+time. Require the designated failure and an unaffected success. Test the report verifier
+independently by checking that weakening a required project check breaks its negative test.
+
+Report successful inference, typed refusal, measured breach, unsupported binding,
+unexpected failure and unexecuted work separately. Dedicated negative cases must check
+the precise error, affected model and cause. For capacity, verify the resource, source
+and MiB quantities. For an underivable requirement, check the artifact type and reason.
+A positive row with any such failure remains unproven.
 
 ## Cross-References
 
@@ -526,4 +522,4 @@ Preserve login, draft replacement, object upload, reconnect, cancellation, MIDI 
 - [../architecture/tenant_isolation_doctrine.md](../architecture/tenant_isolation_doctrine.md)
 - [../architecture/daemon_topology.md](../architecture/daemon_topology.md)
 - [../engineering/testing.md](../engineering/testing.md)
-- [../../DEVELOPMENT_PLAN/phase-7-demo-app-durable-context.md](../../DEVELOPMENT_PLAN/phase-7-demo-app-durable-context.md)
+- [Web Application and Browser Acceptance](../../DEVELOPMENT_PLAN/phase-10-web-application-and-browser-acceptance.md)

@@ -1,7 +1,7 @@
 # Access Control Doctrine
 
 **Status**: Authoritative source
-**Referenced by**: [tenant_isolation_doctrine.md](tenant_isolation_doctrine.md), [daemon_topology.md](daemon_topology.md), [web_ui_architecture.md](web_ui_architecture.md), [../engineering/edge_routing.md](../engineering/edge_routing.md), [demo_app_design.md](demo_app_design.md), [../../DEVELOPMENT_PLAN/phase-9-access-control-and-monitoring.md](../../DEVELOPMENT_PLAN/phase-9-access-control-and-monitoring.md)
+**Referenced by**: [tenant_isolation_doctrine.md](tenant_isolation_doctrine.md), [daemon_topology.md](daemon_topology.md), [web_ui_architecture.md](web_ui_architecture.md), [../engineering/edge_routing.md](../engineering/edge_routing.md), [demo_app_design.md](demo_app_design.md), [Access Control and Monitoring](../../DEVELOPMENT_PLAN/phase-11-access-control-and-monitoring.md)
 
 > **Purpose**: Define the role-based access-control contract for the durable-context demo — the split
 > between **cluster-wide admin** surfaces (operator consoles + monitoring) and **per-user** surfaces

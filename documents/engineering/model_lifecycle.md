@@ -1,7 +1,7 @@
 # Model Lifecycle
 
 **Status**: Authoritative source
-**Referenced by**: [../architecture/model_catalog.md](../architecture/model_catalog.md), [../../DEVELOPMENT_PLAN/phase-4-inference-service-and-durable-runtime.md](../../DEVELOPMENT_PLAN/phase-4-inference-service-and-durable-runtime.md)
+**Referenced by**: [../architecture/model_catalog.md](../architecture/model_catalog.md), [Model Catalog and Artifact Integrity](../../DEVELOPMENT_PLAN/phase-6-model-catalog-and-artifact-integrity.md)
 
 > **Purpose**: Define how model manifests, artifacts, outputs, and derived caches move through the
 > platform.

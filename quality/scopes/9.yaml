@@ -1,0 +1,53 @@
+{
+  "policy": "1.0.0",
+  "phase": 9,
+  "owner": "conversations",
+  "contract": "DEVELOPMENT_PLAN/phase-9-distributed-inference-and-conversations.md",
+  "requires": [
+    8
+  ],
+  "inputs": [
+    "src/Infernix/Runtime/Pulsar.hs",
+    "src/Infernix/Conversation",
+    "src/Infernix/Web/Contracts.hs",
+    "test/integration/Spec.hs",
+    "documents/architecture/durable_context_design.md",
+    "src/Infernix/EngineRouting.hs",
+    "src/Infernix/Runtime/Daemon.hs",
+    "src/Infernix/Runtime/Pulsar/Failover.hs",
+    "src/Infernix/Runtime/Worker.hs",
+    "src/Infernix/Service.hs",
+    "chart/templates/deployment-engine.yaml",
+    "src/Infernix/Dispatch/SingleFlight.hs",
+    "src/Infernix/Runtime/KVCache.hs",
+    "src/Infernix/Runtime/Cancellation.hs",
+    "src/Infernix/Topic/Metadata.hs",
+    "src/Infernix/Topic/Drafts.hs",
+    "src/Infernix/Demo/WebSocket.hs",
+    "src/Infernix/Demo/Api.hs",
+    "src/Infernix/Bridge/Result.hs",
+    "src/Infernix/Objects/Layout.hs",
+    "src/Infernix/Objects/Upload.hs",
+    "src/Infernix/Validation.hs",
+    "src/Infernix/Validation/Deadline.hs",
+    "documents/architecture/engine_pool_routing.md",
+    "documents/architecture/daemon_topology.md",
+    "documents/architecture/pulsar_ml_workflow.md",
+    "documents/architecture/bounded_inference_memory.md",
+    "documents/architecture/demo_app_design.md",
+    "documents/architecture/object_access_doctrine.md",
+    "documents/development/testing_strategy.md",
+    "documents/development/demo_app_test_plan.md"
+  ],
+  "checks": [
+    "UnitConversation",
+    "IntegrationConversation"
+  ],
+  "mutations": [
+    "early-ack",
+    "wrong-request",
+    "wrong-context",
+    "duplicate-terminal"
+  ],
+  "oracle": "Correlate broker history, engine launch, object digests and durable state after reconnect."
+}

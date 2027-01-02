@@ -1,7 +1,7 @@
 # Frontend Contracts
 
 **Status**: Authoritative source
-**Referenced by**: [../architecture/web_ui_architecture.md](../architecture/web_ui_architecture.md), [purescript_policy.md](purescript_policy.md), [../../DEVELOPMENT_PLAN/phase-5-web-ui-and-shared-types.md](../../DEVELOPMENT_PLAN/phase-5-web-ui-and-shared-types.md)
+**Referenced by**: [../architecture/web_ui_architecture.md](../architecture/web_ui_architecture.md), [purescript_policy.md](purescript_policy.md), [Web Application and Browser Acceptance](../../DEVELOPMENT_PLAN/phase-10-web-application-and-browser-acceptance.md)
 
 > **Purpose**: Define how the demo PureScript application consumes Haskell-owned shared contracts.
 
@@ -33,7 +33,7 @@ and the discipline that PureScript is a thin renderer is a governed contract:
   raw events
 - the reducer is not codegen'd; the browser does not import it
 - browser-contract ADTs defined in
-  [../../DEVELOPMENT_PLAN/phase-7-demo-app-durable-context.md](../../DEVELOPMENT_PLAN/phase-7-demo-app-durable-context.md)
+  [Distributed Inference and Conversations](../../DEVELOPMENT_PLAN/phase-9-distributed-inference-and-conversations.md)
   flow through the same `purescript-bridge` pipeline as the rest of the contracts:
   - `ConversationEvent` (server-side log entries; emitted to the browser only on opaque
     diagnostic paths, not on the standard render path)

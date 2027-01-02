@@ -1,7 +1,7 @@
 # Portability
 
 **Status**: Authoritative source
-**Referenced by**: [../development/local_dev.md](../development/local_dev.md), [../architecture/daemon_topology.md](../architecture/daemon_topology.md), [../../DEVELOPMENT_PLAN/phase-6-validation-and-e2e-hardening.md](../../DEVELOPMENT_PLAN/phase-6-validation-and-e2e-hardening.md)
+**Referenced by**: [../development/local_dev.md](../development/local_dev.md), [../architecture/daemon_topology.md](../architecture/daemon_topology.md), [Apple Silicon Acceptance](../../DEVELOPMENT_PLAN/phase-13-apple-silicon-acceptance.md), [NVIDIA CUDA Acceptance](../../DEVELOPMENT_PLAN/phase-14-nvidia-cuda-acceptance.md)
 
 > **Purpose**: Separate the portable platform contract from substrate-specific execution detail.
 

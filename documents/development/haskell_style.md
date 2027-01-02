@@ -1,7 +1,7 @@
 # Haskell Style
 
 **Status**: Authoritative source
-**Referenced by**: [local_dev.md](local_dev.md), [../../DEVELOPMENT_PLAN/phase-1-repository-and-control-plane-foundation.md](../../DEVELOPMENT_PLAN/phase-1-repository-and-control-plane-foundation.md)
+**Referenced by**: [local_dev.md](local_dev.md), [Haskell Foundation and Quality](../../DEVELOPMENT_PLAN/phase-1-haskell-foundation-and-quality.md)
 
 > **Purpose**: Record the authoritative Haskell formatting, linting, and compiler-warning policy.
 
@@ -183,6 +183,31 @@
   closed commands through the bounded subprocess kernel
 - `infernix test lint` runs both in-process formatter checks together with the repo-owned files,
   chart, proto, docs, plan-standards, Python, and build-warning checks
+
+## Quality policy adoption
+
+Extend the compiler policy through one shared Cabal stanza. Verify the effective options
+of every library, executable and test component. Require `-Wall -Wcompat
+-Wincomplete-record-updates -Wincomplete-uni-patterns -Wredundant-constraints
+-Wpartial-fields -Werror`. A fixture for each warning must trigger its expected
+diagnostic. Check for local overrides and omitted imports.
+
+Retain the Ormolu gate through the formatter comparison. Select a pinned Fourmolu
+version, configuration and parser. Require identical source coverage, a reviewed
+formatting baseline and read-only checks with actionable locations before switching
+the package, editor guidance and enforcement together. Keep HLint pinned and compare
+its effective hints on the same sources. Isolate incompatible solver environments.
+Check generated files independently using their pinned generator.
+
+Calibrate the [structural readability rules](../../quality/policy/readability.json)
+against parsed Haskell, including nested expressions and local definitions. Count
+expression nodes, computation depth, decision depth, callback nodes and homogeneous
+pipeline stages separately. READ001 through READ005 use strict greater-than thresholds.
+READ006 through READ010 are advisory. Exercise exact boundaries, equivalent layouts,
+false positives and invalid syntax before blocking on a calibrated rule. Name the
+rule, source span, measurement and threshold in diagnostics. Require an independent
+control for a lost rule, weakened threshold or skipped file. A calibrated observation
+cannot be counted as an enforced rejection.
 
 ## Validation
 

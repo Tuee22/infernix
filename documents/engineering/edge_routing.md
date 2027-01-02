@@ -1,7 +1,7 @@
 # Edge Routing
 
 **Status**: Authoritative source
-**Referenced by**: [../architecture/web_ui_architecture.md](../architecture/web_ui_architecture.md), [../../DEVELOPMENT_PLAN/phase-3-platform-services-and-edge-routing.md](../../DEVELOPMENT_PLAN/phase-3-platform-services-and-edge-routing.md)
+**Referenced by**: [../architecture/web_ui_architecture.md](../architecture/web_ui_architecture.md), [Platform Services and Routing](../../DEVELOPMENT_PLAN/phase-5-platform-services-and-routing.md)
 
 > **Purpose**: Define the one-port routing contract for browser and host-consumed services.
 

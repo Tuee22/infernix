@@ -294,6 +294,7 @@ import Infernix.Lint.Plan
     forwardOwnershipViolations,
     ledgerDoubleListingViolations,
     parseSprintBlocks,
+    phaseRecord,
     phaseStatusTableViolations,
     receiptMarkerViolations,
     remainingWorkViolations,
@@ -1835,6 +1836,49 @@ runInitializationContextAssertions = do
       (isLeft (ProjectInit.initializationHostConfig platform root marker))
       "initialization refuses an unsupported host or missing Linux workspace handoff"
 
+runValidationOwnerAssertions :: Validation.VerificationContext -> IO ()
+runValidationOwnerAssertions cpu = do
+  let armCpu = cpu {Validation.verificationArchitecture = "aarch64"}
+      apple = armCpu {Validation.verificationOperatingSystem = "darwin", Validation.verificationLane = "apple-silicon"}
+      cuda = cpu {Validation.verificationLane = "linux-gpu"}
+      select = Validation.phaseChecks
+      cpuChecks = select Validation.Phase12 Validation.AllScope cpu
+      appleChecks = select Validation.Phase13 Validation.AllScope apple
+      cudaChecks = select Validation.Phase14 Validation.GpuAllScope cuda
+      contains check = either (const False) (check `elem`)
+  assert
+    (map (Validation.parseOwnerPhase . show) [0 :: Int .. 15] == map Just [Validation.Phase0 .. Validation.Phase15])
+    "the receipt selector recognizes each phase number exactly"
+  forM_ ["", "-1", "01", "16", "all"] $ \invalid ->
+    assert (isNothing (Validation.parseOwnerPhase invalid)) "invalid phase selectors refuse"
+  assert
+    (select Validation.Phase0 Validation.LintScope cpu == Right [Validation.FilesLint, Validation.DocsLint, Validation.PlanLint])
+    "governance lint includes file, documentation and plan checks"
+  assert
+    (contains Validation.IntegrationReleaseEvidence cpuChecks && select Validation.Phase12 Validation.AllScope armCpu == cpuChecks)
+    "each supported CPU architecture selects the integrated release checks"
+  assert
+    ( contains Validation.AppleMaterializer appleChecks
+        && not (contains Validation.NvidiaValidation appleChecks)
+        && contains Validation.NvidiaValidation cudaChecks
+        && not (contains Validation.AppleMaterializer cudaChecks)
+    )
+    "accelerator acceptance selects only the applicable sibling"
+  forM_
+    [ select Validation.Phase0 Validation.UnitScope cpu,
+      select Validation.Phase2 Validation.LintScope cpu,
+      select Validation.Phase10 (Validation.FocusedScope Validation.Browser) cpu,
+      select Validation.Phase12 Validation.UnitScope cpu,
+      select Validation.Phase12 Validation.AllScope apple,
+      select Validation.Phase13 Validation.AllScope armCpu,
+      select Validation.Phase13 Validation.UnitScope apple,
+      select Validation.Phase14 Validation.GpuAllScope cpu,
+      select Validation.Phase14 Validation.AllScope cuda,
+      select Validation.Phase14 Validation.GpuAllScope (cuda {Validation.verificationArchitecture = "aarch64"}),
+      select Validation.Phase15 Validation.AllScope cpu
+    ]
+    (\selection -> assert (isLeft selection) "an empty, partial, wrong-lane or aggregate phase selection refuses")
+
 runValidationEvidenceAssertions :: FilePath -> IO ()
 runValidationEvidenceAssertions unitRoot = do
   completed <- IORef.newIORef ([] :: [Validation.CheckOutcome])
@@ -1896,6 +1940,7 @@ runValidationEvidenceAssertions unitRoot = do
       execution (check, outcome) = Validation.CheckExecution check (Validation.checkOwner check) outcome 1
       executions = map execution outcomes
       verification = Validation.VerificationContext (replicate 64 'b') (Just ("sha256:" <> replicate 64 'a')) (replicate 40 'c') "/fixture-checkout" "x86_64" "linux" "linux-cpu" []
+  runValidationOwnerAssertions verification
   removeTestPathIfPresent root
   createDirectoryIfMissing True (source </> "src")
   writeFile (source </> ".dockerignore") ".data\nbuild\n"
@@ -1973,12 +2018,13 @@ runValidationEvidenceAssertions unitRoot = do
     pure (name, Text.unpack (TextEncoding.decodeUtf8 (Base16.encode (SHA256.hashlazy payload))))
   let writeReceipt = writeReceiptWithTerminal Validation.ExecutedPass True
       writeReceiptWithTerminal = writeReceiptWithSettlement True
-      writeReceiptWithSettlement settled terminal passed sourceIdentity recordedInventory recordedOutcomes =
+      writeReceiptWithSettlement = writeReceiptWithVersion Validation.validationReceiptVersion
+      writeReceiptWithVersion version settled terminal passed sourceIdentity recordedInventory recordedOutcomes =
         LazyChar8.writeFile
           (receipt </> "receipt.json")
           ( Aeson.encode
               ( Aeson.object
-                  [ "version" Aeson..= (2 :: Int),
+                  [ "version" Aeson..= version,
                     "scope" Aeson..= scope,
                     "sourceInventory" Aeson..= sourceIdentity,
                     "sourceDigest" Aeson..= Validation.sourceInventoryDigest sourceIdentity,
@@ -2005,6 +2051,9 @@ runValidationEvidenceAssertions unitRoot = do
       refuses operation message = do
         result <- try @IOException operation
         assert (isLeft result) message
+  writeReceiptWithVersion (2 :: Int) True Validation.ExecutedPass True expected inventory executions
+  refuses (Validation.verifyValidationReceipt scope verification expected receipt) "an old receipt cannot acquire the new ownership graph"
+  refuses (Validation.verifyPhaseReceipt Validation.Phase0 scope verification expected receipt) "an old receipt cannot verify even a numerically unchanged owner"
   writeReceipt expected inventory executions
   Validation.verifyValidationReceipt scope verification expected receipt
   refuses
@@ -2033,19 +2082,29 @@ runValidationEvidenceAssertions unitRoot = do
         map (\entry -> if Validation.executionCheck entry == check then execution (check, outcome) else entry) executions
       checkFailure = Validation.ExecutedFailure "controlled check failure"
       scopedReceipt = writeReceiptWithTerminal Validation.ExecutedPass False expected inventory
+  writeReceipt expected inventory executions
+  _ <- verifyThrough Validation.Phase12
+  forM_ [Validation.Phase13, Validation.Phase14, Validation.Phase15] $ \phase ->
+    refuses (verifyThrough phase) "one CPU receipt cannot establish either accelerator or the aggregate verdict"
+  forM_ [Validation.DocsLint, Validation.PlanLint] $ \governance -> do
+    scopedReceipt (withOutcome governance checkFailure)
+    refuses (verifyThrough Validation.Phase0) "documentation and plan failures invalidate governance"
+  forM_ [Validation.IntegrationCheck Validation.IntegrationConformance, Validation.BrowserCatalogRows, Validation.IntegrationReleaseEvidence] $ \mandatory -> do
+    scopedReceipt (withOutcome mandatory (Validation.Skipped "missing prerequisite"))
+    refuses (verifyThrough Validation.Phase12) "a skipped required group cannot qualify the integrated CPU lane"
   scopedReceipt (withOutcome Validation.WebUnit checkFailure)
   later <- verifyThrough Validation.Phase1
   assert (execution (Validation.WebUnit, checkFailure) `elem` later) "later failures are reported without affecting earlier closure"
-  refuses (verifyThrough Validation.Phase5) "a check failure refuses closure at its owner's phase"
+  refuses (verifyThrough Validation.Phase10) "a check failure refuses closure at its owner's phase"
   scopedReceipt (withOutcome Validation.BrowserConversationRows checkFailure)
-  _ <- verifyThrough Validation.Phase6
-  refuses (verifyThrough Validation.Phase7) "a conversation delivery failure leaves the routed catalog prefix verifiable"
+  _ <- verifyThrough Validation.Phase9
+  refuses (verifyThrough Validation.Phase10) "browser conversation delivery belongs with the browser catalog"
   scopedReceipt (withOutcome (Validation.BrowserCheck Validation.BrowserAccess) checkFailure)
-  _ <- verifyThrough Validation.Phase7
-  refuses (verifyThrough Validation.Phase9) "a privileged browser failure leaves ordinary conversation evidence verifiable"
+  _ <- verifyThrough Validation.Phase10
+  refuses (verifyThrough Validation.Phase11) "a privileged browser failure leaves ordinary conversation evidence verifiable"
   scopedReceipt (withOutcome Validation.CompileFail checkFailure)
   refuses (verifyThrough Validation.Phase1) "an in-scope failure refuses the same phase"
-  refuses (verifyThrough Validation.Phase9) "an in-scope failure refuses every later phase"
+  refuses (verifyThrough Validation.Phase12) "an in-scope failure refuses every later phase"
   forM_
     [ drop 1 executions,
       executions <> take 1 executions,
@@ -2060,7 +2119,7 @@ runValidationEvidenceAssertions unitRoot = do
   let laterArtifact = receipt </> "WebUnit" </> "stdout.log"
   removeFile laterArtifact
   _ <- verifyThrough Validation.Phase1
-  refuses (verifyThrough Validation.Phase5) "a missing artifact at the closure bound refuses"
+  refuses (verifyThrough Validation.Phase10) "a missing artifact at the closure bound refuses"
   writeFile laterArtifact "fixture output"
 
   let lowerFixture = [(Validation.CompileFail, [], pure ())]
@@ -2162,7 +2221,22 @@ runValidationEvidenceAssertions unitRoot = do
         ]
         (\changed -> assert (isLeft (Validation.validateBrowserReport browserGroup (browserReport changed))) "missing, duplicate, relabelled, skipped and unsuccessful browser evidence refuses")
 
-  let groupChecks = filter (`notElem` [Validation.IntegrationControlPlane, Validation.IntegrationTeardown]) [minBound .. maxBound]
+  let groupChecks =
+        [ Validation.IntegrationCluster,
+          Validation.IntegrationStorage,
+          Validation.IntegrationRegistry,
+          Validation.IntegrationGateway,
+          Validation.IntegrationPlatform,
+          Validation.IntegrationDemoDisabled,
+          Validation.IntegrationDemoFixture,
+          Validation.IntegrationEngineCalibration,
+          Validation.IntegrationRuntime,
+          Validation.IntegrationConversation,
+          Validation.IntegrationWeb,
+          Validation.IntegrationConfiguration,
+          Validation.IntegrationAccess,
+          Validation.IntegrationConformance
+        ]
       prerequisite group
         | group == Validation.IntegrationRuntime = [Validation.IntegrationDemoFixture]
         | group `elem` [Validation.IntegrationStorage, Validation.IntegrationPlatform, Validation.IntegrationDemoDisabled, Validation.IntegrationDemoFixture] = [Validation.IntegrationCluster]
@@ -2192,22 +2266,22 @@ runValidationEvidenceAssertions unitRoot = do
   (_, failedGroups) <- runGroups [(Validation.IntegrationStorage, "controlled MinIO retained ownership differs")] (pure ())
   assert (passed (Validation.IntegrationCheck Validation.IntegrationPlatform) failedGroups) "the platform group executes after an independent storage failure"
   recordFixture failedGroups
-  refuses (verifyThrough Validation.Phase2) "corrupt retained ownership refuses the storage prefix"
+  refuses (verifyThrough Validation.Phase4) "corrupt retained ownership refuses the storage prefix"
   (_, postgresFailure) <- runGroups [(Validation.IntegrationPlatform, "controlled PostgreSQL lifecycle failure")] (pure ())
   recordFixture postgresFailure
-  storagePrefix <- verifyThrough Validation.Phase2
+  storagePrefix <- verifyThrough Validation.Phase4
   case lookupOutcome (Validation.IntegrationCheck Validation.IntegrationPlatform) storagePrefix of
     Just (Validation.ExecutedFailure _) -> pure ()
     unexpected -> fail ("expected a later PostgreSQL failure in the storage prefix report, observed " <> show unexpected)
-  refuses (verifyThrough Validation.Phase3) "a PostgreSQL lifecycle failure refuses its owning prefix"
+  refuses (verifyThrough Validation.Phase5) "a PostgreSQL lifecycle failure refuses its owning prefix"
   (demoFailureOrder, failedDemo) <- runGroups [(Validation.IntegrationDemoFixture, "controlled demo fixture failure")] (pure ())
   assert (Validation.IntegrationRuntime `notElem` demoFailureOrder) "a failed demo fixture prevents the dependent runtime action from running"
   assert
     (case lookupOutcome (Validation.IntegrationCheck Validation.IntegrationRuntime) failedDemo of Just (Validation.Skipped _) -> True; _ -> False)
     "the dependent runtime check reports an explicit skip"
   recordFixture failedDemo
-  _ <- verifyThrough Validation.Phase3
-  refuses (verifyThrough Validation.Phase4) "a demo fixture failure refuses its owning prefix"
+  _ <- verifyThrough Validation.Phase5
+  refuses (verifyThrough Validation.Phase6) "a demo fixture failure refuses its owning prefix"
   (_, failedCleanup) <- runGroups [] (fail "controlled teardown failure")
   assert
     (passed (Validation.IntegrationCheck Validation.IntegrationCluster) failedCleanup)
@@ -10287,38 +10361,75 @@ runAudiverisJavaCppArgumentAssertions = do
 -- enough that a single spurious class would have buried the real backlog.
 runPlanStandardsScanAssertions :: IO ()
 runPlanStandardsScanAssertions = do
+  let sprint status body = planSprintBlocks "1.1" status [body]
+      rejectsStatus status = not (null (statusVocabularyViolations (sprint status "Open")))
+      invalid status work = not (null (remainingWorkViolations (sprint status work)))
   assert
-    ( not (null (statusVocabularyViolations (planSprintBlocks "1.1" "Active — Validation Only" ["- the paired lane run is open"])))
-        && null (statusVocabularyViolations (planSprintBlocks "1.1" "Active" ["- the paired lane run is open"]))
-    )
-    "plan status scan rejects a fifth status value and accepts the Section C vocabulary"
+    (all rejectsStatus ["Blocked", "Active — Validation Only", "Closed"] && not (any rejectsStatus ["Planned", "Active", "Done"]))
+    "the phase vocabulary has exactly three statuses"
   assert
-    ( null (remainingWorkViolations (planSprintBlocks "1.1" "Done" ["None."]))
-        && null (remainingWorkViolations (planSprintBlocks "1.1" "Done" []))
-        && null
-          ( remainingWorkViolations
-              (planSprintBlocks "1.1" "Done" ["None. Closed under [Wave V](cohort-validation-waves.md)."])
-          )
-    )
-    "plan remaining-work scan discharges Done on a bare None, an empty body, and a None that records where closure happened"
-  assert
-    ( not
-        ( null
-            ( remainingWorkViolations
-                (planSprintBlocks "1.1" "Done" ["None code-side. The cohort rebuild is the residual."])
-            )
-        )
-        && not (null (remainingWorkViolations (planSprintBlocks "1.1" "Active" ["None."])))
-    )
-    "plan remaining-work scan rejects a Done sprint naming a residual and an Active sprint with nothing open"
-  assert
-    ( not (null (remainingWorkViolations (planSprintBlocks "2.14" "Blocked" ["- wait for the ordered closure"])))
-        && null
-          ( remainingWorkViolations
-              (planBlockedSprintBlocks "2.14" "Sprint 1.20" ["- wait for the ordered closure"])
-          )
-    )
-    "plan remaining-work scan requires a Blocked sprint to name its blocker"
+    (not (invalid "Done" "None.") && invalid "Done" "" && invalid "Done" "None. Work is pending." && invalid "Active" "None." && invalid "Planned" "")
+    "each sprint states remaining work or the exact discharge"
+  let fixture =
+        unlines
+          [ "# Phase 1 — Haskell Foundation and Quality",
+            "**Status**: Active",
+            "**Depends on**: [Governance and Documentation](phase-0-governance-and-documentation.md)",
+            "**Substrates**: linux-cpu",
+            "**Gate**: `infernix test lint`",
+            "**Gate kind**: deferred",
+            "**Gate evidence**: Pending",
+            "**Evidence covers**: `quality/scopes/1.yaml`",
+            "> **Purpose**: Check a single module.",
+            "## Phase Objective",
+            "Verify its contract.",
+            "## Sprints",
+            "### Sprint 1.1: Compile the module [Active]",
+            "**Status**: Active",
+            "**Implementation**: `infernix.cabal`",
+            "**Substrates**: linux-cpu",
+            "**Contracts checked**: [Style](../documents/development/haskell_style.md)",
+            "#### Objective",
+            "Apply strict warnings.",
+            "#### Deliverables",
+            "- One clean component.",
+            "#### Validation",
+            "Reject an incomplete pattern.",
+            "#### Remaining Work",
+            "Compile the client.",
+            "## Remaining Work",
+            "Sprint 1.1 needs a fresh compile.",
+            "## Documentation Requirements",
+            "Describe the command."
+          ]
+      check = phaseRecord 1 (planPhaseDocumentPath 1) "Haskell Foundation and Quality"
+      changed before after = check (Text.unpack (Text.replace before after (Text.pack fixture)))
+      completed proof =
+        check
+          . Text.unpack
+          . Text.replace "Pending" proof
+          . Text.replace "Active" "Done"
+          . Text.replace "Compile the client." "None."
+          . Text.replace "Sprint 1.1 needs a fresh compile." "None."
+          $ Text.pack fixture
+      identity = Text.replicate 64 "a"
+  assert (null (check fixture)) "a coherent phase and sprint pass the constructive format"
+  assert (null (completed ("2026-01-31 pass covers " <> identity))) "a completed phase names a date and covered identity"
+  forM_ ["2026-02-30 pass covers " <> identity, "2026-01-31 did not pass covers " <> identity, "2026-01-31 pass covers unknown"] $ \proof ->
+    assert (any (isInfixOf "PLAN09") (completed proof)) "invalid completion evidence must fail for PLAN09"
+  forM_
+    [ ("PLAN05", "[Governance and Documentation](phase-0-governance-and-documentation.md)", "[Test Harness and Execution Evidence](phase-2-test-harness-and-execution-evidence.md)"),
+      ("PLAN06", "linux-cpu", "linux-cpu, apple-silicon, linux-gpu"),
+      ("PLAN07", "scopes/1.yaml", "scopes/2.yaml"),
+      ("PLAN09", "Active", "Done"),
+      ("PLAN11", "Sprint 1.1 needs", "Sprint 1.2 needs"),
+      ("PLAN13", "Sprint 1.1:", "Sprint 1.3:"),
+      ("PLAN14", "[Active]", "[Done]"),
+      ("PLAN16", "#### Validation", "### Validation"),
+      ("PLAN18", "Compile the client.", "None.")
+    ]
+    $ \(reason, before, after) ->
+      assert (any (isInfixOf reason) (changed before after)) ("plan control must fail for " <> reason)
   assert
     ( not (null (sprintBackwardEdgeViolations (planBlockedSprintBlocks "6.43" "Sprint 6.45" ["- wait"])))
         && null (sprintBackwardEdgeViolations (planBlockedSprintBlocks "6.43" "Sprint 6.42" ["- wait"]))
@@ -10462,7 +10573,7 @@ planPhaseDocumentPath :: Int -> FilePath
 planPhaseDocumentPath phase = "DEVELOPMENT_PLAN/phase-" <> show phase <> "-fixture.md"
 
 planLedgerDocumentPath :: FilePath
-planLedgerDocumentPath = "DEVELOPMENT_PLAN/legacy-tracking-for-deletion.md"
+planLedgerDocumentPath = "DEVELOPMENT_PLAN/legacy_tracking_for_deletion.md"
 
 planStandardsDocumentPath :: FilePath
 planStandardsDocumentPath = "DEVELOPMENT_PLAN/development_plan_standards.md"
@@ -10477,11 +10588,11 @@ planStandardsChronologyLine =
 planSprintDocument :: String -> String -> [String] -> String
 planSprintDocument identifier status remainingWork =
   unlines
-    ( [ "## Sprint " <> identifier <> ": Fixture [" <> status <> "]",
+    ( [ "### Sprint " <> identifier <> ": Fixture [" <> status <> "]",
         "",
         "**Status**: " <> status,
         "",
-        "### Remaining Work",
+        "#### Remaining Work",
         ""
       ]
         <> remainingWork
@@ -10497,12 +10608,12 @@ planBlockedSprintBlocks identifier blocker remainingWork =
   parseSprintBlocks
     (planPhaseDocumentPath 1)
     ( unlines
-        ( [ "## Sprint " <> identifier <> ": Fixture [Blocked]",
+        ( [ "### Sprint " <> identifier <> ": Fixture [Blocked]",
             "",
             "**Status**: Blocked",
             "**Blocked by**: " <> blocker,
             "",
-            "### Remaining Work",
+            "#### Remaining Work",
             ""
           ]
             <> remainingWork
@@ -10514,7 +10625,7 @@ planBlockerDocument :: [String] -> String
 planBlockerDocument statementLines = unlines (statementLines <> ["", "**Docs to update**: none"])
 
 planValidationDocument :: [String] -> String
-planValidationDocument gateLines = unlines (["### Validation", ""] <> gateLines <> ["", "### Remaining Work"])
+planValidationDocument gateLines = unlines (["#### Validation", ""] <> gateLines <> ["", "#### Remaining Work"])
 
 planReceiptDenseDocument :: Int -> String
 planReceiptDenseDocument markerLines =

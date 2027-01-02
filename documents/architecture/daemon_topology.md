@@ -1,7 +1,7 @@
 # Daemon Topology
 
 **Status**: Authoritative source
-**Referenced by**: [durable_context_design.md](durable_context_design.md), [demo_app_design.md](demo_app_design.md), [runtime_modes.md](runtime_modes.md), [overview.md](overview.md), [web_ui_architecture.md](web_ui_architecture.md), [../engineering/implementation_boundaries.md](../engineering/implementation_boundaries.md), [../engineering/portability.md](../engineering/portability.md), [../engineering/k8s_storage.md](../engineering/k8s_storage.md), [../operations/cluster_bootstrap_runbook.md](../operations/cluster_bootstrap_runbook.md), [../operations/apple_silicon_runbook.md](../operations/apple_silicon_runbook.md), [../development/demo_app_test_plan.md](../development/demo_app_test_plan.md), [../tools/pulsar.md](../tools/pulsar.md), [../../DEVELOPMENT_PLAN/phase-7-demo-app-durable-context.md](../../DEVELOPMENT_PLAN/phase-7-demo-app-durable-context.md), [../../DEVELOPMENT_PLAN/system-components.md](../../DEVELOPMENT_PLAN/system-components.md)
+**Referenced by**: [durable_context_design.md](durable_context_design.md), [demo_app_design.md](demo_app_design.md), [runtime_modes.md](runtime_modes.md), [overview.md](overview.md), [web_ui_architecture.md](web_ui_architecture.md), [../engineering/implementation_boundaries.md](../engineering/implementation_boundaries.md), [../engineering/portability.md](../engineering/portability.md), [../engineering/k8s_storage.md](../engineering/k8s_storage.md), [../operations/cluster_bootstrap_runbook.md](../operations/cluster_bootstrap_runbook.md), [../operations/apple_silicon_runbook.md](../operations/apple_silicon_runbook.md), [../development/demo_app_test_plan.md](../development/demo_app_test_plan.md), [../tools/pulsar.md](../tools/pulsar.md), [Distributed Inference and Conversations](../../DEVELOPMENT_PLAN/phase-9-distributed-inference-and-conversations.md), [../../DEVELOPMENT_PLAN/system-components.md](../../DEVELOPMENT_PLAN/system-components.md)
 
 > **Purpose**: Define the supported three-role daemon model — stateless
 > frontend, stateless coordinator, and pooled stateful engine execution —
@@ -536,8 +536,8 @@ The Apple substrate runs the split with the coordinator in cluster and engine me
   publishes `inference.result.apple-silicon`.
 - Normal Apple pools use `Shared` across distinct host ids so Pulsar broker backpressure assigns
   work to hosts with consumer-permit availability. Receiver-queue headroom is separate from memory
-  capacity; compilation accounts for capacity and live refinement verifies the enforcer before an
-  engine receives `ExecutableModel`.
+  capacity. Engine-side refinement checks admission and verifies each matching enforcer before
+  creating an `ExecutableModel`.
   Pinned Apple routes use per-host derived topics and `Exclusive`.
 - The chart never deploys an in-cluster `infernix-engine` pod on `apple-silicon`; Apple engine
   membership is host-daemon membership.
@@ -557,13 +557,13 @@ special case.
 
 ### Engine Memory Admission
 
-Execution-plan compilation is pure graph validation: it accounts for every configured model as a
-`CompiledPlacement`, deciding where a model may run and never whether a machine can fund it.
-Model-memory admission happens during plan refinement, on the machine that will execute, against
-that machine's `InferenceMemoryBudget`. Refinement accounts for every placed model as either an
-`ExecutableModel` or an explicit `UnavailableModel`; one oversized entry does not invalidate the
-whole config or prevent smaller placements from serving, and a machine that admits none of its
-placements refuses to start rather than reporting ready and rejecting every request.
+`compileRuntimePlan` validates the routing graph and creates a `CompiledPlacement` for each
+configured model. Each placement contains the model descriptor, engine binding and routes.
+The executing machine calls `refineRuntimePlan` to admit requirements against its
+`InferenceMemoryBudget` and check live enforcement observations. On success the resulting
+`RuntimePlan` contains an `ExecutableModel` or an explicit `UnavailableModel` for every placement.
+An oversized entry can coexist with smaller executable ones. A nonempty graph with no admissible
+placement fails refinement with `NoAdmissiblePlacement`.
 
 The requirement admission compares against is **derived from the model's own artifact** and the
 execution shape the engine will run under — never authored per family — so the quantity one machine
@@ -574,22 +574,23 @@ The active budget is a typed value, not an integer sentinel:
 There is no unenforced arm, and no arm admits two physical resources against one number: the dual arm
 names the pod cgroup RAM limit first and the device VRAM limit second, because host residency and
 device residency are different quantities with different drivers. The checked host partition rejects
-oversubscription, and a `ModelMemoryRequirement` minted only by the artifact-header derivation
-prevents absent/zero requirements from disabling admission.
+oversubscription. The requirement smart constructors reject nonpositive quantities. Engine
+observations supply artifact-derived requirements and refinement refuses to grant execution
+where a derivation is missing.
 
 Budget sources are:
 
 - `apple-silicon`: unified host RAM, computed as physical memory (`sysctl -n hw.memsize`) minus the
   read-only Colima pledge and host reserve
 - `linux-cpu`: the Kubernetes engine pod memory limit for the active workload
-- `linux-gpu`: the dual arm — an executable placement requires independently indexed pod-RAM and
-  GPU-VRAM grants; either missing half fails closed with `GpuDualResourceBudgetRequired`
+- `linux-gpu` requires a dual budget. A missing half is a configuration error
+  (`GpuDualResourceBudgetRequired`). Device-using models need independent pod RAM and VRAM
+  grants. CPU-only models on this lane need only the pod RAM grant.
 
-Compilation mints one resource-indexed grant per physical resource a fitting placement consumes.
-Package-owned live observations pair each grant with the matching enforcer inside `ExecutableModel`;
-public engine launch accepts that whole capability and derives its model, runtime, binding, command,
-and execution shape from it — the same execution shape the cache term was computed from, carried to
-the engine rather than restated inside it. A measured ceiling breach becomes typed
+Engine refinement creates one resource-indexed grant per physical resource a fitting placement
+consumes and pairs each with its verified enforcer inside `ExecutableModel`. Public engine
+launch accepts that capability and derives the model, binding, command and admitted execution
+shape from it. A measured ceiling breach becomes typed
 `ModelMemoryLimitExceeded` naming the resource it breached and the footprint it observed, while
 sampler loss fails closed as enforcement unavailable.
 
@@ -669,6 +670,6 @@ engine per machine and distinct member identities apply throughout recovery.
 - [../operations/apple_silicon_runbook.md](../operations/apple_silicon_runbook.md) — Apple host workflow
 - [../development/demo_app_test_plan.md](../development/demo_app_test_plan.md) — validation surface
 - [../tools/pulsar.md](../tools/pulsar.md) — Pulsar topic contract
-- [../../DEVELOPMENT_PLAN/phase-7-demo-app-durable-context.md](../../DEVELOPMENT_PLAN/phase-7-demo-app-durable-context.md) — phase plan for the supported three-role pod split
+- [Distributed Inference and Conversations](../../DEVELOPMENT_PLAN/phase-9-distributed-inference-and-conversations.md) — phase plan for the supported three-role pod split
 - [../../DEVELOPMENT_PLAN/system-components.md](../../DEVELOPMENT_PLAN/system-components.md) — authoritative component inventory
 - [Managed State Transitions](managed_state_transitions.md) — typed transitions and readiness evidence for every system state

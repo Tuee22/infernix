@@ -1,7 +1,7 @@
 # Cluster Bootstrap Runbook
 
 **Status**: Authoritative source
-**Referenced by**: [apple_silicon_runbook.md](apple_silicon_runbook.md), [../architecture/daemon_topology.md](../architecture/daemon_topology.md), [../../DEVELOPMENT_PLAN/phase-2-kind-cluster-storage-and-lifecycle.md](../../DEVELOPMENT_PLAN/phase-2-kind-cluster-storage-and-lifecycle.md)
+**Referenced by**: [apple_silicon_runbook.md](apple_silicon_runbook.md), [../architecture/daemon_topology.md](../architecture/daemon_topology.md), [Cluster Lifecycle and Storage](../../DEVELOPMENT_PLAN/phase-4-cluster-lifecycle-and-storage.md)
 
 > **Purpose**: Describe the supported cluster lifecycle and durable-state expectations.
 

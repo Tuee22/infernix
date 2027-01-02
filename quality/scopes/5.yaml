@@ -1,0 +1,45 @@
+{
+  "policy": "1.0.0",
+  "phase": 5,
+  "owner": "platform-services",
+  "contract": "DEVELOPMENT_PLAN/phase-5-platform-services-and-routing.md",
+  "requires": [
+    4
+  ],
+  "inputs": [
+    "chart",
+    "src/Infernix/Routes.hs",
+    "src/Infernix/Lint/Chart.hs",
+    "test/integration/Spec.hs",
+    "documents/engineering/edge_routing.md",
+    "src/Infernix/Cluster/Internal.hs",
+    "src/Infernix/Runtime/Pulsar.hs",
+    "test/unit/Spec.hs",
+    "src/Infernix/CLI.hs",
+    "src/Infernix/Validation.hs",
+    "documents/tools/minio.md",
+    "documents/engineering/object_storage.md",
+    "documents/tools/postgresql.md",
+    "documents/engineering/k8s_storage.md",
+    "documents/tools/pulsar.md",
+    "documents/architecture/pulsar_ml_workflow.md",
+    "documents/tools/keycloak.md",
+    "documents/architecture/access_control_doctrine.md",
+    "documents/tools/registry.md",
+    "documents/engineering/testing.md",
+    "documents/operations/cluster_bootstrap_runbook.md"
+  ],
+  "checks": [
+    "ChartLint",
+    "IntegrationPlatform",
+    "IntegrationGateway",
+    "IntegrationDemoDisabled",
+    "UnitRegistry"
+  ],
+  "mutations": [
+    "bypassed-edge",
+    "wrong-service",
+    "stale-publication"
+  ],
+  "oracle": "Inspect cluster routes, independently issue requests at the gateway and read back durable effects."
+}

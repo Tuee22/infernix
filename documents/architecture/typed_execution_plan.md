@@ -1,7 +1,7 @@
 # Typed Execution Plan
 
 **Status**: Authoritative source
-**Referenced by**: [configuration_doctrine.md](configuration_doctrine.md), [bounded_inference_memory.md](bounded_inference_memory.md), [managed_state_transitions.md](managed_state_transitions.md), [runtime_modes.md](runtime_modes.md), [../development/assistant_workflow.md](../development/assistant_workflow.md), [../../DEVELOPMENT_PLAN/README.md](../../DEVELOPMENT_PLAN/README.md)
+**Referenced by**: [configuration_doctrine.md](configuration_doctrine.md), [bounded_inference_memory.md](bounded_inference_memory.md), [managed_state_transitions.md](managed_state_transitions.md), [runtime_modes.md](runtime_modes.md), [../development/assistant_workflow.md](../development/assistant_workflow.md), [../../DEVELOPMENT_PLAN/README.md](../../DEVELOPMENT_PLAN/README.md), [Memory Admission and Engine Execution](../../DEVELOPMENT_PLAN/phase-7-memory-admission-and-engine-execution.md)
 
 > **Purpose**: Define the generated-Dhall execution language and runtime-evidence refinement that
 > make an unbounded command, unenforced inference, or unroutable model structurally unrepresentable.
@@ -18,8 +18,8 @@
 - Decoding proves structural validity. Runtime probes refine the decoded plan into opaque
   capabilities proving that the declared mechanism exists now, on this machine, at the strength the
   plan claims for it.
-- Coordinator routing consumes only compiled placements and daemon/topic capabilities. Engine
-  subscription and process launch consume only runtime-refined `ExecutableModel` capabilities.
+- Coordinator routing and topic permissions come from the compiled graph. Engine refinement
+  determines which placements are executable. Process launch requires an `ExecutableModel`.
 - Coordinator and engine handling is total: unavailable, empty-model, unknown-model, wrong-route,
   and malformed requests become terminal failed results before source removal or acknowledgement.
 - There is no supported constructor for an unenforced execution plan and no launch function that
@@ -39,14 +39,13 @@ binary-generated Dhall
 | Boundary | Input | Output | Invalid states rejected |
 |---|---|---|---|
 | Dhall typecheck | generated expression | structurally typed expression | missing union payloads, fields from the wrong alternative, negative quantities |
-| Haskell decode and compile | `RawRuntimeConfig` | `CompiledRuntimePlan` | zero quantities, dangling pool/member references, resource/enforcer mismatch, capacity oversubscription, unroutable models |
-| Runtime refinement | `CompiledRuntimePlan` + live observations | `RuntimePlan` | an unavailable sampler for any resource the placement consumes, ineffective outer cgroup envelope, unavailable Apple footprint probe, unavailable NVIDIA accounting, chart/config limit drift, a lane that declares an installed ceiling its mechanism cannot install |
+| Haskell decode and compile | `RawRuntimeConfig` | `CompiledRuntimePlan` | zero quantities, dangling pool/member references, incompatible budget shape, unroutable models |
+| Engine admission and refinement | `CompiledRuntimePlan` + requirement and enforcement observations | `RuntimePlan` with executable and unavailable maps | no admissible model in a nonempty graph, an unavailable sampler for any resource the placement consumes, ineffective outer cgroup envelope, unavailable Apple footprint probe, unavailable NVIDIA accounting, chart/config limit drift, a lane that declares an installed ceiling its mechanism cannot install |
 | Capability-gated routing/execution | coordinator projections from `CompiledRuntimePlan`; engine projections from `RuntimePlan` | total outcomes | raw unbounded command spawn, coordinator routing without compiled placement/daemon authority, engine launch without a matching grant and enforcer |
 
-Dhall cannot prove a live OS fact. A Dhall alternative names the only permitted enforcement
-mechanism; an opaque Haskell capability proves that the named mechanism was observed and installed.
-Neither proof substitutes for the other, and neither lets a lane spell a mechanism stronger than the
-one it can install.
+Configuration constrains the permitted mechanism. Engine refinement checks the live envelope and
+samplers. For a lane with an installable limit, the capped launch path applies it to the child.
+These operations have different evidence and failure modes.
 
 ## Closed Dhall Language
 
@@ -73,8 +72,9 @@ cannot express at all.
 `fieldType` needs an explicitly built union decoder, which the generate-then-decode round trip is
 what catches.
 
-The Haskell compiler expresses requirements and enforcement mechanisms as resource-indexed ADTs.
-The generated memory shape is equivalent to:
+Haskell expresses requirements and enforcement mechanisms as resource-indexed ADTs.
+The following schematic describes their semantics. Use the reflected schema for the exact
+wire fields. Derived requirements, effective arena sizes and grants belong to engine execution.
 
 ```dhall
 let HostPartition =
@@ -126,8 +126,10 @@ alternatives as `kind : Text`, arbitrary `resource : Text`, or one record contai
 every alternative. `Natural` removes negative values; Haskell smart constructors reject zero and
 enforce relationships Dhall cannot express.
 
-Each executable placement binds the model, pool, execution shape, a requirement per physical
-resource, and the enforcement mechanism for each:
+The following schematic combines placement and runtime facts. The configured model supplies
+the execution shape. The engine derives `ModelResourceRequirement` from the observed artifact
+and loader shape, then admits the corresponding resources. The generated descriptor contains
+no `requirement` field.
 
 ```dhall
 let LoadStrategy =
@@ -161,16 +163,15 @@ quantities are derived from the artifact and the execution shape rather than aut
 derivation and its refusals owned by
 [bounded_inference_memory.md](bounded_inference_memory.md).
 
-Derivation covers the complete checkpoint inventory on both remote and local-cache paths; a warm
-cache cannot replace a multi-shard requirement with its first file. Unsupported or incomplete
-inventories refuse before admission. Retained engine KV/weight state and reconstruction buffers
-participate in the physical-resource account. One active inference does not make prior resident
-cache state disappear.
+Admission requires complete checkpoint accounting on both the staged and local-cache paths.
+The current selectors refuse multiple recognized checkpoint candidates. Neither a file inventory
+nor a readable header proves an aggregate requirement for a sharded model. The physical-resource
+account must also cover retained state and reconstruction buffers.
 
 ## Compile And Refinement Boundary
 
-Raw decoded records are confined to hidden configuration modules. Coordinator routing consumes a
-compiled plan; engine subscription and worker launch consume its runtime-refined form:
+Raw decoded records stay inside the configuration boundary. Coordinator routing uses the
+compiled graph. The executing member refines that graph before it can launch work.
 
 ```haskell
 compileRuntimePlan
@@ -183,54 +184,40 @@ refineRuntimePlan
   -> Either RefinementErrors RuntimePlan
 ```
 
-Compilation validates at least:
+Compilation checks the following graph properties.
 
-- every model has exactly one legal execution placement for the active runtime mode;
-- every referenced pool and member exists and has a compatible location and resource class;
-- every daemon has the exact role, member, location, derived topics, result topic, subscription,
-  and connection mode required by that graph, producing an opaque `CompiledDaemon`;
-- CPU work cannot select a VRAM enforcer and GPU-required work cannot select a RAM-only enforcer;
-- every model promoted to a compiled placement fits the executing machine's observed capacity for
-  every resource it consumes, while an oversized structurally valid model is classified explicitly as
-  unavailable;
-- runtime refinement compares the declared Linux outer envelope with live `memory.max` and the
-  configured Apple partition with a fresh host observation;
-- every compiled route is authorized by an exact `CompiledDaemon`; every engine-executed model has a
-  successfully refined executable capability.
-- no topic is reused across coordinator-request, result, model-bootstrap-request,
-  model-bootstrap-ready, or engine-route families.
+- Each model has one legal execution placement for the active runtime mode.
+- Each referenced pool and member exists and has a compatible location and resource class.
+- Each daemon has the exact role, member, location, derived topics, result topic, subscription
+  and connection mode required by that graph, producing an opaque `CompiledDaemon`.
+- CPU work cannot select a VRAM enforcer and GPU-required work cannot select a RAM-only enforcer.
+- Each compiled route is authorized by its `CompiledDaemon`.
+- Topic families for coordinator requests, results, bootstrap requests, bootstrap readiness and
+  engine routes have disjoint names.
 
-`CompiledRuntimePlan` exposes validated placements and daemon capabilities for coordinator routing.
-`RuntimePlan` exposes a `Map ModelId ExecutableModel`, not a raw catalog, for engine consumption and
-launch. A model cannot enter a compiled route unless its placement compiled, and cannot launch unless
-its enforcer refined successfully.
+A `CompiledPlacement` carries the model descriptor, engine binding and routes. The coordinator
+uses these placements and `CompiledDaemon` capabilities to route requests. Admission requires the
+executing machine's own requirement and enforcement observations. `refineRuntimePlan` compares the
+derived requirements to its budget, creates resource-indexed grants for fitting models and checks
+the matching live enforcers before constructing an `ExecutableModel`.
 
-**Refinement is engine-only.** All three roles compile the plan at startup. Only the engine refines
-it, before publishing readiness. The coordinator publishes
-readiness on the compiled plan and the webapp builds no plan beyond compilation, because refinement
-is not a stronger validation of the same thing — it is an observation of *the refining process's
-own machine*: the live sampler probes, the host partition, this process's own cgroup `memory.max`,
-the observed device VRAM, and whether this machine's lane can install the ceiling its plan declares. Its pod arm is an exact match against the hosting pod's `memory.max`,
-so refining in a coordinator pod would either fail against a limit that is legitimately different or
-succeed against a ceiling no inference will ever run under — the second outcome being worse, because
-it manufactures evidence about a resource the process does not use.
+**Refinement is engine-only.** The webapp uses its presentation view. The coordinator can
+publish readiness from the compiled plan. Each engine checks its own sampler, live Linux
+`memory.max` or Apple host partition, and device capacity where applicable before readiness.
+The coordinator's pod may have a different memory envelope.
 
-The property refinement exists to establish is that a launch cannot happen without a matching live
-enforcer, and it is discharged where launches happen: refinement returns one opaque
-`EngineExecutionPlan` enclosing the refined plan and its single-flight lock, and
-`publishedResultFromRequest` — the one choke point both the websocket and filesystem-spool paths
-pass through — requires it. Neither non-engine role launches an
-inference subprocess: the coordinator's loops are `CompiledRuntimePlan`-typed and its
-`drainInferenceTopic` hard-errors on a coordinator capability, and the webapp only publishes to
-Pulsar. So the requirement ("startup compiles and refines the generated plan before
-publishing readiness") is scoped to the role that launches inference, and reads as satisfied.
+The engine startup wrapper `refineCompiledRuntimePlan` gathers observations, calls the pure
+`refineRuntimePlan` and wraps a successful `RuntimePlan` with single-flight authority and
+pending-stage reconciliation in an opaque `EngineExecutionPlan`. `publishedResultFromRequest`
+requires this capability on the WebSocket and filesystem-spool paths. The coordinator and
+webapp have no authority to launch inference subprocesses.
 
-Capacity rejection is request-local rather than a whole-daemon startup failure. The compiler
-accounts for every input model in exactly one of two disjoint maps: a `CompiledPlacement` that may
-advance to live refinement, or an explicit `UnavailableModel` carrying the compiler-produced
-`InferenceError` (normally `ModelMemoryLimitExceeded`). It never uses filtering or `mapMaybe` to
-lose an over-capacity model. Only the placement map feeds routing; the unavailable map is the
-required source of the typed terminal rejection for an explicitly requested configured model.
+On successful refinement, each compiled model occurs in one of two disjoint `RuntimePlan`
+maps keyed by model ID. `runtimeExecutables` supplies launch authority. `runtimeUnavailable`
+supplies the typed engine-side refusal for a routed request, including `ModelMemoryLimitExceeded`
+or `ModelRequirementUnderivable`. Healthy models can continue serving. A nonempty graph with
+no admitted model fails refinement with `NoAdmissiblePlacement`. Missing or incompatible
+enforcement evidence for an admitted placement also fails refinement.
 
 Request consumption is likewise total on both coordinator and engine paths. An empty model id,
 unknown model, or route/capability mismatch produces a failed `InferenceResult`; malformed protobuf
@@ -261,9 +248,12 @@ only detection, rather than accepting the weaker mechanism under the stronger wo
 
 ```haskell
 executeExecutableInferenceWithKVCache
-  :: Paths
-  -> Maybe EngineKVCache
-  -> Maybe KVCacheRequest
+  :: Text
+  -> Paths
+  -> IO (Maybe EngineCpuTimingContext)
+  -> Maybe KVCache.EngineKVCache
+  -> Maybe KVCache.KVCacheRequestSeed
+  -> Maybe Prefix.VerifiedConversationPrefix
   -> ExecutableModel
   -> InferenceRequest
   -> IO (Either ErrorResponse InferenceResult)
@@ -275,8 +265,7 @@ consumed by a RAM enforcer. Constructors for `Enforcer resource`, `MemoryGrant r
 from the engine binding carried by that same executable value; arbitrary shell or cluster-config
 command overrides are absent. The execution shape the cache term was derived from travels inside
 that same executable value onto the typed worker request, so the engine runs the context length,
-batch, generation bound, and load strategy the compiler reasoned about instead of restating literals
-of its own.
+batch, generation bound and load strategy used in engine-side admission.
 
 The optional cache handle identifies a backend capability, not proof of a hash-map lookup.
 Conversation input is reconstructed from its tenant-scoped durable prefix; reuse requires
@@ -289,7 +278,7 @@ row invokes the CPU-only llama.cpp payload with `--gpu-layers 0`, so it declares
 `LoadResidentHost`: its host formula includes the model bytes and its placement carries no NVIDIA
 VRAM grant or device sampler.
 
-The artifact-derived grant remains the quantity compilation admits. The execution bound is a
+Engine refinement creates the grant from the artifact-derived requirement. The execution bound is a
 separate value with explicit provenance: an engine-owned projection widens it where upstream ships
 a trustworthy projection tool, while a family with no such tool is bounded by the already-admitted
 per-execution lane budget. That distinction is required even for a native runner. A legacy Whisper
@@ -327,9 +316,9 @@ which resource it reads:
 
 The pod cgroup on `linux-cpu` is a larger verified outer envelope covering the daemon, the admitted
 child ceiling, and inter-sample overshoot; it is never the per-request breach classifier. On
-`linux-gpu` a device-using model compiles two independently indexed grants from a
-`DualEnforcedBudget`, refinement requires a live NVIDIA sampler plus a device envelope large enough
-for the admitted device quantity, and the capped-engine kernel runs one backstop per grant. A pod
+`linux-gpu` engine refinement admits device-using models against the two independently indexed
+limits of `DualEnforcedBudget`. It requires a live NVIDIA sampler and sufficient device capacity.
+The capped-engine kernel runs one backstop per grant. A pod
 limit or a CUDA exit code is never accepted as device evidence: an unavailable sampler is
 `NvidiaSamplerUnavailable` at refinement and `EngineEnforcementUnavailable` at run time. A
 `linux-gpu` model that does *not* use the device stays on the host lane alone, because a device grant
@@ -475,8 +464,8 @@ The contract is proved by:
 - property tests reject zero quantities, incompatible resource/enforcer pairs, dangling graph
   references, oversubscription, live-envelope drift, coordinator routing without a compiled
   placement/daemon capability, and engine launch without `ExecutableModel`;
-- coordinator integration coverage proves a requested `UnavailableModel` publishes its
-  compiler-produced typed terminal error without batch-topic derivation or engine launch;
+- integration coverage routes a configured but unavailable model to its engine member and
+  checks the member's typed refusal before any inference process launches.
 - coordinator and engine coverage proves empty, unknown, wrong-route, and malformed requests write
   or publish one terminal failed result before source removal/acknowledgement;
 - bootstrap capability tests reject model identity, compiled URL, and timestamp drift before side

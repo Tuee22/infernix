@@ -1,0 +1,48 @@
+{
+  "policy": "1.0.0",
+  "phase": 6,
+  "owner": "model-integrity",
+  "contract": "DEVELOPMENT_PLAN/phase-6-model-catalog-and-artifact-integrity.md",
+  "requires": [
+    5
+  ],
+  "inputs": [
+    "src/Infernix/Models.hs",
+    "src/Infernix/Runtime/ModelCacheIdentity.hs",
+    "src/Infernix/Runtime/Cache.hs",
+    "src/Infernix/Runtime/Pulsar.hs",
+    "python/adapters/model_bootstrap.py",
+    "python/adapters/model_cache.py",
+    "documents/architecture/model_catalog.md",
+    "src/Infernix/EngineBindings.hs",
+    "src/Infernix/DemoConfig.hs",
+    "src/Infernix/ExecutionPlan.hs",
+    "test/unit/Spec.hs",
+    "src/Infernix/Bootstrap/Models.hs",
+    "python/adapters/test_model_bootstrap_inventory.py",
+    "src/Infernix/Runtime/ModelCacheLease.hs",
+    "src/Infernix/Runtime/ModelCacheReplacement.hs",
+    "python/adapters/test_model_cache.py",
+    "test/integration/Spec.hs",
+    "src/Infernix/Runtime/CacheControl.hs",
+    "documents/architecture/configuration_doctrine.md",
+    "documents/engineering/model_lifecycle.md",
+    "documents/engineering/object_storage.md",
+    "documents/architecture/managed_state_transitions.md",
+    "documents/engineering/storage_and_state.md",
+    "documents/development/testing_strategy.md"
+  ],
+  "checks": [
+    "UnitConfiguration",
+    "PythonCacheUnit",
+    "IntegrationDemoFixture",
+    "PythonUnitSetup"
+  ],
+  "mutations": [
+    "missing-binding",
+    "early-ready",
+    "same-size-corruption",
+    "stale-lease"
+  ],
+  "oracle": "Independent catalog, source revision, object readback and local inventory digests."
+}

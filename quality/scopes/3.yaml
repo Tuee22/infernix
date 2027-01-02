@@ -1,0 +1,49 @@
+{
+  "policy": "1.0.0",
+  "phase": 3,
+  "owner": "control-plane",
+  "contract": "DEVELOPMENT_PLAN/phase-3-bootstrap-configuration-and-control-plane.md",
+  "requires": [
+    2
+  ],
+  "inputs": [
+    "app",
+    "bootstrap",
+    "src/Infernix/Config.hs",
+    "src/Infernix/HostConfig.hs",
+    "src/Infernix/CommandRegistry.hs",
+    "src/Infernix/ClusterConfig.hs",
+    "documents/architecture/configuration_doctrine.md",
+    "compose.yaml",
+    "test/foundation/Infernix/Test/Foundation.hs",
+    "test/artifact-transaction/Spec.hs",
+    "src/Infernix/ProjectInit.hs",
+    "src/Infernix/DhallSchema.hs",
+    "src/Infernix/DemoConfig/Internal.hs",
+    "test/unit/Spec.hs",
+    "src/Infernix/HostTools.hs",
+    "src/Infernix/Cluster/Command.hs",
+    "test/subprocess/SubprocessSpec.hs",
+    "docker/Dockerfile",
+    "src/Infernix/CLI.hs",
+    "test/integration/Spec.hs",
+    "documents/development/local_dev.md",
+    "documents/engineering/docker_policy.md",
+    "documents/engineering/cluster_config_manifest.md",
+    "documents/architecture/runtime_modes.md",
+    "documents/engineering/host_tools_manifest.md",
+    "documents/development/no_env_vars.md",
+    "documents/engineering/testing.md"
+  ],
+  "checks": [
+    "BuildControlPlane",
+    "IntegrationControlPlane",
+    "ArtifactTransaction"
+  ],
+  "mutations": [
+    "mismatched-manifest",
+    "unverified-tool",
+    "ambient-override"
+  ],
+  "oracle": "Read back the active configuration and verify the declared tool identity in the same process."
+}

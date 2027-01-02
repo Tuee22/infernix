@@ -1,7 +1,7 @@
 # Kubernetes-Native Development Policy
 
 **Status**: Authoritative source
-**Referenced by**: [../development/local_dev.md](../development/local_dev.md), [../../DEVELOPMENT_PLAN/phase-2-kind-cluster-storage-and-lifecycle.md](../../DEVELOPMENT_PLAN/phase-2-kind-cluster-storage-and-lifecycle.md)
+**Referenced by**: [../development/local_dev.md](../development/local_dev.md), [Cluster Lifecycle and Storage](../../DEVELOPMENT_PLAN/phase-4-cluster-lifecycle-and-storage.md)
 
 > **Purpose**: Define the supported Kind and Helm workflow for local validation.
 

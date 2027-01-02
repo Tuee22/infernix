@@ -1,7 +1,7 @@
 # Infernix Documents
 
 **Status**: Authoritative source
-**Referenced by**: [../README.md](../README.md), [../DEVELOPMENT_PLAN/phase-0-documentation-and-governance.md](../DEVELOPMENT_PLAN/phase-0-documentation-and-governance.md)
+**Referenced by**: [../README.md](../README.md), [Governance and Documentation](../DEVELOPMENT_PLAN/phase-0-governance-and-documentation.md)
 
 > **Purpose**: Provide the governed documentation suite for architecture, development, engineering,
 > operations, reference material, tools, and research notes.

@@ -1,7 +1,7 @@
 # Kubernetes Storage
 
 **Status**: Authoritative source
-**Referenced by**: [k8s_native_dev_policy.md](k8s_native_dev_policy.md), [../architecture/daemon_topology.md](../architecture/daemon_topology.md), [../../DEVELOPMENT_PLAN/phase-2-kind-cluster-storage-and-lifecycle.md](../../DEVELOPMENT_PLAN/phase-2-kind-cluster-storage-and-lifecycle.md)
+**Referenced by**: [k8s_native_dev_policy.md](k8s_native_dev_policy.md), [../architecture/daemon_topology.md](../architecture/daemon_topology.md), [Cluster Lifecycle and Storage](../../DEVELOPMENT_PLAN/phase-4-cluster-lifecycle-and-storage.md)
 
 > **Purpose**: Define the manual PV doctrine for durable local state.
 
